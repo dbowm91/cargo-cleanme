@@ -136,8 +136,10 @@ def check_text(
     """Return one message per mechanically broken citation in `text`."""
     problems: list[str] = []
     for lineno, line in enumerate(text.splitlines(), 1):
-        # Skip fenced code blocks: a doc that quotes source verbatim carries
-        # line numbers from the quoted file's own listing, not citations.
+        # A fenced code block is **not** exempt. The corpus quotes source
+        # verbatim and annotates each quoted line with a trailing
+        # `// file.rs:N` pointer, so a fenced citation is a real citation
+        # and is range-checked like any other.
         for match in CITATION.finditer(line):
             stem = match.group("stem")
             if stem not in index:
@@ -171,6 +173,14 @@ def check_text(
 
 
 def default_docs() -> list[Path]:
+    """Every document whose source citations this gate owns.
+
+    The architecture corpus is the primary surface and the only one gated
+    today. The eight skills carry the same kind of `file.rs:N` citation and
+    are not yet in scope: a citation that has not been re-derived against the
+    current tree must not become a gate failure, so the skills are added when
+    their anchors have been re-derived rather than before.
+    """
     return sorted((REPO / "architecture").glob("*.md"))
 
 
@@ -288,6 +298,20 @@ def self_test(index: dict[str, Path], counts: dict[str, int]) -> int:
     expect("upstream source", "compare `dua-core lib.rs:659`.", False)
     expect("explicit dir prefix", "see `src/traverse.rs:29`.", False)
     expect("no extension", "see docs/RELEASING.md:10.", False)
+    # A quoted listing carries the same kind of citation as prose, and the
+    # gate checks it the same way. The corpus annotates every quoted source
+    # line with a trailing `// file.rs:N` pointer; exempting fences would
+    # exempt those pointers and nothing else.
+    expect(
+        "fenced out-of-range citation",
+        f"```rust\nlet x = 1;  // main.rs:{total + 1}\n```",
+        True,
+    )
+    expect(
+        "fenced in-range citation",
+        f"```rust\nlet x = 1;  // main.rs:1\n```",
+        False,
+    )
 
     failures.extend(inventory_self_test())
 
@@ -397,7 +421,7 @@ def main() -> int:
         type=Path,
         default=None,
         metavar="PATH",
-        help="check one document instead of all of architecture/",
+        help="check one document instead of every gated document",
     )
     args = parser.parse_args()
 
