@@ -27,11 +27,15 @@ been implemented, and it is not closure.
 six user-facing guides, the eight skills, `AGENTS.md`, the architecture
 corpus, `plans/registry.md`, the two ADR surfaces whose path and status
 disagreed, the `--include`/`--exclude` flag help, the `config.toml`
-template, and one stale source doc comment. It added two gates: `scripts/
-check-published-counts.py`, which re-derives every count the repository
-publishes about itself and compares it with every publication site, and a
-self-test case pair in `scripts/check-doc-citations.py` that makes the
-citation gate's own account of itself match its behaviour.
+template, and one stale source doc comment. It added a self-test case pair in
+`scripts/check-doc-citations.py` that makes the citation gate's own account
+of itself match its behaviour.
+
+The published-counts gate (`scripts/check-published-counts.py`) lands in the
+**same commit that corrects the counts it reports**, and not before. A gate
+that is wired into CI while the numbers it protects are still stale would
+make every commit in between red, and a red ladder is a reason to stop
+rather than a reason to ship a wrong number.
 
 **No production behaviour changed.** D8 is the only defect in this plan
 that authorised a production change, and it is **discharged rather than
