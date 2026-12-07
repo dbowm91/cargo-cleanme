@@ -15,11 +15,13 @@ cargo cleanme /home/user/projects/my-app --format log
 
 `--dry-run` runs the application's cleanup checks without invoking `cargo clean`. `--cargo-preview` is different: it invokes Cargo's own dry-run command after the same safety checks.
 
-If you schedule bare `cargo cleanme`, choose its working directory intentionally. Maintenance is anchored to that directory. A configured `scan.root` replaces the routine maintenance scope. Use an explicit `ROOT` when the job should always cover the same bounded directory.
+If you schedule bare `cargo cleanme`, choose its working directory intentionally. Maintenance is anchored to that directory. Configured `scan.root` applies only to routine maintenance; rootless `cargo cleanme scan` remains machine-wide. Use an explicit `ROOT` when the job should always cover the same bounded directory.
 
 ## Output
 
-A successful `--format log` invocation writes one bounded ASCII line to stdout. It contains no paths and is limited to 384 bytes, excluding the newline. Optional fields may be omitted. A fatal runtime error before a report exists is written as one bounded line to stderr. Command-line usage errors use the normal parser message. `--stats`, if requested, also writes to stderr.
+A successful `--format log` invocation writes one bounded ASCII line to stdout. It contains no paths and is limited to 384 bytes, excluding the newline. Optional fields may be omitted. A fatal runtime error before a report exists is written as one bounded line to stderr. Parser failures use the normal parser message; resolver usage errors exit `2` and, in log mode, produce one bounded `reason=config` line on stderr. `--stats`, if requested, also writes to stderr.
+
+For when `reclaimed_bytes` appears, see [Output and exit codes](USAGE.md#output-and-exit-codes).
 
 Example:
 

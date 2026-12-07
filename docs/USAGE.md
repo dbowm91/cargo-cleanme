@@ -20,11 +20,13 @@ The scan inventories the named directory and updates learned-root state, but doe
 |---|---|
 | `cargo cleanme` | Routine maintenance. The maintenance scope includes default project locations, active learned roots, and the working directory when needed. Candidate selection is anchored to the working directory. |
 | `cargo cleanme ROOT` | Clean the explicitly named bounded root. A command-line root takes precedence over configured `scan.root`. |
-| `cargo cleanme --full` | Recheck learned roots and clean the proven candidates. It does not perform a new machine-wide scan. |
+| `cargo cleanme --full` | Recheck learned roots and clean the proven candidates. It does not perform a new machine-wide scan. With no learned roots, it exits `0` with a cold-start note, sent to stderr in JSON and log formats. |
 | `cargo cleanme scan` | Read-only machine reconciliation. Learns project roots and expires stale learned roots. |
 | `cargo cleanme scan ROOT` | Read-only inventory of one directory. Updates learned roots for that directory only. |
 
-A configured `scan.root` replaces the routine maintenance scope. A bare cleanup selects workspaces whose roots equal, contain, or are contained by the working directory. Use `ROOT` to clean a different bounded area. If a directory name collides with a command, prefix it with `./`, such as `cargo cleanme ./scan`.
+`cargo cleanme scan` is the machine reconciliation; `scan --all`, `scan --full`, and `scan --known` are usage errors.
+
+Configured `scan.root` applies only to routine maintenance; rootless `cargo cleanme scan` remains machine-wide. A bare cleanup selects workspaces whose roots equal, contain, or are contained by the working directory. Use `ROOT` to clean a different bounded area. If a directory name collides with a command, prefix it with `./`, such as `cargo cleanme ./scan`.
 
 A machine scan may take several minutes. If it cannot establish complete coverage, it reports a partial scan and exits `1`; it does not replace the complete learned-root list with an incomplete result. Scans do not clean or modify build output, but they can update local learned-root state.
 
@@ -48,7 +50,7 @@ A machine scan may take several minutes. If it cannot establish complete coverag
 | `--no-progress` | Disable transient progress output. |
 | `--stats` | Print counters and timings to stderr. |
 
-The root-level `--dry-run` flag is ignored by `scan` and all `config` subcommands. Scans can still update learned-root state, and `config edit` still opens the editor and can change the file. Use `--dry-run` for cleanup simulation; it does not protect `config edit`. The hidden `clean` command remains a compatibility alias; the root-level forms above are canonical.
+`--dry-run` and `--cargo-preview` conflict at the same cleanup level. If split between the root and the hidden `clean` compatibility alias, `--dry-run` takes precedence. Root-level `--dry-run` also applies to `update` and is ignored by `scan` and `config` subcommands. Scans can still update learned-root state, and `config edit` still opens the editor and can change the file. Use `--dry-run` for cleanup simulation; it does not protect `config edit`. The root-level forms above are canonical.
 
 ### Cargo selectors
 
@@ -71,7 +73,7 @@ An unresolved manifest inside the selected proof boundary can block cleanup or h
 
 ## Configuration
 
-Configuration is created on first use in the platform application config directory. It is not loaded from the current directory unless you pass `--config PATH`. Use `cargo cleanme config path` to locate it, `config show` to view effective settings, and `config edit` to edit and validate it. The file is not overwritten automatically.
+Configuration is created on first use in the platform application config directory. It is not loaded from the current directory unless you pass `--config PATH`. Use `cargo cleanme config path` to locate it, `config show` to view effective settings, and `config edit` to edit and validate it. The file is not overwritten automatically. `config edit` launches the first resolvable editor in `$VISUAL`, then `$EDITOR`, then `hx`, `vim`, `vi`, or `nano`.
 
 | Setting | Purpose |
 |---|---|
@@ -95,7 +97,7 @@ Configuration is created on first use in the platform application config directo
 | `json` | Versioned machine-readable reports. Scan and cleanup use schema version 1. |
 | `log` | One bounded ASCII scheduler summary line. Not a machine contract. |
 
-The log line is limited to 384 bytes, excludes paths, and may omit optional fields. Use JSON for complete per-unit data. `update --format json` has a separate schema-version-1 shape. The `config` commands print a path or TOML, so `--format json` is rejected for them.
+The log line is limited to 384 bytes, excludes paths, and may omit optional fields. It emits `reclaimed_bytes` only for an executed cleanup. Use JSON for complete per-unit data. `update --format json` has a separate schema-version-1 shape. The `config` commands print a path or TOML, so `--format json` is rejected for them.
 
 | Exit code | Meaning |
 |---|---|

@@ -22,7 +22,7 @@ If you used `0.2.0` or `0.2.10` and earlier, check version control and backups f
 
 ## Cleanup finds nothing
 
-Bare `cargo cleanme` performs cleanup for workspaces selected within the maintenance scope and anchored to the working directory. A configured `scan.root` replaces the routine scope. A project outside the selected roots, a project without build output, or recently active output may leave nothing eligible.
+Bare `cargo cleanme` performs cleanup for workspaces selected within the maintenance scope and anchored to the working directory. Configured `scan.root` applies only to routine maintenance; rootless `cargo cleanme scan` remains machine-wide. A project outside the selected roots, a project without build output, or recently active output may leave nothing eligible.
 
 Try a scan and then preview the same bounded root:
 
@@ -43,7 +43,7 @@ For a manifest Cargo cannot resolve, try:
 cargo locate-project --workspace --manifest-path /path/to/Cargo.toml
 ```
 
-Fix the manifest or workspace configuration, then preview the same scope again. A Full cleanup rechecks learned roots. It may clean proven roots and still exit `1` if another root cannot be proven. If no roots are learned, run `cargo cleanme scan` first.
+Fix the manifest or workspace configuration, then preview the same scope again. A Full cleanup rechecks learned roots. It may clean proven roots and still exit `1` if another root cannot be proven. If no roots are learned, run [the machine reconciliation](USAGE.md#commands-and-scopes) first; that guide explains the cold-start note and exit behavior.
 
 ## A filter seems to have no effect
 
@@ -60,7 +60,7 @@ Both settings require absolute paths. `scan.ignore` accepts glob patterns; `scan
 Check these in order:
 
 1. **Working directory:** a bare command is anchored to the scheduler's working directory. Use an explicit `ROOT` for a fixed scope.
-2. **Config:** configured `scan.root` replaces the routine maintenance scope.
+2. **Config:** configured `scan.root` applies only to routine maintenance; rootless `cargo cleanme scan` remains machine-wide.
 3. **Account and permissions:** use the account that can read the intended roots. Root may use a different home directory and config.
 4. **Activity:** projects touched within `scan.recency_seconds` are protected.
 5. **Exit code:** trust the process status. A partial Full cleanup can have `status=ok` in log output while exiting `1`.

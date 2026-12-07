@@ -2,7 +2,7 @@
 
 Find inactive Cargo build output and clean it through Cargo. cargo-cleanme never deletes directories itself.
 
-**Cleanup runs by default.** If you are unsure what will be selected, preview the same command with `--dry-run` first. For example, `cargo cleanme ROOT --dry-run` checks a bounded root without invoking `cargo clean`.
+**Cleanup runs by default.** If you are unsure what will be selected, preview the same command with `--dry-run` first. For example, `cargo cleanme ~/projects/my-app --dry-run` checks a bounded root without invoking `cargo clean`.
 
 ## Install
 
@@ -39,7 +39,7 @@ The first command inventories the named directory and does not clean build outpu
 | `cargo cleanme config path\|show\|edit` | Locate, view, or edit configuration |
 | `cargo cleanme update --dry-run` | Check the latest release without replacing the binary |
 
-Run `cargo cleanme scan` before `--full` if you have not discovered your projects yet. A configured `scan.root` replaces the routine maintenance scope. The `clean` subcommand remains accepted as a hidden compatibility alias.
+Run `cargo cleanme scan` before `--full` if you have not discovered your projects yet. Configured `scan.root` applies only to routine maintenance; rootless `cargo cleanme scan` remains machine-wide. The `clean` subcommand remains accepted as a hidden compatibility alias.
 
 A directory named `scan`, `config`, `update`, or `clean` is parsed as a command. Prefix a colliding directory with `./`, for example `cargo cleanme ./scan`.
 

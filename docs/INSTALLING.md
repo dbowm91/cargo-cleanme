@@ -24,7 +24,7 @@ curl -fsSL https://raw.githubusercontent.com/dbowm91/cargo-cleanme/main/packagin
 irm https://raw.githubusercontent.com/dbowm91/cargo-cleanme/main/packaging/install.ps1 | iex
 ```
 
-These commands install the latest stable release. To use installer options, save the script and run it locally. Both installers accept an exact release version and destination directory, and refuse to replace an existing binary unless you pass `--force` (PowerShell: `-Force`). The POSIX installer also supports `--no-shell-profile` and `--no-path`.
+These commands install the latest stable release. To use installer options, save the script and run it locally. The POSIX installer accepts `--version X.Y.Z`, `--dir PATH`, and `--force`; PowerShell accepts `-Version X.Y.Z`, `-Directory PATH`, and `-Force`. The POSIX installer also supports `--no-shell-profile` and `--no-path`.
 
 The installer verifies the downloaded SHA-256 digest and checks the candidate version before placement. A missing or mismatched checksum, or a network failure, stops the install. Cargo is used as a source-build fallback only when the installer recognizes a host or release with no prebuilt binary.
 
@@ -34,8 +34,8 @@ The installer verifies the downloaded SHA-256 digest and checks the candidate ve
 |---|---|
 | Linux or macOS, non-root | `$HOME/.local/bin` |
 | Linux or macOS, root | `/usr/local/bin` |
-| Windows, non-elevated | `%LOCALAPPDATA%\\cargo-cleanme\\bin` |
-| Windows, elevated | `%ProgramFiles%\\cargo-cleanme\\bin` |
+| Windows, non-elevated | `%LOCALAPPDATA%\cargo-cleanme\bin` |
+| Windows, elevated | `%ProgramFiles%\cargo-cleanme\bin` |
 
 The installers do not elevate privileges. Run from an elevated shell for a system-wide install.
 
