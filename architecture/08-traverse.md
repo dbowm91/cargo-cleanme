@@ -352,7 +352,7 @@ Consequence: **backdating a workspace's files is not sufficient to make it eligi
   directory's own mtime is part of the recency verdict"), and the portable in-repo helper that
   does it is `workspace.rs:5505-5606` (`set_path_modified` plus `backdate_tree`).
 
-> **Known defect (C036 D4, proposed — not fixed).** `README.md:138-140` tells a user whose scan
+> **Known defect (C036 D4, ready since 2026-12-08 — not fixed).** `README.md:138-140` tells a user whose scan
 > reports zero groups to "backdate the sources", which is incomplete advice: the guard also keys
 > on directory mtimes. The corrective
 > ([C036](../plans/implementation/artifact-discovery-cleanup/c036-cli-surface-truthfulness-and-documentation-drift-corrective.md)

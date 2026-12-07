@@ -17,7 +17,7 @@ roadmap. The smoke counts and release digests it used to repeat live in
 | `plans/002-long-term-roadmap.md` | roadmap ordering |
 | `plans/003-planning-process.md` | the planning rules this registry obeys |
 | `plans/adr/` | accepted decisions that constrain implementation |
-| `plans/subsystems/*-roadmap.md` | per-milestone history |
+| `plans/subsystems/*-roadmap.md` | per-milestone history, including the code-quality roadmap opened on 2026-12-08 |
 | `plans/closure/<subsystem>/<NNN>-status.md` | the requirement-to-evidence record |
 | `architecture/overview.md` | how the code actually fits together |
 
@@ -47,8 +47,12 @@ release carries it.
 | C033 | active | `plans/implementation/artifact-discovery-cleanup/c033-learned-root-reconciliation-and-unavailable-noise-corrective.md` | Omission summaries are grouped. Durable retirement of vanished learned roots is gated on proposed ADR 005, which has no implementation authority. |
 | C034 | active | `plans/implementation/artifact-discovery-cleanup/c034-default-routine-cleanup-live-happy-path-and-ownership-corrective.md` | A Unix real-Cargo happy path is proven. The remaining qualification named in the plan is outstanding. The plan's `--partitioned` sentence is historical; ADR 007 superseded that mechanism. |
 | C041 | open | `plans/implementation/artifact-discovery-cleanup/c041-update-candidate-spawn-etxtbsy-corrective.md` | `update` can fail with `ETXTBSY` before the commit. A bounded retry shipped in v0.2.11. The root cause, a deterministic reproduction, and a green gate under load are unmet. |
-| C036 | proposed | `plans/implementation/artifact-discovery-cleanup/c036-cli-surface-truthfulness-and-documentation-drift-corrective.md` | No implementation authority. It is the home for a newly found documentation defect. Do not open a second one. |
+| C036 | closing | `plans/implementation/artifact-discovery-cleanup/c036-cli-surface-truthfulness-and-documentation-drift-corrective.md` | Implemented on 2026-12-08: the six user-facing guides, the eight skills, `AGENTS.md`, the architecture corpus, this file, the two ADR surfaces whose path disagreed with their status, the `--include`/`--exclude` flag help and the `config.toml` template were corrected, and `scripts/check-published-counts.py` was added. Nine defects remain open: D7, D29, D50, D63, D64, D65, D70, D73, D77. Not yet published. It is still the home for a newly found documentation defect: extend it rather than opening a second one. |
 | C010 | proposed | `plans/implementation/distribution-release-update/c010-eggup-curl-user-agent-seam.md` | Upstream. It cannot be closed from this repository, and nothing here waits on it. |
+| C049 | ready | `plans/implementation/code-quality/c049-source-comment-de-planning-and-noise-removal.md` | 394 comment lines across 14 source files carry a plan, corrective, or ADR identifier. The safety invariants they carry survive; the tickets do not. A guard keeps them out. |
+| C050 | ready | `plans/implementation/code-quality/c050-duplicated-logic-collapse.md` | Twenty duplication families, the largest being two copies of the Cargo spawn seam and seven spellings of canonicalize-with-fallback. All behavior-preserving. |
+| C051 | ready | `plans/implementation/code-quality/c051-decompose-oversized-functions.md` | Five functions mix several concerns, the largest at 945 lines. They are correct and unreviewable. |
+| C052 | ready | `plans/implementation/code-quality/c052-proof-reason-code-out-of-prose.md` | A proof failure's reason code can still be derived from the English of its own message, through a public fallback with no in-tree caller. Latent, not live. |
 
 ## Not open
 
@@ -61,10 +65,11 @@ need their own plan. An idle roadmap is not permission to start one.
 
 The distribution line has no open milestone. v0.2.13 replaced the
 unreleasable v0.2.12, and v0.2.15 carries the scan / `--full` split. Its
-GitHub release is immutable with a valid attestation, crates.io sha256 is
-`e01cddd9…`, the automatic smoke `43492187343` failed the crates.io wait, the
-manual re-run `43495428163` is green on five targets, and the receipt is
-`plans/closure/distribution-release-update/r034-status.md`.
+GitHub release is immutable with a valid attestation. The receipt is
+`plans/closure/distribution-release-update/r034-status.md`; it owns the
+crates.io digest, the attestation, and the two smoke run identifiers, and this
+file does not restate them, so a copy here cannot drift from the record it
+claims to summarise.
 
 ## Current cleanup rule
 

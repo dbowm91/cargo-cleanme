@@ -7,7 +7,7 @@ a release.
 Date: 2026-11-09.
 Repository baseline: `main` at `5ad76cf` (published v0.2.13).
 Source roadmap: `plans/subsystems/artifact-discovery-cleanup-roadmap.md`.
-Authority: `plans/adr/010-proposed-bounded-output-claim-for-unresolved-manifests.md`
+Authority: `plans/adr/010-accepted-bounded-output-claim-for-unresolved-manifests.md`
 (accepted 2026-11-09; the acceptance block is in ADR 007 item 4).
 Depends on: ADR 010 acceptance — **hard**. C047 — **soft**. This plan
 is safe without C047, because an unbounded claim still blocks the

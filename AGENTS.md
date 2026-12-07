@@ -135,7 +135,10 @@ of truth — verify them there rather than copying them from here).
 
 Full pre-release gate: `scripts/release-check.sh` — **24 steps**, requires a
 clean tree, the `eggpack` binary, and toolchain 1.89 installed, so do not run
-it as routine verification; the ladder above is the ordinary gate.
+it as routine verification; the ladder above is the ordinary gate. A *step* is
+one of the script's top-level `echo "release-check: …"` banners; the
+indented preflight refusals and the final result are not steps. The count is
+gated by `scripts/check-published-counts.py`, so it cannot drift silently.
 
 **Report what actually ran.** A record claiming a gate passed when it was not
 run is worse than no record, because the next milestone trusts it.
@@ -160,8 +163,8 @@ run is worse than no record, because the next milestone trusts it.
 ## 4. Runtime facts that are not obvious from the filenames
 
 - **One spawn boundary.** Every external `cargo` invocation goes through the
-  `CargoRunner` / `CleanupRunner` traits (`src/workspace.rs:82` for
-  `cargo metadata`, `src/cleanup.rs:1013` for `cargo clean`) so tests can
+  `CargoRunner` / `CleanupRunner` traits (`src/workspace.rs:29` for
+  `cargo metadata`, `src/cleanup.rs:1467` for `cargo clean`) so tests can
   substitute fakes. Do not add a bare `Command::new("cargo")` — that seam is the
   project's main testability mechanism and its main risk.
 - **`config.toml` is a compile-time input.** `src/config.rs:12` embeds it with
@@ -352,26 +355,24 @@ closure records.
   `cargo cleanme clean ~/projects` remains accepted and hidden; `clean --known`
   does not move; and `cargo cleanme .` changes from a usage error to a bounded
   cleanup of `.`. The decision is recorded as dated amendment blocks in ADR 003
-  §4 and ADR 008. **Both milestones are implemented** — the gate in M018
-  (`plans/implementation/artifact-discovery-cleanup/m018-*.md`) and the
-  spelling in M019 (`m019-*.md`) — and both are **`closing`**: implemented,
-  ladder-green, and **not yet published**, so they stay open (publication is
-  not closure). The root-level `--full` and the root-level policy overrides
-  now exist; `clean --full` and `clean ROOT` remain accepted and hidden, and
-  `clean --known` still resolves to the bare invocation. **M019 may not be
-  published before M018 has shipped**, because the canonical spelling must
-  never point at an operation that refuses.
+  §4 and ADR 008. **Both milestones are implemented and published** — the
+  gate in M018 (`plans/implementation/artifact-discovery-cleanup/m018-*.md`) and
+  the spelling in M019 (`m019-*.md`) shipped in v0.2.11, with M019 not
+  published before M018, because the canonical spelling must never point at an
+  operation that refuses. The root-level `--full` and the root-level policy
+  overrides now exist; `clean --full` and `clean ROOT` remain accepted and
+  hidden, and `clean --known` still resolves to the bare invocation.
 - **C036** (`plans/implementation/artifact-discovery-cleanup/c036-*.md`,
-  *proposed*) is the open documentation-drift corrective. It is the right home
-  for a newly-found doc or message defect — extend it rather than opening a
-  second one. **Its D1 is discharged by C040**, which rewrote the root
-  `long_about` so it no longer claims a bare `cargo cleanme scan` is the full
-  machine reconciliation, and made the root manpage render from that same
-  `long_about` so the two surfaces cannot drift again. **Its D29 was added on
-  2026-10-21**: the published-release count is hand-maintained prose in three
-  documents with no gate over it, and it has now drifted three times. The
-  three copies were corrected in the same pass; the *gate* is not built, so
-  the drift is expected to recur until it is.
+  *closing* since 2026-12-08) is the open documentation-drift corrective.
+  It is the right home for a newly-found doc or message defect — extend it
+  rather than opening a second one. **Its D1 is discharged by C040**, which
+  rewrote the root `long_about` so it no longer claims a bare `cargo cleanme
+  scan` is the full machine reconciliation, and made the root manpage render
+  from that same `long_about` so the two surfaces cannot drift again. **Its
+  D29 was added on 2026-10-21**: the published-release count is
+  hand-maintained prose in three documents with no gate over it, and it has
+  now drifted three times. The three copies were corrected in the same pass;
+  the *gate* is not built, so the drift is expected to recur until it is.
 
 ## 9. Repository map
 

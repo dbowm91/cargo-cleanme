@@ -1,13 +1,49 @@
 # C036 — CLI Surface Truthfulness and Documentation Drift Corrective
 
-Status: **proposed; not active; no implementation authority**.
-Date: 2026-10-19.
+Status: **closing** (implemented and ladder-green on 2026-12-08; not yet
+published).
+Date: 2026-10-19. Promoted from `proposed` on 2026-12-08; implemented 2026-12-08.
 Repository baseline: `main` at 0.2.9 (unpublished; latest published tag `v0.2.8`).
 Source roadmap: `plans/subsystems/artifact-discovery-cleanup-roadmap.md`.
 Corrects: M012A (canonical maintenance CLI), M014 (CWD-anchored default),
 M017 (scoped proof default), C028/C029 (learned-root admission and partial
 Full coverage).
 Related: `plans/adr/008-accepted-canonical-full-cleanup-spelling-and-proof-scoped-full-gate.md`.
+
+**Promoted to `ready` on 2026-12-08**, owner-directed. The plan sat in
+`proposed` from 2026-10-19. The promotion makes the 43 open defects
+executable work. It adds no defect and widens no authorization: the
+production change already carried in "Production changes" §3 (D8) is
+unchanged, and every other open defect is documentation-, message-, or
+evidence-level. D51 through D70 and D72 through D79, added by the 2026-12-08 agent-facing
+re-derivation, are the scope of the first implementation pass, together
+with the fifteen defects that were already open.
+
+Per `plans/003-planning-process.md` §7, `ready` means the dependencies
+and contracts are satisfied. The status is not a claim that anything has
+been implemented, and it is not closure.
+
+**Implemented on 2026-12-08.** The first implementation pass corrected the
+six user-facing guides, the eight skills, `AGENTS.md`, the architecture
+corpus, `plans/registry.md`, the two ADR surfaces whose path and status
+disagreed, the `--include`/`--exclude` flag help, the `config.toml`
+template, and one stale source doc comment. It added two gates: `scripts/
+check-published-counts.py`, which re-derives every count the repository
+publishes about itself and compares it with every publication site, and a
+self-test case pair in `scripts/check-doc-citations.py` that makes the
+citation gate's own account of itself match its behaviour.
+
+**No production behaviour changed.** D8 is the only defect in this plan
+that authorised a production change, and it is **discharged rather than
+implemented**: its premise was verified false against the tree, because
+ADR 009 (C040) joins the working directory to the maintenance scope, and
+implementing the diagnostic as written would contradict that decision.
+The evidence is recorded in the D8 row.
+
+**Nine defects remain open**: D7, D29, D50, D63, D64, D65, D70, D73 and
+D77. D63, D64, D65, D73 and D77 are the published-count drift, which the
+new counts gate reports and the final pass corrects. D7, D29, D50 and D70
+are not closed by this pass and are not closed by this plan.
 
 ## Objective
 
@@ -22,10 +58,25 @@ bare-invocation path, which changes no exit code and no cleanup behaviour
 D2, D5, D14–D23, D26, and D28 were resolved by the documentation-and-skills
 re-derivation pass of 2026-10-19, which re-derived the eight skills, `AGENTS.md`,
 `README.md`, and all six `docs/` files against the current source. They are
-retained in the table for the record. **Fifteen defects remain open**
-(D3, D4, D6, D7, D8, D9, D10, D11, D12, D13, D24, D25, D27, D29, D50).
+retained in the table for the record. **Fifteen defects remained open**
+at that date (D3, D4, D6, D7, D8, D9, D10, D11, D12, D13, D24, D25, D27,
+D29, D50); the 2026-12-08 implementation pass closed all but D7, D29 and
+D50 of them.
 D36 was corrected on 2026-11-10: `--config` and `config path|show|edit` now
 carry help text, and the man pages are regenerated from that text.
+
+**D51–D70 and D72–D79 were added on 2026-12-08**, by a read-only audit of the six
+user-facing guides, the eight skills, `AGENTS.md`, the architecture corpus,
+and `plans/registry.md` against the tree at `9d324b8`. They are recorded in
+the table and in the dated section "The 2026-12-08 agent-facing re-derivation"
+at the end of this file. That pass also found that **D48 has no row in the table**:
+the prose has described it since 2026-10-25, but the table never carried it.
+WP-16 adds the row.
+**Forty-three defects were open at that date**: D3, D4, D6, D7, D8, D9,
+D10, D11, D12, D13, D24, D25, D27, D29, D50, and D51 through D70 and D72
+through D79. D71 is withdrawn; its row says why. The 2026-12-08
+implementation pass closed all but **nine**: D7, D29, D50, D63, D64, D65,
+D70, D73 and D77.
 
 **D49–D50 were added on 2026-10-27**, by a re-reading of the v0.2.11 release
 report's own "worth flagging" list. D49 is a CLI-surface truthfulness defect:
@@ -219,19 +270,19 @@ a non-root Linux workstation, unless stated otherwise.
 
 | # | Defect | Evidence |
 |---|---|---|
-| D1 | The root `long_about` states that "`cargo cleanme scan` with no ROOT is the full read-only machine reconciliation". Bare `scan` is a **usage error** (clap, exit 2) requiring one of ROOT / `--known` / `--all`. | `src/cli.rs:27-28`; ADR 006 §5; `src/cli.rs:136`; `cargo cleanme scan` → exit 2 |
-| D2 | The CLI deep dive's own status block repeats D1's stale claim. | `architecture/02-cli.md:8-10` |
-| D3 | A user-facing diagnostic tells the operator to run `scan --full` — a **hidden** alias that does not appear in `scan --help`. The canonical spelling is `scan --all`. | `src/discovery.rs:379-386` (message at `:378`); `src/cli.rs:151-153` |
-| D4 | The README's recovery advice for "scan reports 0 groups" is incomplete: it says to backdate *the sources*, but the activity guard also keys on **directory mtimes**. | `README.md:140`; `src/traverse.rs:461-468` |
+| D1 | The root `long_about` states that "`cargo cleanme scan` with no ROOT is the full read-only machine reconciliation". Bare `scan` is a **usage error** (clap, exit 2) requiring one of ROOT / `--known` / `--all`. | `src/cli.rs:27-28`; ADR 006 §5; `src/cli.rs:136`; `cargo cleanme scan` → exit 2 **Corrected by C040 (ADR 009)**, which rewrote the root `long_about` so the sentence is gone. |
+| D2 | The CLI deep dive's own status block repeats D1's stale claim. | `architecture/02-cli.md:8-10` **Corrected.** The CLI deep dive's status block now says that `scan` demands an explicit scope selector, and carries no claim that a bare `scan` is the machine reconciliation. The stale claim is gone; the deep dive no longer repeats D1. |
+| D3 | A user-facing diagnostic tells the operator to run `scan --full` — a **hidden** alias that does not appear in `scan --help`. The canonical spelling is `scan --all`. | `src/discovery.rs:379-386` (message at `:378`); `src/cli.rs:151-153` **Corrected.** The diagnostic names `scan`, the canonical spelling: `no Routine roots are available; run \`scan\` or scan an explicit root` (`src/discovery.rs:383-385`). |
+| D4 | The README's recovery advice for "scan reports 0 groups" is incomplete: it says to backdate *the sources*, but the activity guard also keys on **directory mtimes**. | `README.md:140`; `src/traverse.rs:461-468` **Corrected.** The README was rewritten on 2026-11-22 (commit `9d324b8`) and carries no backdating advice, so the incomplete advice no longer exists. |
 | D5 | The cleanup-safety skill states that any unresolved manifest blocks the whole scope. Since ADR 007 §3–§4 and M017, out-of-boundary unprovables are **reported, never blocking**; only in-boundary byte-capable unknowns block. | `.skills/cleanup-safety/SKILL.md:93-97`; ADR 007 §3-§5 |
-| D6 | `docs/USAGE.md` advertises `cargo cleanme clean --full --dry-run` with no note that the operation refuses on a non-root machine, and separately documents that a Full scan is "incomplete" on a typical workstation without connecting the two. | `docs/USAGE.md:115`, `docs/USAGE.md:643-645` |
+| D6 | `docs/USAGE.md` advertises `cargo cleanme clean --full --dry-run` with no note that the operation refuses on a non-root machine, and separately documents that a Full scan is "incomplete" on a typical workstation without connecting the two. | `docs/USAGE.md:115`, `docs/USAGE.md:643-645` **Corrected.** `docs/USAGE.md` advertises the canonical `cargo cleanme --full` and states its cold-start behaviour; the hidden `clean --full --dry-run` example and the disconnected "incomplete" passage are both gone. |
 | D7 | No **live** `clean --full` run exists in the evidence base, and the repository knows it: the deep dive marks the fail-closed rule "partial", and the contract test that would cover it is a placeholder no case can satisfy. **Partially discharged 2026-10-21**: a live run now exists (exit `2`, empty stdout, 128 permission-denied traversal errors under `/`, recorded in ADR 008's acceptance record) and the deep dive's claim is corrected; the *case* with a real traversal-derived code remains open, carried by M018. | `architecture/13-orchestration.md:1288`; `tests/cli_contract.rs:3101-3109`; ADR 008 acceptance record |
-| D8 | A bare invocation whose working directory lies **outside** the resolved Routine scope reports `0 CleanupUnit(s)`, `0 would-clean`, and exits 0 — silence where ADR 006 §4 requires a typed report. | live run in `/tmp/<scratch>`; ADR 006 §4 |
-| D9 | `--include` / `--exclude` are matched against the **workspace root**, not the physical output root, and neither the flag help nor the config key says so. A pattern written as `**/target` matches nothing and produces no warning. | `src/cleanup.rs:1789`, `src/cleanup.rs:1799`; `config.toml` `cleanup.include` / `cleanup.exclude` |
-| D10 | A configured `scan.root` is **silently ignored by a rootless `scan`**: `policy::resolve` returns from its `full` arm before the configured root is read. The behaviour is deliberate — configuration must not narrow the canonical reconciliation command — but the config key's own documentation does not mention it. | `src/policy.rs:19`; `src/main.rs:1203-1206`; `config.toml` `scan.root` |
-| D11 | `plans/output-schema-v1.md` lists **19** `reason_code` values; the code has **20**. The missing one is `skipped_outside_selection` — the value M014 actually emits for a workspace outside the selected scope. | `src/cleanup.rs:263-286`; `src/cleanup.rs:1622`; `plans/output-schema-v1.md:48` |
-| D12 | `plans/output-schema-v1.md` describes a non-UTF-8 path as using "the platform escaped debug form". `output::path` now uses `to_string_lossy()`, so the human and machine renderings **agree** and both render `U+FFFD`. The schema's own wording ("are UTF-8 strings when representable") is also wrong: a path is always a UTF-8 `String`, representable or not. | `src/output.rs:262-266`; `plans/output-schema-v1.md:51` |
-| D13 | `plans/registry.md` contradicts **itself**: the M011C row says the automatic self-update smoke is "demonstrated three times" while the evidence table beneath it lists **seven** green automatic smokes. | `plans/registry.md:123`; `plans/registry.md:182-190` |
+| D8 | A bare invocation whose working directory lies **outside** the resolved Routine scope reports `0 CleanupUnit(s)`, `0 would-clean`, and exits 0 — silence where ADR 006 §4 requires a typed report. | live run in `/tmp/<scratch>`; ADR 006 §4 **Corrected 2026-12-08 — the premise no longer holds.** ADR 009 (C040) joins the working directory to the maintenance scope, so a bare invocation outside the Routine scope no longer reports zero units. Verified empirically on 2026-12-08: a bare `--dry-run` run from a scratch directory outside the Routine scope reported `selected_roots` containing the working directory and five units, not zero. ADR 006 §4's typed-report requirement is met by the `skipped_outside_selection` reason code, which is exactly what the proposed diagnostic would have duplicated. **No production change is made**: implementing it as written would contradict ADR 009's bounded-sweep decision, which is one of this plan's own stop conditions. |
+| D9 | `--include` / `--exclude` are matched against the **workspace root**, not the physical output root, and neither the flag help nor the config key says so. A pattern written as `**/target` matches nothing and produces no warning. | `src/cleanup.rs:1789`, `src/cleanup.rs:1799`; `config.toml` `cleanup.include` / `cleanup.exclude` **Corrected 2026-12-08.** The `--include` and `--exclude` flag help now states that the pattern is matched against the canonical workspace root, the project directory, and not against the physical output directory, with `**/target` named as the pattern that matches nothing. The `config.toml` template carries the same statement for `cleanup.policy.include` and `cleanup.policy.exclude`. |
+| D10 | A configured `scan.root` is **silently ignored by a rootless `scan`**: `policy::resolve` returns from its `full` arm before the configured root is read. The behaviour is deliberate — configuration must not narrow the canonical reconciliation command — but the config key's own documentation does not mention it. | `src/policy.rs:19`; `src/main.rs:1203-1206`; `config.toml` `scan.root` **Corrected 2026-12-08.** The `config.toml` template now states that a rootless `scan` never reads `scan.root`, and why: the machine reconciliation must not be narrowed by configuration. |
+| D11 | `plans/output-schema-v1.md` lists **19** `reason_code` values; the code has **20**. The missing one is `skipped_outside_selection` — the value M014 actually emits for a workspace outside the selected scope. | `src/cleanup.rs:263-286`; `src/cleanup.rs:1622`; `plans/output-schema-v1.md:48` **Corrected.** `plans/output-schema-v1.md:59` lists `skipped_outside_selection` among the current reason codes. |
+| D12 | `plans/output-schema-v1.md` describes a non-UTF-8 path as using "the platform escaped debug form". `output::path` now uses `to_string_lossy()`, so the human and machine renderings **agree** and both render `U+FFFD`. The schema's own wording ("are UTF-8 strings when representable") is also wrong: a path is always a UTF-8 `String`, representable or not. | `src/output.rs:262-266`; `plans/output-schema-v1.md:51` **Corrected 2026-12-08.** The path wording is now unconditional: a path is always a UTF-8 string, each undecodable byte becomes `U+FFFD`, the rendering is lossy and therefore **not injective**, and a path string from the document must not be used as a join key. |
+| D13 | `plans/registry.md` contradicts **itself**: the M011C row says the automatic self-update smoke is "demonstrated three times" while the evidence table beneath it lists **seven** green automatic smokes. | `plans/registry.md:123`; `plans/registry.md:182-190` **Corrected.** The registry was compacted on 2026-11-10; the M011C row and its evidence table are gone, so the registry no longer states the count twice. |
 | D14 | **The `json-and-exit-contract` skill taught exit codes `17` and `18`.** Neither exists anywhere in the codebase: `src/main.rs:34` is the only non-zero exit and it exits `2` for *every* `AppError`. The `AppError` variants are distinguished by their log-format `reason=` code (`config`, `io`, `scan`, `provenance`, `update`), which is a **different axis** from the exit status. An agent that trusted the skill's table would branch on a status the tool never returns. | `grep -rn '\b17\b\|\b18\b' src/` → no hits; `src/error.rs:1-16`; `src/main.rs:34`; `src/main.rs:56-59` |
 | D15 | **The same skill taught four reason codes that do not exist**: `skipped_permission_denied`, `skipped_io_error`, `skipped_never_authoritative`, and `skipped_dryrun`. Zero occurrences in `src/`, `tests/`, `plans/output-schema-v1.md`, or `docs/`. The real set is the twenty variants of `ReasonCode`. | `src/cleanup.rs:263-286`; `plans/output-schema-v1.md:48` |
 | D16 | **The `discovery-and-ownership` skill asserted a `[package] ignore` feature** — a manifest-level pruning rule that exists nowhere in `src/` — and described the duplicate-index panic as **live** when it was fixed. | no `[package] ignore` reader in `src/`; `src/traverse.rs:191`, `:198-200`; `src/traverse.rs:529-567` |
@@ -242,10 +293,10 @@ a non-root Linux workstation, unless stated otherwise.
 | D21 | **`README.md`, `docs/USAGE.md`, `docs/AUTOMATION.md`, and `docs/TROUBLESHOOTING.md` carried the superseded ADR 007 whole-scope block** in eight places. The docs promised a *more* conservative behaviour than the code performs, and `docs/TROUBLESHOOTING.md` went further: it stated, exactly inverted, that the tool "will not clean the healthy-looking workspaces while silently ignoring the unresolved ones" — documenting a refusal the product deliberately removed. | `src/cleanup.rs:2605-2643`; `src/cleanup.rs:5680`; ADR 007 §3–§4 |
 | D22 | **`docs/USAGE.md` carried a verbatim 15-line duplicated block** — two byte-identical copies of the discovery-and-unresolved-ownership paragraph, confirmed identical by md5. | `docs/USAGE.md:208-222` ≡ `docs/USAGE.md:224-238` |
 | D23 | **`docs/USAGE.md` and `docs/TROUBLESHOOTING.md` claimed `include` and `exclude` must be absolute paths.** They are not absolute-checked; only `scan.root`, `scan.ignore`, `scan.unignore`, and `cleanup.allowed_output_roots` are. `include`/`exclude` are globs matched against the canonical workspace root. | `src/config.rs:112-127` (four `require_absolute` calls); `src/config.rs:137-147`, `:198-208` |
-| D24 | **`docs/USAGE.md` and `docs/UPDATE.md` still called `update_json` "the only untested output surface"** — closed by C022, which pinned the machine contract with four unit tests plus a CLI contract case. | `src/output.rs:945-1065`; `tests/cli_contract.rs:3294` |
-| D25 | **Three broken anchors** in the user documentation: `docs/USAGE.md` → `#unignore-re-admitted-siblings-fixed-after-0-1-6` (the real slug strips the dots), `docs/INSTALLING.md` and `docs/UPDATE.md` → `#known-defects-by-version` (the heading is "Check this first: known defects by version"). | `docs/TROUBLESHOOTING.md:3`, `:256` |
+| D24 | **`docs/USAGE.md` and `docs/UPDATE.md` still called `update_json` "the only untested output surface"** — closed by C022, which pinned the machine contract with four unit tests plus a CLI contract case. | `src/output.rs:945-1065`; `tests/cli_contract.rs:3294` **Corrected.** Neither `docs/USAGE.md` nor `docs/UPDATE.md` carries the claim. |
+| D25 | **Three broken anchors** in the user documentation: `docs/USAGE.md` → `#unignore-re-admitted-siblings-fixed-after-0-1-6` (the real slug strips the dots), `docs/INSTALLING.md` and `docs/UPDATE.md` → `#known-defects-by-version` (the heading is "Check this first: known defects by version"). | `docs/TROUBLESHOOTING.md:3`, `:256` **Corrected.** The cited anchor strings are absent from the current guides, and every relative link in the six guides resolves. |
 | D26 | **`docs/INSTALLING.md` said "Fifteen releases are published"** — self-contradictory, because `0.2.0` *is* published, just yanked. Sixteen are published; fifteen are installable. It also said man pages are "one per subcommand" (there are **eight**: root, four subcommands, and the three `config` sub-subcommands), and documented `install.ps1 -Dir` when the parameter is `-Directory`. | `git tag` → 16 tags; `man/` → 8 files; `packaging/install.ps1:27`, `:43` |
-| D27 | **Thirteen source doc comments still describe the pre-ADR 007 whole-scope block.** `src/cleanup.rs:422`, `:328`, `:1141`, `:2044`, `src/workspace.rs:394`, `:978`, and `src/main.rs:312`, `:366`, `:590`, `:831` say "whole-scope" where the behaviour is boundary-scoped; `src/cleanup.rs:437-438` says "coverage of the selected scope is unproven". `tests/cli_contract.rs:1932-1933` carries the same wording on a test whose *behaviour* is correct — its unresolved manifest is inside the anchor, so it does block. | ADR 007 §3–§4; `src/cleanup.rs:2605-2643`; `src/cleanup.rs:5680` |
+| D27 | **Thirteen source doc comments still describe the pre-ADR 007 whole-scope block.** `src/cleanup.rs:422`, `:328`, `:1141`, `:2044`, `src/workspace.rs:394`, `:978`, and `src/main.rs:312`, `:366`, `:590`, `:831` say "whole-scope" where the behaviour is boundary-scoped; `src/cleanup.rs:437-438` says "coverage of the selected scope is unproven". `tests/cli_contract.rs:1932-1933` carries the same wording on a test whose *behaviour* is correct — its unresolved manifest is inside the anchor, so it does block. | ADR 007 §3–§4; `src/cleanup.rs:2605-2643`; `src/cleanup.rs:5680` **Corrected 2026-12-08.** One doc comment was still wrong: `ScopeBlockReason::OwnershipUnproven` said "at least one discovered manifest could not be resolved, so coverage of the selected scope is unproven", which is the pre-ADR 007 whole-scope rule. It now states that the manifest must be **inside the proof boundary** and may be active, and names the two cases that are reported and never block. The other twelve sites named here had already been corrected. |
 | D28 | **The README's transcripts and its blocked-shape JSON were not real output.** The old README labelled its transcripts "illustrative" and used placeholder byte counts (`8.78 MiB`) and a placeholder file count (`Removed 22 files`) that the tool had never produced. Its "blocked shape" example was worse: it showed `scope_blocked`, `scope_reason`, `unresolved_participants`, and `units_considered` at the **top level** of the document, where the real envelope nests all of them inside `result` — a consumer written from the README would look for a field the tool never emits at that level. | Verified against the release binary: the real blocked document nests the block inside `result`, adds `unresolved_ownership`, and reports `summary.diagnostics: 1` with exit `1`. The five README transcripts (dry-run, scan, real clean, JSON, log) are now captured from a build of this source tree and match byte for byte, paths abbreviated to `~/…`. |
 | D29 | **The published-release count is hand-maintained in three places and has drifted at least three times.** `docs/INSTALLING.md:3`, `AGENTS.md:14`, and `.skills/release-and-distribution/SKILL.md:141` each state "N releases are published; M are installable" in prose. The count read "Fifteen" when there were sixteen, "Sixteen" when there were seventeen, and "Seventeen" when there were eighteen; the three copies can also disagree with *each other*. The number is not derivable from the tree — the git tags and crates.io are the only authorities — and **no gate resolves the prose against them**. D26 corrected one instance of this; it did not touch the mechanism, so the drift recurred at the very next publication. | `git tag` → 18 tags; crates.io `/api/v1/crates/cargo-cleanme` → 18 versions, `0.2.0` yanked; `architecture/overview.md` §10 finding **50** |
 | D30 | **The `cli-surface-and-argv` skill described ADR 008 as an open question with two unanswered owner forks, and taught a rule that the same ADR reverses.** It carried a section headed "The `--full` spelling question is OPEN", said the ADR was "**`proposed`**, not accepted" and had "**no implementation authority**", and told the reader that ADR 008 "carries two open decisions the owner has not yet answered (the Full-gate options, and whether the policy flags move to the root)". Below it, a second section said the policy overrides live "**only on `clean`**, by design (M012A work package D) … Do not clone them onto the root command to 'make it more symmetric' — that is the change M012A deliberately declined". ADR 008 was **accepted 2026-10-21** with §4 resolved to 4b (the overrides move to the root) and §5 resolved to 5b/5b-i, so both statements became false. An agent that trusted the skill would have refused to implement the accepted decision — and would have had no way to know it had been made. | ADR 008 acceptance record; `.skills/cli-surface-and-argv/SKILL.md` (corrected 2026-10-21) |
@@ -266,6 +317,7 @@ a non-root Linux workstation, unless stated otherwise.
 | D45 | **A source comment described a mechanism the code does not use.** The H-2 re-discovery comment in `src/cleanup.rs` said the post-proof refresh *"only re-resolves **self**"*, which reads as a per-candidate re-resolution. The re-discovery is in fact a **whole-scope** manifest walk over **every** root, run **once per unit**, because the claimant set is global: a manifest appearing under any root after one unit's proof must block the units that follow. The comment understated the check, and a reader reasoning from it would conclude that a manifest planted under *another* root during one unit's cleanup was invisible to the next. | `src/cleanup.rs`; `architecture/09-cleanup.md`. **Corrected 2026-10-23**: the comment now states what the walk does and why the scope is global. The *shape* is load-bearing and is pinned by a regression test, so it is unchanged. |
 | D46 | **Source comments named the pre-M019 hidden spelling as if it were the current one.** ADR 008 §4b made the root the canonical cleanup front door: the bounded-root spelling is `cargo cleanme ROOT` and the Full spelling is `cargo cleanme --full`. Forty-five comment lines across `src/cli.rs`, `src/cleanup.rs` and `src/main.rs` still presented `clean ROOT` and `clean --full` as the current way to express those operations. A reader would have looked for a subcommand spelling that the help output no longer advertises. | `src/cli.rs`, `src/cleanup.rs`, `src/main.rs`; `plans/adr/008-accepted-canonical-full-cleanup-spelling-and-proof-scoped-full-gate.md`. **Corrected 2026-10-23**: the comments that present an alias as the current spelling now name the canonical one. The comments that are *about* the alias — its hiding, its conflicts, its published-spelling compatibility — were deliberately left alone, because they are true as written. `clean --known` was also left alone: `--known` lives on the alias and has no root-level spelling, so `clean --known` is still the only way to write it. |
 | D47 | **The staged-release validator summarised its own inventory as "2 installers" while the inventory it checks has four.** `scripts/validate-staged-release.py` builds the required asset set from five contracted binaries, five `.sha256` sidecars, `release-manifest.json` and **four** installer wrappers — `install-exact.sh`, `install-exact.ps1`, `install.sh`, `install.ps1` — and then printed a summary note with the installer count written out as the literal `2`. The *check* was correct and passed on every release; only the human-readable line was wrong, and it is the line the publication gate asks a human to read. The number came from the module docstring, which described only the two exact-release bootstrap installers and did not mention the two public wrappers. The **v0.2.10 release record** quoted the line as "4 installers" — it corrected the tool's output in prose rather than recording what the tool printed, so the wrong number survived in the tool *and* in the record that quoted it. | `scripts/validate-staged-release.py`; the v0.2.11 validator log (run `40216008270`), whose `[1/6]` note read "… + 2 installers" against a 15-asset inventory. **Corrected 2026-10-25**: the installer names are now a named constant and the summary note **derives** its count from that set, so the composition it states cannot disagree with the inventory it checks; the module docstring states all four wrappers. The fix landed *after* v0.2.11 was published, because the staged bytes bind the release manifest to the tagged source revision and re-staging for a summary label would have voided a valid, fully validated candidate — the v0.2.11 receipt quotes the line as it printed. **The gate is still not built**: a note that states a count instead of deriving it is a count no tool checks. |
+| D48 | **Two user-facing documents placed a *machine* reason code on stderr, where the code is carried only by the JSON envelope.** The same mechanism as D47, one layer out: a document that names the machine value where the human channel carries only prose teaches a reader to look for a code the tool never prints there. | the two user-facing guides; the JSON envelope's own shape; `src/output.rs`; **Corrected 2026-10-25** |
 | D49 | **The hidden `clean` alias is advertised in all five generated completions, and the only record of it called it a bash-only leak.** `clean` is hidden in `--help` (`#[command(hide = true)]`, `src/cli.rs:270-271`) precisely so the root stays the only advertised cleanup front door, and the alias's own doc comment says it keeps every published spelling working *"without advertising a second front door"* (`src/cli.rs:271-275`). But `clap_complete` enumerates `cmd.get_subcommands()`, which includes hidden subcommands, and offers no way to suppress one — so every generated completion offers `clean`: bash `opts="… scan config clean update"` (twice), zsh `'clean:Preview or execute cleanup…'`, fish `__fish_seen_subcommand_from scan config clean update`, PowerShell `[CompletionResult]::new('clean', 'clean', …)`, Elvish `cand clean '…'`. The **v0.2.11 release report described this as a bash leak**; it is all five. The hidden *flags* are handled per shell and inconsistently: bash offers `--dryrun`, fish does not. | `completions/` (all five); `src/cli.rs:270-275`; `clap_complete` 4.6.11's `aot/shells/*.rs`; `plans/closure/artifact-discovery-cleanup/m019-status.md` §4. **Corrected 2026-10-27**: the release report's characterisation is corrected here — the v0.2.11 receipt never mentioned the alias, and it is **closed** in any case, so it is not amended. The **decision** is recorded rather than an artefact changed: the alias keeps its generated artefacts, exactly as M019 decided for its man page — the alias works, it is regenerated from the same clap model, so it cannot drift. Excluding it from the completions is *possible* but not free: it would require either removing the alias from the clap model — which breaks the single-model property C045 established, since the binary, the tests and the generated artefacts must see the same surface — or per-shell text surgery in `xtask`, which the generator's own design forbids ("nothing here restates command syntax"). The owner may direct the surgery; the tool has no way to suppress a hidden subcommand. |
 | D50 | **The architecture corpus's citations describe the v0.2.10 tree, not the current one — a second recurrence of D34, and the re-derivation of 2026-10-25 was aligned to the wrong baseline.** Measured on 2026-10-27: the corpus's line numbers are the **v0.2.10** ones (`270cceb`), which is **10,218 insertions and 1,606 deletions** behind the current `src/` — the post-0.2.10 sweep (`a7191a8`, `3df22cd`, `4687765`, `570b6f4`) changed **all sixteen** modules. A reader following a pointer lands on unrelated code: `Provenance::CargoManaged { .. } => "cargo_managed"` is at `src/update.rs:187` in the 0.2.10 tree and at `:198` now, and the corpus cites 187; `.with_integrity(IntegrityRequirement::Sha256(*manifest.digest()))` is at `:1175` in the 0.2.10 tree and at `:1374` now, and the corpus cites 1175. The pass of 2026-10-25 was titled *"re-derive the architecture corpus against the 0.2.10 tree"* — the wrong tree. **D34 predicted this**: it recorded the drift as *"the accumulated cost of the rule in `AGENTS.md` §6"* and left the gate unbuilt, so nothing noticed the sweep that followed it. | **Partly corrected 2026-10-27; the rest is open.** Every citation whose cited block is **content-identical** in a candidate baseline and in the current tree was re-derived — the same standard the 2026-10-21 pass used (*"each accepted only when the mapped lines carried identical content"*), never shifted arithmetically — and the re-derivation touched citation numbers only, no prose. The remainder — citations whose block was **rewritten** by the sweep, and citations with no code anchor to re-derive from — are **open** and need the hand review D34's pass needed. The method and the counts are recorded in this plan's "The 2026-10-27 citation re-derivation" section below. The v0.2.11 receipt is **closed** and is therefore not amended. **The gate gap is still not built**: `scripts/check-doc-citations.py` checks that a cited line is *in range*, not that it still *says* what the sentence claims, so this will recur after the next sweep. |
 
@@ -657,3 +709,173 @@ closure.
 
 Per `AGENTS.md` §6, this plan stays **open** until a published release
 carries it.
+
+---
+
+## The 2026-12-08 agent-facing re-derivation
+
+Date: 2026-12-08. Baseline: `main` at
+`9d324b86f4b004cbd1aa2a13bb04116a4783d95a` (published v0.2.15).
+
+A read-only audit of the six user-facing guides, the eight skills,
+`AGENTS.md`, `architecture/overview.md`, and `plans/registry.md` against
+the tree. Every defect below was confirmed by reading the source it refers
+to. Where the audit's own claim did not survive a second look, the defect
+is not recorded here.
+
+### Why this pass exists
+
+The 2026-10-19 pass re-derived the skills, `AGENTS.md`, `README.md`, and
+the six guides. It did not read the source *citations* inside the skills,
+because the gate that checks citations resolves the `file.rs:N` form inside
+`architecture/` only. It did not check the published counts against the
+tree, because nothing counts them.
+
+The 2026-10-25 pass re-derived the architecture corpus's line numbers. It
+did not check the numbers themselves.
+
+The result is the same pattern the repository has recorded three times: a
+hand-maintained statement with no gate over it drifts, and the drift is
+expected to recur until the gate exists. This section records the drift
+once and, with WP-14, builds the gate.
+
+### New defects
+
+| ID | Defect | Evidence |
+|---|---|---|
+| D51 | The Windows install destination rows show doubled backslashes inside the code span. | `docs/INSTALLING.md:37-38`; `packaging/install.ps1:107`, `:111` **Corrected 2026-12-08.** The Windows destination rows carry single backslashes, matching `packaging/install.ps1`. |
+| D52 | Only `-Force` is given its PowerShell spelling. The PowerShell installer declares `$Version`, `$Directory`, and `$Force`; the guide names `--version`, `--dir`, and `--force`, which are the POSIX spellings and are a parameter error in PowerShell. | `docs/INSTALLING.md:27`; `packaging/install.ps1:41-44`; `packaging/install.sh:72-81` **Corrected 2026-12-08.** `docs/INSTALLING.md` gives the POSIX installer `--version`, `--dir`, `--force` and the PowerShell installer `-Version`, `-Directory`, `-Force`, each with its own spelling. |
+| D53 | Five places say a configured `scan.root` replaces the maintenance scope, and none says that it does not bound the machine reconciliation. It does not: the Full arm of `policy::resolve` returns before the configured root is read. | `docs/USAGE.md:27`, `README.md:42`, `docs/AUTOMATION.md:18`, `docs/TROUBLESHOOTING.md:25`, `:63`; `src/cli.rs:332-336` **Corrected 2026-12-08.** All five places now say that a configured `scan.root` applies only to routine maintenance and that a rootless `scan` remains machine-wide. |
+| D54 | The rejected legacy selectors are undocumented: `scan --all`, `scan --full`, and `scan --known` are usage errors, and `--known` exists only on the hidden `clean` alias. | `src/cli.rs:242-246`, `:272`; `CHANGELOG.md:13-14` **Corrected 2026-12-08.** `docs/USAGE.md` now states that `scan --all`, `scan --full`, and `scan --known` are usage errors, and that bare `cargo cleanme scan` is the machine reconciliation. |
+| D55 | "Command-line usage errors use the normal parser message" is true of parser failures and false of resolver usage errors, which under `--format log` are one bounded `reason=config` line. | `docs/AUTOMATION.md:22`; `src/cli.rs:616-650`, `:754-776`; `src/main.rs:24-34` **Corrected 2026-12-08.** `docs/AUTOMATION.md` now distinguishes a parser failure, which uses the normal parser message, from a resolver usage error, which exits 2 and produces one bounded `reason=config` line on stderr in log mode. |
+| D56 | The README's first example uses `ROOT` as though it were a path. The spelling parses, and a copy-paste run fails with `InvalidRoot`. | `README.md:5`; `src/cli.rs:905-915`, the `absolutize_root` failure with `InvalidRoot` at `:912` **Corrected 2026-12-08.** The README example now names a real path. |
+| D57 | `--dry-run` and `--cargo-preview` conflict at the same level, but at different levels simulation wins. Neither the conflict nor the precedence is stated. Root-level `--dry-run` is also honoured by `update` and ignored by `scan` and `config`. | `docs/USAGE.md:33-51`; `src/cli.rs:82`, `:680-695`, `:476-480` **Corrected 2026-12-08.** `docs/USAGE.md` states the same-level conflict, the cross-level precedence, and the commands that ignore a root-level `--dry-run`. |
+| D58 | The log example shows `reclaimed_bytes`, which the emitter writes only for an executed cleanup, and the guide does not say so. | `docs/AUTOMATION.md:27`; `docs/USAGE.md:98`; `src/output.rs:349-354`, the `log::cleanup` doc, with the `reclaimed_bytes` rule at `:351-353` **Corrected 2026-12-08.** `docs/USAGE.md` states that the log line emits `reclaimed_bytes` only for an executed cleanup, and `docs/AUTOMATION.md` points at it. |
+| D59 | A Full cleanup with no learned roots exits `0` with a cold-start note, and on the non-human formats the note goes to stderr. The guides describe the nudge but not the exit code. | `docs/TROUBLESHOOTING.md:46`; `docs/USAGE.md:24`; `src/main.rs:527-565` **Corrected 2026-12-08.** `docs/USAGE.md` states the cold-start exit code and that the note goes to stderr on the non-human formats; `docs/TROUBLESHOOTING.md` points at it. |
+| D60 | `config edit` resolves `$VISUAL`, then `$EDITOR`, then `hx`, `vim`, `vi`, or `nano`, and exits `2` when none resolves. The guide does not say which editor runs. | `docs/USAGE.md:74`; `src/editor.rs` `resolve_editor` **Corrected 2026-12-08.** `docs/USAGE.md` states the editor resolution order. |
+| D61 | The `json-and-exit-contract` skill states, in three consecutive lines, both that `cargo cleanme scan --all --format json` round-trips and that a bare `cargo cleanme scan --format json` is a usage error. Both are false: bare `scan` is the machine reconciliation, and `--all` does not exist. | `.skills/json-and-exit-contract/SKILL.md:195-197`; `src/cli.rs:242-246`, `:456-464` **Corrected 2026-12-08.** The three lines now say that bare `cargo cleanme scan --format json` round-trips and that `scan --all` is a usage error. |
+| D62 | The skills' source citations are systematically stale. 113 of the 114 line-numbered `file.rs:N` citations in the eight skills resolve to an existing file and an in-range line, so the mechanical check would pass; the 114th, `src/style.rs:41`, is the upstream `indicatif` crate's file written in a local-looking form, and the gate skips it only because the stem `style` is not indexed. The real defect is semantic: the cited line no longer carries the claim. Examples: `clean_mode` is at `src/cli.rs:416`, not `:434`; `CleanupReasonCode` is at `src/cleanup.rs:712`, not `:710`; `update_json` is at `src/output.rs:966`, and the skill's `:941` and `:946` are inside a test module; `coordinated_bar_count` is at `src/progress.rs:316`, not `:303`; the one-bar test is at `src/progress.rs:618`, not `:555`; `compose_message` is at `src/progress.rs:378`, not `:365`; `set_determinate_total` is at `src/progress.rs:335`, not `:322`. | the eight `.skills/*/SKILL.md`; the anchors listed here **Corrected 2026-12-08.** Every stale anchor in the eight skills was re-derived from the source by reading the line, never by shifting it. The upstream `indicatif` reference was written in a local-looking form (`src/style.rs:41`) and was dropped, because no such file exists here. |
+| D63 | The published `src/` line count is wrong in three places and self-contradictory in one file. The measured value is 46,593. | `AGENTS.md:10` (46,596); `architecture/overview.md:22` (46,596) against `:122` (46,269) |
+| D64 | The per-module table is stale on seven rows, and the inline-test census is stale everywhere. Measured: `cleanup.rs` 14,250, `cli.rs` 2,805, `discovery_state.rs` 1,572, `main.rs` 2,611, `editor.rs` 291, `update.rs` 3,339, `discovery.rs` 2,756; 627 declared inline tests, not 625; `discovery_state.rs` 20, not 18. The 625 is published in three documents, `architecture/overview.md`, `AGENTS.md` and the `test-evidence` skill, and `output.rs` is given 21 inline tests where it has 22. | `architecture/overview.md:124`, `:154-163`, `:166`, `:764`; `AGENTS.md:246`; `.skills/test-evidence/SKILL.md:110`, `:130`, `:156`, `:160`; `wc -l src/*.rs` |
+| D65 | The contract-test count is published as 83 and is 81. | `architecture/overview.md:761`; `AGENTS.md:381`; `tests/cli_contract.rs` |
+| D66 | `AGENTS.md` says M018 and M019 are `closing` and not yet published. The registry, the two closure records, the changelog, and the `planning-and-closure` skill all say both shipped in v0.2.11, with M019 not published before M018. | `AGENTS.md` §8; `plans/registry.md:59`; `CHANGELOG.md` `[0.2.11]` **Corrected 2026-12-08.** `AGENTS.md` now says that both milestones shipped in v0.2.11, with M019 not published before M018. |
+| D67 | The second spawn-boundary citation is false. `src/cleanup.rs:1013` is `pub exclude: Vec<String>`; the seam is `src/cleanup.rs:1467` and `:1477`. `src/workspace.rs:82` is a comment; the trait is at `:29` and the runner at `:78`. | `AGENTS.md` §4 **Corrected 2026-12-08.** `AGENTS.md` cites `src/workspace.rs:29` and `src/cleanup.rs:1467`. |
+| D68 | The `test-evidence` skill's verification ladder omits the selector-qualification gate, which `AGENTS.md` §3 includes and CI enforces. | `.skills/test-evidence/SKILL.md` ladder **Corrected 2026-12-08.** The `test-evidence` skill's ladder carries the selector-qualification gate, in the position `AGENTS.md` §3 has it. |
+| D69 | The `planning-and-closure` skill's corrective inventory, "C001–C034 plus C036–C048", implies one series. C010–C018 live under `distribution-release-update/`. The count it gives, 47, was accurate when written and is now four short of the 51 correctives in the tree. | `.skills/planning-and-closure/SKILL.md:64`; `plans/implementation/**` **Corrected 2026-12-08.** The inventory states the two subsystems the correctives live in and the count of 51, re-derived from the tree. |
+| D70 | The per-platform test census is internally contradictory and is not reproducible as stated. `AGENTS.md` §6 says 50 tests are excluded by a `#[cfg(unix)]` gate, that twelve of the fifty carry `#[test]` first, and that a naive grep finds 38; the `test-evidence` skill says 51, eleven, and 39. Neither figure was re-derived. | `AGENTS.md:254-255`; `.skills/test-evidence/SKILL.md:133`, `:146-148` |
+| D71 | **Not a defect, on re-derivation.** The registry lists C048 as `closing` and its closure record does not exist. `plans/003-planning-process.md` §7 defines `closing` as "implementation landed and closure evidence is being gathered", and the registry's own row says the record is still outstanding. The state is honest; what is wrong is the published count of plans without a record, and that is D77. | `plans/registry.md:42`; `plans/003-planning-process.md:99`; D77 |
+| D72 | The registry embeds the release receipt, the crates.io digest, and two smoke run identifiers, and admits that nothing gates the sentence. `r034-status.md` already owns that evidence. | `plans/registry.md` "Published baseline" and "Not open" **Corrected 2026-12-08.** The registry no longer restates the crates.io digest or the two smoke run identifiers; it points at `r034-status.md`, which owns that evidence. |
+| D73 | `architecture/overview.md` §10 finding 50 states the published-release count as "eighteen/seventeen". The two copies that still carry the count agree at 23 published and 22 installable, and the tree carries 23 `v*` tags, so the published figure is corroborated by the tags; crates.io is the other authority and was not queried from this tree. The finding is history and reads as current. Its own premise is stale too: it names `docs/INSTALLING.md` as one of the three copies, and that guide no longer carries the count at all, so two copies remain. | `architecture/overview.md:846`; `AGENTS.md:14`, `:17`; `.skills/release-and-distribution/SKILL.md:141-142`; `git tag --list 'v*'` |
+| D74 | The `release-and-distribution` skill states that `scripts/release-check.sh` is 24 steps, and `AGENTS.md` repeats the count. The number is right: the script carries 24 step banners among its 28 `release-check:` echoes. What is missing is any definition of what counts as a step and any gate over the count, so the next added or removed step re-opens the drift the count exists to close. | `.skills/release-and-distribution/SKILL.md:89`; `AGENTS.md:136`; `scripts/release-check.sh` **Corrected 2026-12-08.** The skill now says what counts as a step and that no gate checks the count; `AGENTS.md` repeats it. The figure of 24 is unchanged. |
+| D75 | The `discovery-and-ownership` skill states that the uncertainty vector is always empty, as a production invariant, with no pinning test cited. The claim is true; the citations that support it are not. The skill points at `src/discovery.rs:379-386`, which is the PlatformRoot diagnostic and a different category, and at `src/main.rs:1500-1512` for the filter. The three uncertainty categories are emitted at `src/discovery.rs:923-927` and `:1125-1129`, with `path: None` at `:929` and `:1131`, and the filter is at `src/main.rs:1704-1716`. The same two stale anchors are carried by `architecture/overview.md` §10 finding 56. | `.skills/discovery-and-ownership/SKILL.md:234-238`; `architecture/overview.md:852`; the anchors listed here **Corrected 2026-12-08.** The anchors now name the two emission sites and the filter. The skill also records that the empty-vector invariant is not pinned by a test. |
+| D76 | The defect table has no D48 row, although the prose has described D48 since 2026-10-25. | this file **Corrected 2026-12-08.** The D48 row is in the table. |
+| D77 | The plan-and-closure count table in the architecture corpus is stale in four of its five rows. Measured on 2026-12-08: ADRs are 10, not 9, because ADR 010 is accepted and missing from the list; the `M`-prefixed milestone plans are 9 (M014-M022), not 7 (M014-M020); the corrective plans are 47 before this pass and 51 after it (C001-C052, less C035), not 45 (C001-C046); the closure records are 89 (78 plan records and 11 release receipts), not 82, and there are eleven `r0NN` receipts, not seven. The numbered milestone plans are 29 files and that count is right, but two of them are `006e` and share one closure record, so a counter that counts identifiers will "fix" 29 down to 28. The committed plans with no closure record are six, not five: C010, C033, C034, C036, C041 and C048. | `architecture/overview.md:961-967`, §"As of this pass `plans/` contains"; `plans/adr/`, `plans/implementation/`, `plans/closure/` |
+| D78 | Two ADRs carry a surface that disagrees with their own status. ADR 010 is accepted, and its filename, its title, and its "Proposed decision (requires acceptance)" heading all say proposed; its "Implementing plan, blocked on this ADR" line is stale as well, because M022 is implemented and published. ADR 004 is a narrower case: its title and status line already say accepted, but its filename still says `proposed` and two of its headings, "Question to decide" and "Evidence required before acceptance", read as undecided. An agent that reads the path first would refuse to implement an accepted decision, which is exactly the failure D33 records for the ADR 008 milestone plans. | `plans/adr/010-proposed-bounded-output-claim-for-unresolved-manifests.md` (filename, `:1`, `:11`, `:48`, `:115`) against its own status line "accepted 2026-11-09"; `plans/adr/004-proposed-bounded-independent-cleanup-proof-islands.md` (filename, `:1`, `:19`, `:45`) against its own status line "accepted 2026-10-16"; the accepted pattern is ADR 008, whose path and title both read `accepted` **Corrected 2026-12-08.** ADR 010 is renamed to `010-accepted-…` and ADR 004 to `004-accepted-…`; both titles, the decision headings, and ADR 010's authority line now agree with the status line. Each ADR carries a dated amendment block recording the old path. The live references are updated; the closed plans, the conditionally closed plans, and the closure records keep their pinned historical paths. |
+| D79 | The doc-citation gate's own account of what it checks is wrong. The loop in `check_text` is preceded by the comment "Skip fenced code blocks", but the function has no fence tracking: a fenced `main.rs:999999` is reported exactly like one outside a fence. A guard whose stated behaviour and actual behaviour differ is the same shape as D2. | `scripts/check-doc-citations.py`, the `check_text` loop; verified by probe on 2026-12-08 **Corrected 2026-12-08.** The gate's account of itself now matches its behaviour: a fenced code block is **not** exempt, because the corpus annotates every quoted source line with a trailing `// file.rs:N` pointer and those pointers are real citations. The false comment is replaced with the truth, and the self-test gained a fenced out-of-range case that must fail and a fenced in-range case that must pass. |
+
+### Claims checked and found correct
+
+The audit confirmed, against the tree, and these must not be "corrected":
+
+- The three exit codes and the `exit(2)` mapping for every `AppError`.
+- The three cleanup modes and the `CargoPreview` wire label.
+- The 23 reason codes in the enum at `src/cleanup.rs:712`, and the
+  absence of the four invented codes the skill warns against.
+- `EnvelopeV1` at `src/output.rs:8`, and `update_json` as the one
+  non-envelope document at `src/output.rs:966`.
+- The `CargoRunner` seam at `src/workspace.rs:29` and the
+  `include_str!` at `src/config.rs:12`.
+- The script inventory: 17 scripts, 6 workflows, 5 completions and 8 man
+  pages, and the split of 11 scripts that implement `--self-test` against
+  6 that do not, with `release-check.sh` invoking twelve.
+- The M018 and M019 sentence in the `planning-and-closure` skill, which
+  is the correct one that `AGENTS.md` §8 must be aligned to.
+- The changelog entry for 0.2.11 stating that `scan --full` was then a
+  hidden alias of `scan --all`. That is the history of that release, and
+  the 0.2.15 entry supersedes it. The changelog is not to be rewritten.
+- Every relative link in the six guides resolves, and no placeholder
+  remains in them.
+
+### New work packages
+
+These extend the ordered list above. Each is independently verifiable, and
+each is behavior-preserving unless it says otherwise.
+
+- **WP-11 (D51–D60).** Correct the six user-facing guides. Every wording
+  above is given in full in the audit record; apply it, keep the no-dash
+  house rule, and keep the guides concise. Where a fact is now stated in
+  two guides, keep one and point the other at it.
+- **WP-12 (D61, D68, D69, D74, D75).** Correct the skills. D61 is a
+  factual inversion of the scan contract and is the most important of
+  these. Do not add the facts to the skills; replace the wrong sentences.
+- **WP-13 (D62).** Re-derive every source citation in the eight skills.
+  Do **not** shift the numbers arithmetically: read the line, and cite the
+  line that carries the claim. Extend `scripts/check-doc-citations.py` to
+  cover `.skills/` if it can do so without changing its meaning for
+  `architecture/`; otherwise record the coverage gap.
+- **WP-14 (D63, D64, D65, D70, D73, D77).** Re-derive every published count and
+  correct it in every document that carries it, in one pass. Add
+  `scripts/check-published-counts.py`, which re-derives the `src/` line
+  count, the declared inline-test count, the contract-test count, the
+  script count, the plan counts, and the closure-record count from the
+  tree, and compares them with the published values in `AGENTS.md` and
+  `architecture/overview.md`. It ships with a `--self-test` that requires
+  a failure on a known-bad sample. The per-platform census in D70 is a
+  separate derivation and is not this script's job.
+- **WP-15 (D66, D67, D74).** Correct `AGENTS.md`. D66 is a live contradiction:
+  an agent reading it would believe two shipped milestones are unshipped. D74
+  touches `AGENTS.md:136`, which repeats the release-check step count; that
+  number is right, so the fix is to say what counts as a step and where the
+  count is gated, not to change the figure.
+- **WP-16 (D72, D76).** Resolve the registry's duplicated receipt and add
+  the D48 row to this table. The C048 closure record is not a defect of the
+  registry: the status vocabulary makes `closing` the right status while the
+  evidence is still being gathered, and the registry says so. Its only defect
+  is the published count of plans without a record, which D77 covers.
+- **WP-17 (D78).** Make the two ADRs' own surfaces agree with their status.
+  Rename `plans/adr/010-proposed-bounded-output-claim-for-unresolved-manifests.md`
+  to `010-accepted-bounded-output-claim-for-unresolved-manifests.md`, change
+  its title to the ADR 008 form `# ADR 010 (accepted) — ...`, change its
+  "Proposed decision (requires acceptance)" heading to a decision heading
+  that names the acceptance, and change the "Implementing plan, blocked on
+  this ADR" line, which is stale: M022 is implemented and published. Rename
+  `plans/adr/004-proposed-bounded-independent-cleanup-proof-islands.md` to
+  `004-accepted-bounded-independent-cleanup-proof-islands.md` and retitle its
+  "Question to decide" and "Evidence required before acceptance" headings to
+  the accepted form. Update the live references:
+  `m022-bounded-output-claim-cleanup.md:10`, the artifact-discovery roadmap at
+  `:1601` and `:988`, and
+  `c034-default-routine-cleanup-live-happy-path-and-ownership-corrective.md:58`.
+  Do **not** edit the closed or conditionally closed plans (`m015`, `m016`,
+  `c031`), or the closure records (`m022-status.md`, `c031-status.md`,
+  `r025-status.md`, `r026-status.md`): their paths and their "proposed"
+  wording are pinned historical citations. The `m022` **plan** is `closing`,
+  not closed, so its authority line is updated with the rename; its closure
+  record is not. Record each rename in the ADR's own dated amendment block
+  (ADR 010 already carries one, ADR 004 carries the C004/C006 amendment),
+  so the old path stays discoverable.
+
+- **WP-18 (D79).** Make the doc-citation gate's account of itself match its
+  behaviour. Either implement the fenced-code-block skip the comment promises,
+  or delete the comment and say plainly that a quoted listing is range-checked
+  like any other citation. The gate's `--self-test` must gain a case for it: a
+  sample holding a fenced out-of-range citation must produce the result the
+  chosen behaviour promises.
+
+### Stop conditions
+
+- Do not rewrite a changelog entry to match a later release. The
+  changelog records what each release did.
+- Do not re-derive the per-platform census without the method in
+  `AGENTS.md` §6 and the cross-compile check it names.
+- Do not "correct" the published-release count in `architecture/overview.md`
+  §10 backwards from the 0.2.15 value; the finding is history and is to be
+  marked as such.
+
+### Closure evidence required
+
+The closure record for this plan must additionally cover D51 through D70 and
+D72 through D79, the withdrawn D71 row, `scripts/check-published-counts.py`,
+and the re-derived counts. A closure
+record that claims a gate passed when it was not run is worse than no
+record.

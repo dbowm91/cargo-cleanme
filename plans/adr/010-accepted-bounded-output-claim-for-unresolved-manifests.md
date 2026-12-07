@@ -1,4 +1,4 @@
-# ADR 010 (proposed) — A Bounded Output Claim for an Unresolved Manifest
+# ADR 010 (accepted) — A Bounded Output Claim for an Unresolved Manifest
 
 Status: **accepted 2026-11-09**, owner-directed by the instruction to
 complete M022. The acceptance is the amendment block in ADR 007 item 4
@@ -8,8 +8,10 @@ Date: 2026-11-09.
 Baseline: `5ad76cf` (published v0.2.13).
 Related: ADR 001 C004/C006, ADR 004 (accepted, then superseded as the
 default by ADR 007), ADR 007 item 4, ADR 008 §5, C047, M015, M016.
-Implementing plan, blocked on this ADR:
+Implementing plan:
 `plans/implementation/artifact-discovery-cleanup/m022-bounded-output-claim-cleanup.md`.
+M022 is implemented and published (v0.2.14); it is no longer blocked on this
+ADR.
 
 ## Problem
 
@@ -42,10 +44,10 @@ not resolve, so there is no `OutputSet` to hand to `cargo clean`.
 ADR 004 designed a proof-island partition for this and then authorized
 it only behind `--partitioned`. ADR 007 made scoped proof the default
 and removed the flag before publication. Item 4 still blocks the
-boundary on any in-boundary `MergeAll`. This ADR proposes a narrower
-amendment to that item. It does not revive the flag.
+boundary on any in-boundary `MergeAll`. This ADR amends
+that item. It does not revive the flag.
 
-## Proposed decision (requires acceptance)
+## Accepted decision
 
 Amend ADR 007 item 4 as follows. The rest of ADR 007 is unchanged,
 including "discovery and grouping stay whole-system" and the
@@ -112,19 +114,18 @@ refused-manifest passenger rule.
    proceeded and succeeded. JSON gains the one additive reason code
    and no other field.
 
-### What this acceptance would not do
+### What this acceptance does not do
 
-- It would not authorize dropping an unresolved manifest from
+- It does not authorize dropping an unresolved manifest from
   discovery, grouping, or the final revalidation universe.
-- It would not authorize treating two source trees as disjoint because
+- It does not authorize treating two source trees as disjoint because
   their directories do not nest. That alternative is rejected below.
-- It would not authorize deleting a failed workspace's `target` by
+- It does not authorize deleting a failed workspace's `target` by
   `remove_dir_all`, or cleaning that workspace at all. There is no
   resolved `OutputSet`.
-- It would not change which directories are learned, and it would not
+- It does not change which directories are learned, and it does not
   retire missing learned roots.
-- It would not authorize a release. M022 cannot start until this ADR
-  is accepted, and acceptance is not publication.
+- It does not authorize a release. Acceptance is not publication.
 
 ## Soundness
 
@@ -193,6 +194,27 @@ recorded as an amendment block in ADR 007 item 4 that names ADR 010
 and the date, in the same shape as the ADR 008 amendment. That block
 was written on 2026-11-09. Until it existed, M022 stayed blocked and
 no cleanup path was authorized to implement the claim rule.
+
+## Amendment 2026-12-08 — the file's own surface agrees with its status
+
+This ADR was accepted on 2026-11-09, but its filename, its title, and two
+of its headings still read `proposed`, and its authority line still said
+the implementing plan was blocked on it. M022 is implemented and published
+(v0.2.14), so the block was stale as well.
+
+The file was renamed to
+`plans/adr/010-accepted-bounded-output-claim-for-unresolved-manifests.md`,
+the title became `# ADR 010 (accepted) — …`, "Proposed decision (requires
+acceptance)" became "Accepted decision", "What this acceptance would not do"
+became "What this acceptance does not do", and the authority line now says
+that M022 is implemented and published rather than blocked.
+
+No decision changed. The acceptance itself, the amendment block in ADR 007
+item 4 dated 2026-11-09, is untouched.
+
+The old path is recorded here so it stays discoverable. Documents whose own
+history depends on the old spelling keep it: the closure record
+`plans/closure/artifact-discovery-cleanup/m022-status.md`.
 
 ## Amendment 2026-11-10 — a stale unresolved tree does not claim
 

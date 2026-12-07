@@ -16,7 +16,7 @@ This is conservative and guards against undiscovered workspaces sharing or redir
 
 ADR 001 §C004 and C006's accepted corrective require complete coverage of every selected root in the combined scope and block all modes on unresolved manifests and discovery uncertainty. **This remains binding.** No implementation may simply remove `if !diagnostics.is_empty()`, reinterpret all `PermissionDenied` as safe, skip unresolved participants, or restart cleaning each root with a narrower list.
 
-## Question to decide
+## Question this ADR answered
 
 May automatically selected Routine roots be partitioned into smaller *independently complete and defensibly non-overlapping* ownership proof universes, allowing a sound private workspace to clean while a disconnected candidate is blocked? If so, what constitutes independently proven non-overlap when Cargo permits redirected `target-dir`/`build-dir` and environment-selected output even across source roots?
 
@@ -42,7 +42,7 @@ Explicit `clean ROOT` should remain bounded to the user-selected root and retain
 - **Keep the combined universe and improve discovery/learned scope (C029/C030):** safe fallback; may produce the primary desired happy path without this decision. Preserves status quo for remaining genuinely uncertain scopes.
 - **Require explicit scope for all cleanup:** simpler but changes the canonical bare `cargo cleanme` contract, so would need its own product/CLI decision.
 
-## Evidence required before acceptance
+## Evidence required at acceptance
 
 A bounded graph/certificate design with exact candidate and negative participant semantics; demonstrably failing baseline fixture; a failing-direction **cross-root redirected output** control (source A and B under disjoint roots, same configured build/target); unresolved-manifest overlap; permissions with known and unknown child; symlink output; altered environment between discovery and pre-spawn; a target under another source tree; parallel cleanup and TOCTOU; partial success output/exit contracts. Include hosted Linux/macOS/Windows and Cargo 1.89 compatibility before any destructive activation.
 
@@ -142,3 +142,24 @@ Citations below are line numbers as of the M015 landing (`49bcab1`).
 output-contract assessment; (d) the kill-switch above (flag absence
 plus flag-off parity); (e) the release gate above. Item (a) is this
 section.
+
+## Amendment 2026-12-08 — the file's own surface agrees with its status
+
+This ADR was accepted on 2026-10-16, but its filename still read
+`004-proposed-…` and two headings, "Question to decide" and "Evidence
+required before acceptance", read as though the decision were open. An
+agent that reads a path or a heading first would have concluded that the
+decision was undecided and refused to implement it.
+
+The file was renamed to
+`plans/adr/004-accepted-bounded-independent-cleanup-proof-islands.md`
+and the two headings were retitled to
+"Question this ADR answered" and "Evidence required at acceptance". No
+decision changed and no text of the decision itself changed.
+
+The old path is recorded here so it stays discoverable. Documents whose
+own history depends on the old spelling keep it: the closure records
+`plans/closure/artifact-discovery-cleanup/m022-status.md` and
+`plans/closure/artifact-discovery-cleanup/c031-status.md`, and the
+conditionally closed plans `m015-proof-island-certificate-and-partition-report.md`
+and `m016-per-island-cleanup-activation.md`.

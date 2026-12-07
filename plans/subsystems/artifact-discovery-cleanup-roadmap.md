@@ -985,7 +985,7 @@ Reported Linux reproduction: `cargo cleanme scan` produced 1,102+ individually b
 1. **C029 (closed):** `plans/implementation/artifact-discovery-cleanup/c029-permission-aware-traversal-and-full-coverage-corrective.md`. Implemented in `653c8f6` and `651c97a`; closure receipt: `plans/closure/artifact-discovery-cleanup/c029-status.md`.
 2. **C030 (closed):** `plans/implementation/artifact-discovery-cleanup/c030-learned-root-provenance-and-maintenance-scope-hygiene-corrective.md`. Implemented in `e7a9a82`; closure receipt: `plans/closure/artifact-discovery-cleanup/c030-status.md`.
 3. **C031 safe whole-scope track (closed):** `plans/implementation/artifact-discovery-cleanup/c031-happy-path-ownership-scope-and-partial-failure-corrective.md`. Implemented in `e58825b` with regression evidence in `0f8f10f`; closure receipt: `plans/closure/artifact-discovery-cleanup/c031-status.md`. The ADR 004 partial-scope proposal remains blocked and is not an unblocked downstream plan.
-4. **ADR 004 proposed (not accepted):** `plans/adr/004-proposed-bounded-independent-cleanup-proof-islands.md`. This records the unresolved question of safety-certified independence in the presence of redirected target/build and unknown external owners. Accepted ADR 001/C003/C004/C006 remains binding; if the proof is not possible, retain the conservative combined-universe block.
+4. **ADR 004 accepted (2026-10-16):** `plans/adr/004-accepted-bounded-independent-cleanup-proof-islands.md`. This records the accepted bounded proof-island amendment to the combined-universe rule, in the presence of redirected target/build and unknown external owners. Accepted ADR 001/C003/C004/C006 remains binding outside that amendment; if the proof is not possible, retain the conservative combined-universe block.
 
 **Why earlier verification did not catch this:** M006 scan tests mostly exercised accessible synthetic trees and preserved hundreds of warnings in Full qualification without correcting diagnostic origin; C005/ADR 002 learned-state tests did not model caches/transient tool trees and include unresolved manifests in positive observations; C028 tested missing automatic-root omission, not useful still-existing learned locations; C004/C006 deliberately asserted a whole-scope block when a second root is unresolved and did not provide a real mixed-developer-root success criterion. No prior test gave a discriminating, unprivileged Full → learned-state → subsequent bare Routine Execute fixture with cache and permission noise.
 
@@ -1598,7 +1598,7 @@ Status: **closing** — ADR 010 accepted 2026-11-09, implemented the same
 day, not published. Plan:
 `plans/implementation/artifact-discovery-cleanup/m022-bounded-output-claim-cleanup.md`.
 Decision:
-`plans/adr/010-proposed-bounded-output-claim-for-unresolved-manifests.md`
+`plans/adr/010-accepted-bounded-output-claim-for-unresolved-manifests.md`
 (accepted; the block is in ADR 007 item 4).
 Evidence: `plans/closure/artifact-discovery-cleanup/m022-status.md`.
 Baseline: `5ad76cf`.
