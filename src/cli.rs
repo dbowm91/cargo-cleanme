@@ -66,9 +66,16 @@ pub struct CleanupFlags {
     #[arg(long)]
     pub older_than: Option<u64>,
     /// Include canonical workspace roots matching this glob (repeatable).
+    ///
+    /// The pattern is matched against the canonical **workspace root**, the
+    /// project directory, not against the physical output directory. A
+    /// pattern written as `**/target` therefore matches nothing.
     #[arg(long = "include")]
     pub include: Vec<String>,
     /// Exclude canonical workspace roots matching this glob (repeatable).
+    ///
+    /// The pattern is matched against the canonical **workspace root**, the
+    /// project directory, not against the physical output directory.
     #[arg(long = "exclude")]
     pub exclude: Vec<String>,
     /// Ask Cargo to clean one named profile. Selector byte estimates are unknown.

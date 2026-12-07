@@ -81,10 +81,14 @@ Require at least this many reclaimable bytes per workspace
 Also require this many seconds of inactivity. This does not replace the recency guard (`scan.recency_seconds`, default 300)
 .TP
 \fB\-\-include\fR \fI<INCLUDE>\fR
-Include canonical workspace roots matching this glob (repeatable)
+Include canonical workspace roots matching this glob (repeatable).
+
+The pattern is matched against the canonical **workspace root**, the project directory, not against the physical output directory. A pattern written as `**/target` therefore matches nothing.
 .TP
 \fB\-\-exclude\fR \fI<EXCLUDE>\fR
-Exclude canonical workspace roots matching this glob (repeatable)
+Exclude canonical workspace roots matching this glob (repeatable).
+
+The pattern is matched against the canonical **workspace root**, the project directory, not against the physical output directory.
 .TP
 \fB\-\-profile\fR \fI<PROFILE>\fR
 Ask Cargo to clean one named profile. Selector byte estimates are unknown

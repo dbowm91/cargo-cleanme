@@ -15,7 +15,10 @@ recency_seconds = 300
 # 0 disables expiration; accepted values are 0 through 3650.
 learned_root_retention_days = 30
 
-# Optional exclusive scope. A CLI scan root takes precedence.
+# Optional exclusive scope for a cleanup run and for a bounded `scan ROOT`.
+# A CLI scan root takes precedence. A rootless `scan` never reads this key:
+# the machine reconciliation must not be narrowed by configuration, so it
+# always walks the platform.
 # root = "/path/to/projects"
 
 # These absolute glob-style filters apply to global discovery and to the Routine
@@ -44,5 +47,7 @@ allowed_output_roots = []
 min_reclaimable_bytes = 0
 # Optional minimum quiet age in seconds (in addition to the safety recency guard).
 # min_inactive_seconds = 2592000
+# Globs matched against the canonical workspace root, the project directory,
+# not against the physical output directory. `**/target` matches nothing.
 include = []
 exclude = []

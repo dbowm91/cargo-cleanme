@@ -872,8 +872,13 @@ pub enum ScopeBlockReason {
     /// Discovery produced diagnostics, so the combined ownership universe is
     /// incomplete before sizing or per-unit proof was attempted.
     IncompleteDiscovery,
-    /// At least one discovered manifest could not be resolved, so coverage of
-    /// the selected scope is unproven.
+    /// At least one discovered manifest **inside the proof boundary** could
+    /// not be resolved, and it may be active, so ownership inside that
+    /// boundary is unproven.
+    ///
+    /// A manifest outside the boundary is reported and never blocks. So is
+    /// one inside it that is a passenger or a scope note, and so is one
+    /// whose sources are demonstrably quiet.
     OwnershipUnproven,
 }
 
