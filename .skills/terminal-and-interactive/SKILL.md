@@ -255,18 +255,19 @@ things to know if you build one:
   candidate rows: on a real run they were empty — a spinner glyph and nothing
   else — for almost the whole traversal, so the "progress" occupied six
   terminal lines and said nothing. `coordinated_bar_count()`
-  (`src/progress.rs:303`) is **1** visible / 0 hidden, and it must stay 1: a
+  (`src/progress.rs:316`) is **1** visible / 0 hidden, and it must stay 1: a
   second bar is a regression, and `coordinated_renderer_owns_exactly_one_bar_on_one_draw_target`
-  (`src/progress.rs:555`) fails if one appears.
+  (`src/progress.rs:618`) fails if one appears.
 - **The phase goes in the message, never the prefix.** indicatif's default
-  spinner template is `{spinner} {msg}` (indicatif 0.18.6,
-  `src/style.rs:41`) and does **not** render the prefix, so a phase written
+  spinner template is `{spinner} {msg}` (indicatif 0.18.6) and does **not**
+  render the prefix, so a phase written
   with `set_prefix` was invisible on the terminal. `compose_message()`
-  (`src/progress.rs:365`) builds the whole line: the phase, then ` {done}/{total}`
+  (`src/progress.rs:378`) builds the whole line: the phase, then ` {done}/{total}`
   once a total is known, then the counters under `--verbose`. The counters go
   on **the same line** — verbosity must never make the frame taller.
-- `set_determinate_total` (`src/progress.rs:322`) is still inconsistent: it
-  sets the total without zeroing `determinate_done`, unlike `apply_total`.
+- `set_determinate_total` (`src/progress.rs:335`) is still inconsistent: it
+  sets the total without zeroing `determinate_done`, unlike `apply_total`
+  (`src/progress.rs:348`).
   It no longer touches the bar's length, so the inconsistency is now state
   only.
 

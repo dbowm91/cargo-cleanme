@@ -79,7 +79,7 @@ There are **two** `--dry-run` declarations, and they are not the same flag:
 The canonical mapping is one function:
 
 ```rust
-// src/cli.rs:434
+// src/cli.rs:416
 pub fn clean_mode(dry_run: bool, cargo_preview: bool, dryrun_legacy: bool) -> CleanMode
 ```
 

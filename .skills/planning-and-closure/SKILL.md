@@ -57,15 +57,17 @@ than inventing new behavior to make a checklist pass:
 | A **closed** milestone plan | history. Correct it forward with a corrective plan |
 | A **closed** closure record | same. Add an addendum naming the unsatisfied requirement, as M010C's record does |
 
-C001–C009 and C010–C017 are all corrective passes. That is the pattern: a
+C001–C009 and C010–C018 are all corrective passes. That is the pattern: a
 material defect found after a milestone gets a **new** plan, and the original
 closure record keeps the original verdict.
 
-The corpus is now **47** correctives, `C001`–`C034` plus `C036`–`C048`. **`C035` is
-absent on purpose**: it is superseded, it lives on a separate branch, and it
-must **not** be merged. It stays as the record of the rejected mechanism. Do not
-"fix" the numbering gap — a gap that is invisible to a numbering check is
-exactly what a deliberate gap looks like.
+The corpus is now **51** correctives in `plans/implementation/`: IDs `C001`–`C034`
+and `C036`–`C052`. They are grouped by subsystem, not one directory: `C010`–`C018`
+live under `distribution-release-update/`, and `C049`–`C052` under `code-quality/`.
+**`C035` is absent on purpose**: it is superseded, it lives on a separate branch,
+and it must **not** be merged. It stays as the record of the rejected mechanism.
+Do not "fix" the numbering gap — a gap that is invisible to a numbering check
+is exactly what a deliberate gap looks like.
 
 **A proposed ADR has no implementation authority.** ADR 005
 (`plans/adr/005-*.md`) is `proposed; not accepted`. That means: no code change

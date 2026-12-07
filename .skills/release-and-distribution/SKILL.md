@@ -86,10 +86,11 @@ on publication would hide a real defect.
 
 ## The gate, and its self-tests
 
-`scripts/release-check.sh` is **24 steps** — from `cargo fmt --check` through
-`cargo publish --locked --dry-run`, with no publication. Read the script for
-the list; a restatement here would be a partial list, and a partial list of a
-gate is the worst of both: it looks authoritative and is not.
+`scripts/release-check.sh` has **24 steps**: count the labelled task banners
+(the top-level `echo "release-check: …"` lines), not the indented
+preflight refusals or the final result. The count is gated by
+`scripts/check-published-counts.py`, which re-derives it from the script
+and compares it with the number published here and in `AGENTS.md`.
 
 It invokes **twelve** `--self-test` modes
 (`scripts/release-check.sh:72, 79, 86, 90, 97, 103, 110, 112, 119, 126, 129,

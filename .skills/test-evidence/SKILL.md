@@ -188,6 +188,7 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all-targets --all-features
 python3 scripts/check-fixture-portability.py --self-test && python3 scripts/check-fixture-portability.py
 python3 scripts/check-doc-citations.py --self-test && python3 scripts/check-doc-citations.py
+python3 scripts/check-selector-qualification.py --self-test && python3 scripts/check-selector-qualification.py
 cargo run --quiet --features dev-tools --bin generate-docs -- --check
 ```
 

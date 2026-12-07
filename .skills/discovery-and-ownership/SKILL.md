@@ -232,11 +232,10 @@ consequences:
   two copies of one expression, and you should not make it two.
 
 > **The uncertainty vector is empty in production.** The filter at
-> `src/main.rs:1500-1512` collects the three uncertainty categories
-> (`PermissionDenied`, `Metadata`, `Vanished`) and then `.filter_map(|d| d.path.clone())`
-> — but all three categories are emitted with `path: None`
-> (`src/discovery.rs:379-386` and `:1121-1143`), because `dua_core`'s error
-> carries no child path. The vector is therefore **always empty**.
+> `src/main.rs:1704-1716` selects `PermissionDenied`, `Metadata`, and `Vanished`,
+> then collects their paths. Both emission sites use `path: None`
+> (`src/discovery.rs:923-929` and `:1125-1131`), so the vector is empty for
+> those diagnostics. The overall empty-vector invariant is unverified by a test.
 >
 > Two traps follow. First, the filter is a `matches!` over **three of the seven**
 > `DiagnosticCategory` variants (`src/domain.rs:68-78`) with **no `_` arm**, so

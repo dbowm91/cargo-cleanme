@@ -42,17 +42,17 @@ in `architecture/10-reporting.md`.
 
 ## The exception you must know about
 
-`update_json` is **not** an envelope. It bypasses `EnvelopeV1` and hand-rolls a
-`serde_json::Map` with its own `schema_version` literal, no `scope`, no `mode`,
-and a differently shaped `result` object.
+`update_json` (`src/output.rs:966`) is **not** an envelope. It bypasses
+`EnvelopeV1` and hand-rolls a `serde_json::Map` with its own `schema_version`
+literal, no `scope`, no `mode`, and a differently shaped `result` object.
 
 It used to be the only output mode in the CLI that was **untested**. It is no
 longer: C022 pinned the machine contract with tests, in the `update_tests`
-module at `src/output.rs:946` —
+module at `src/output.rs:1009` —
 `the_dry_run_document_pins_the_schema_and_the_identity_fields` and
 `the_mutating_document_is_the_same_shape_with_changed_true` both assert the
 document's shape field by field, and `update_json_stream`
-(`src/output.rs:941`) makes the document-plus-newline stream contract a value
+(`src/output.rs:1004`) makes the document-plus-newline stream contract a value
 tests hold byte for byte.
 
 Migrating it to `EnvelopeV1` is still a **contract change**: it needs a plan
@@ -117,8 +117,8 @@ Two things to keep straight:
 ## Reason codes
 
 Cleanup emits typed `reason_code`s. The full, current set is the twenty-three
-variants of `CleanupReasonCode` in `src/cleanup.rs:710-759`, spelled by
-`CleanupReasonCode::as_str` (`src/cleanup.rs:820-846`):
+variants of `CleanupReasonCode` in `src/cleanup.rs:712-761`, spelled by
+`CleanupReasonCode::as_str` (`src/cleanup.rs:821-847`):
 
 ```text
 previewed  simulated  cleaned  below_minimum_size  too_recent_for_policy
@@ -192,9 +192,9 @@ did not commit is a failing build, not a detail.
 ## Before you claim the change is safe
 
 - The JSON document is still exactly one object on stdout, and
-  `cargo cleanme scan --all --format json` round-trips. (A bare
-  `cargo cleanme scan --format json` is a **usage error** — the `scan-scope`
-  ArgGroup requires exactly one selector.)
+  `cargo cleanme scan --format json` round-trips: bare `scan` is the machine
+  reconciliation. `scan --all` is a **usage error**; there is no `--all`
+  selector.
 - New fields are additive, or the version is bumped and the change has a plan.
 - `cargo cleanme update --format json` is unchanged, or the change is
   explicitly scoped and recorded as a contract change.
