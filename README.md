@@ -56,6 +56,18 @@ Use `--format json` for structured reports or `--format log` for a short schedul
 
 Configuration is created automatically when needed. Use `cargo cleanme config path`, `config show`, or `config edit` to manage it. The default activity window is 300 seconds. Ignore filters use absolute glob patterns; unignore entries are literal absolute paths, not globs. See the [configuration reference](docs/USAGE.md#configuration).
 
+## Prebuilt release targets
+
+| Target triple | Install name |
+|---|---|
+| `x86_64-unknown-linux-gnu` | `cargo-cleanme` |
+| `aarch64-unknown-linux-gnu` | `cargo-cleanme` |
+| `x86_64-apple-darwin` | `cargo-cleanme` |
+| `aarch64-apple-darwin` | `cargo-cleanme` |
+| `x86_64-pc-windows-msvc` | `cargo-cleanme.exe` |
+
+ARMv7 Linux (`armv7-unknown-linux-gnueabihf`), musl, Windows ARM64, and Windows ARMv7 are Cargo-install-only. No minimum glibc version is currently advertised. The prebuilt installers verify SHA-256 checksums, but the checksum is not a publisher signature. Details are in [Installing](docs/INSTALLING.md).
+
 ## Compatibility and support
 
 The project is pre-1.0, so CLI, JSON, and release-asset changes may occur in any 0.x release. Check the [changelog](CHANGELOG.md) before upgrading. See [Installing](docs/INSTALLING.md) for prebuilt targets and checksum limitations.
