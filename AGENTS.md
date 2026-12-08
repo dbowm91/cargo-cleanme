@@ -276,9 +276,12 @@ The Windows figure can be checked without a Windows host: cross-compile the
 test binary for `x86_64-pc-windows-gnu` (the `windows-gnu` std is
 installable, and `mingw-w64` supplies the C toolchain `ring` needs) and
 confirm it carries exactly the derived set of tests and no others. That check
-is what settled the figure at 572: re-run on 2026-12-08, the cross-compiled
-library binary carried exactly the 561 derived lib tests and none of the 55
-excluded ones, and the cross-compiled bin binary carried 11 of its 12.
+is what settled the figure at 575: re-run on 2026-12-08, the cross-compiled
+library binary carried exactly the 564 derived lib tests and none of the 55
+excluded ones, and the cross-compiled bin binary carried 11 of its 12. The
+hosted Windows lane has since **executed** the same set rather than merely
+carrying it: run `48172184015` reported 564 library and 11 binary tests, the
+575 this section claims.
 
 ## 7. Planning and decision records
 

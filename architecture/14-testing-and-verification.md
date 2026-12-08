@@ -146,11 +146,14 @@ about it.
 > figures above come from a brace-tracking evaluation against
 > `rustc --print cfg --target <triple>`, cross-checked against
 > `cargo test --lib --bins -- --list` on the host platform. The Windows total is
-> **build-verified** as well: the two test binaries cross-compiled for
-> `x86_64-pc-windows-gnu` carry exactly the derived set of 564 library test
-> names and 11 of the binary's 12, and none of the 56 excluded ones. The macOS
-> total is cross-checked the same way: the host's own
-> `cargo test --lib --bins -- --list` carries exactly the derived 625 names.
+> **executed** as well as build-verified: the two test binaries cross-compiled
+> for `x86_64-pc-windows-gnu` carry exactly the derived set of 564 library test
+> names and 11 of the binary's 12, and none of the 56 excluded ones, and the
+> hosted Windows lane has since **run** that same set - run `48172184015`
+> reported 564 library and 11 binary tests, the 575 this section claims. The
+> macOS total is cross-checked the same way: the host's own
+> `cargo test --lib --bins -- --list` carries exactly the derived 625 names, and
+> the hosted macOS lane reported 613 library and 12 binary tests, the 625.
 
 `cleanup.rs` (155) + `workspace.rs` (93) = 248 of 631 = **39.3%**. The two largest and most
 safety-critical modules — authorization, ownership proof, pre-spawn decision, and the `cargo

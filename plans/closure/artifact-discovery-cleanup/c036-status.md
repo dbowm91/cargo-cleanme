@@ -102,7 +102,7 @@ previous derivations had not been.
 |---|---|---|
 | Declared | **631** | counted from the tree |
 | Linux x86_64 | **629** | source-derived; two tests are gated to the other platforms |
-| Windows x86_64 | **575** | **build-verified**: the two test binaries cross-compiled for `x86_64-pc-windows-gnu` carry exactly the derived 564 library names and 11 of the binary's 12, and none of the 56 excluded ones |
+| Windows x86_64 | **575** | **build-verified, then executed**: the two test binaries cross-compiled for `x86_64-pc-windows-gnu` carry exactly the derived 564 library names and 11 of the binary's 12, and none of the 56 excluded ones; the hosted Windows lane then ran that set and reported 564 library and 11 binary tests |
 | macOS | **625** | **cross-checked against the host's own `cargo test --lib --bins -- --list`, which carries exactly the derived 625 names** |
 
 The Windows lane's library line therefore reads **564**, not 575, and the
@@ -254,6 +254,47 @@ The worktree is outside the system temporary root on purpose: the suite has a
 fixture-portability defect that fails when it is run from a git worktree under
 the system temporary root (see "Unresolved findings").
 
+## The hosted lanes
+
+The hosted ubuntu, macos and windows lanes are the one part of the
+verification ladder that a local host cannot stand in for: the platform
+fixtures only run on their own platform, and the Windows census figure
+cannot be *executed* anywhere but on Windows. Run **`48172184015`** against
+commit **`7964305`** reports every job green.
+
+| Lane | Result | What it carried |
+|---|---|---|
+| `checks (ubuntu-latest)` | **success** | `cargo fmt`, `cargo clippy -D warnings`, `cargo test --all-targets --all-features`, the fixture-portability and citation guards, and the release-candidate smoke validator. 617 library, 12 binary, 2 `xtask`, 81 CLI contract and 4 end-to-end tests. |
+| `checks (macos-latest)` | **success** | the same ladder on macOS. 613 library, 12 binary, 2 `xtask`, 79 CLI contract and 4 end-to-end tests. |
+| `checks (windows-latest)` | **success** | the same ladder on Windows. 564 library, 11 binary, 2 `xtask`, 22 CLI contract and 4 end-to-end tests. |
+| `installers (ubuntu-latest)` | **success** | the installer qualification against a local fixture release, and the premise guards in the failing direction. |
+| `installers (macos-latest)` | **success** | the same, plus the macOS-only qualification: a fresh `zsh -l -i` resolves the exact installed fixture binary through the persisted profile entry, and the same shell without the profile does not. |
+| `installers (windows-latest)` | **success** | the same, with the PowerShell wrapper exercised for real. |
+| `generated-docs` | **success** | the completion and manpage drift gate, the release contract, the selector-qualification matrix, the staged-validation and installer-wrapper contracts, and the published-release smoke resolver. |
+| `benchmark` | **success** | the semantic benchmark counters. |
+| `msrv` | **success** | toolchain **1.89**, `cargo +1.89 check --locked --all-targets` and `cargo +1.89 test --locked --all-targets`. |
+| `source-hygiene` | **success** | the source-comment, proof-reason-code and published-count guards, each proved in the failing direction first. |
+
+**The census is now executed, not only build-verified.** The Windows lane
+reported 564 library and 11 binary tests. That is the 575 the census claims
+for Windows, derived by the brace-tracking parser and previously checked
+only by cross-compiling the test binaries for `x86_64-pc-windows-gnu` and
+confirming the derived test *names* were present. The hosted lane ran those
+tests instead of merely carrying them. The Linux lane's 617 library and 12
+binary tests are the 629 the census claims for Linux, and the macOS lane's
+613 and 12 are the 625 it claims for macOS.
+
+**Two lanes were cancelled for runner capacity, not for a test result.** The
+`installers (macos-latest)` job was cancelled twice with no runner assigned
+and zero steps executed; the annotation on the cancelled job reads *"The job
+was not acquired by Runner of type hosted even after multiple attempts"*,
+with a second annotation naming macOS arm64 capacity as the cause. The third
+attempt was assigned a runner and reported green, including the macOS-only
+fresh-shell qualification that no other lane can prove. The `installers`
+matrix now sets `fail-fast: false`, so a cancelled lane cannot mask a sibling
+lane's result as a red run; the cancellation here was capacity, and the lane
+that reported green is the one that carries the macOS-only evidence.
+
 ## The live Full-cleanup rehearsal
 
 The plan's WP-5 asks for a live `clean --full` run, recorded with its exit code
@@ -311,10 +352,17 @@ blocker is recorded in the plan's D7 row rather than assumed away.
 
 ## Known limitations
 
-- **The hosted ubuntu, macos and windows CI lanes did not run.** They are
-  CI-only and this host is macOS. The Windows census figure is
-  cross-compile-verified, which is not the same thing: the cross-compiled
-  binary carries the derived test *names*, but it was not executed.
+- **The hosted ubuntu, macos and windows CI lanes now run.** Run
+  `48172184015` against commit `7964305` reported every job green: the
+  three `checks` lanes, the three `installers` lanes, `generated-docs`,
+  `benchmark`, `msrv` and `source-hygiene`. The Windows census figure is no
+  longer build-verified only: the hosted Windows lane **executed** the
+  derived set and reported 564 library and 11 binary tests, the 575 the
+  census claims. The `installers (macos-latest)` lane needed two re-runs
+  before GitHub's macOS arm64 runner capacity released it; both earlier
+  attempts were cancelled without a runner ever being assigned, which is a
+  capacity condition and not a test result. The lane then reported the
+  macOS-only fresh-shell qualification green.
 - **The bare `:N` citation form is not machine-gated.** The gate resolves the
   `file.rs:N` form and checks that the file exists and the line is in range.
   It cannot check that the line still says what the sentence claims, and it
@@ -322,6 +370,9 @@ blocker is recorded in the plan's D7 row rather than assumed away.
 - **The census's Linux figure is source-derived.** The macOS figure is
   cross-checked against a real test listing on this host and the Windows
   figure is build-verified, but the Linux figure has no host-side check here.
+  The hosted lanes have since run all three: the Linux lane reported 617
+  library and 12 binary tests, the 629 the census claims for Linux, and the
+  macOS lane reported 613 and 12, the 625 it claims for macOS.
 - **The MSRV lane runs without `--all-features`**, exactly as `AGENTS.md`
   section 3 specifies, so the two `xtask` tests behind the `dev-tools`
   feature are not exercised on 1.89.
@@ -333,10 +384,10 @@ blocker is recorded in the plan's D7 row rather than assumed away.
 | 1 | **High** | The bare `:N` citation form is not machine-gated. | The gate resolves the prefixed `file.rs:N` form only. The bare form carries no file: the file is implied by the sentence around it, and the corpus cites upstream crates (`dua-core`'s `lib.rs`, `indicatif`'s `draw_target.rs`, `directories-6.0.0`'s `src/win.rs`) in the same shape. A rule that guessed the file would misfire on a correct corpus, which is the D80 lesson applied to the bare form. The specification for the gate that would close this is below. |
 | 2 | **Medium** | The corpus's bare citations were re-derived by reading, not by a machine. | Every bare citation in the seventeen architecture documents was re-derived against the current tree by delegated agents instructed to read the source and to change the digits inside a citation and nothing else. Every citation that was **malformed** is repaired, and that repair is evidenced. The semantic correctness of the rest rests on that reading; no tool confirms that a bare citation's line still says what its sentence claims. |
 | 3 | **Medium** | The corpus's **prose** was not audited against the code, only its citations. | Re-pointing a number does not make the sentence that carries it true. Four places in the corpus described an implementation the code does not have - D82's union-find and classification order, D83's `ScanOutcome::full_state`, D84's thirteen prefixed citations, and D85's two findings rows - and all four were found by accident, while repairing citations. A systematic prose audit of the sixteen deep dives was **not** performed, so further instances may exist. |
-| 4 | **Medium** | The hosted ubuntu, macos and windows CI lanes did not run. | They are CI-only and this host is macOS. The Windows census figure is cross-compile-verified, which is not the same thing: the cross-compiled binary carries the derived test *names*, but it was not executed. |
+| 4 | ~~**Medium**~~ **Closed** | The hosted ubuntu, macos and windows CI lanes did not run. | Run `48172184015` against commit `7964305` reported all eleven jobs green, including the three `checks` lanes and the three `installers` lanes. The Windows lane executed the derived set: 564 library and 11 binary tests, the 575 the census claims, which upgrades the figure from build-verified to executed. The macOS installer lane was cancelled twice while queued for a macOS arm64 runner that was never assigned - GitHub's own annotation is *"The job was not acquired by Runner of type hosted even after multiple attempts"* - and reported green on the third attempt, including the macOS-only fresh-shell qualification. |
 | 5 | **Medium** | A prefixed citation is content-checked, not meaning-checked. | The v3 manifest records a fingerprint of the bytes of every cited block, so a citation whose block has changed since the baseline is refused until the change is accepted explicitly. That catches drift from the baseline; it does not catch a sentence that names a block that exists, is in range, and is the wrong block for the claim. D84's thirteen citations were found because the gate refused them, which was a coincidence of the baseline being stale relative to the code, not a semantic check. |
 | 6 | **Low** | A fixture-portability defect: the suite fails `tests::an_unproven_root_is_admitted_as_a_root_and_excluded_only_as_a_candidate` when the suite is run from a git worktree under the system temporary root. | It reproduces on stable 1.100 in the same worktree, so it is path-dependent rather than a property of this change, and it passes in the real tree. It is a **test** defect, not a documentation defect, so this plan is not its home and it needs its own corrective. |
-| 7 | **Low** | The census's Linux figure is source-derived only. | The macOS figure is cross-checked against a real test listing on this host and the Windows figure is build-verified, but the Linux figure has no host-side check here. |
+| 7 | ~~**Low**~~ **Closed** | The census's Linux figure is source-derived only. | The macOS figure is cross-checked against a real test listing on this host and the Windows figure is build-verified, but the Linux figure had no host-side check. Run `48172184015` executed all three: the Linux lane reported 617 library and 12 binary tests, the 629 claimed for Linux; the macOS lane 613 and 12, the 625 claimed for macOS; the Windows lane 564 and 11, the 575 claimed for Windows. |
 | 8 | **Low** | The MSRV lane runs without `--all-features`. | Exactly as `AGENTS.md` section 3 specifies, so the two `xtask` tests behind the `dev-tools` feature are not exercised on 1.89. |
 
 ### The specification for finding 5
