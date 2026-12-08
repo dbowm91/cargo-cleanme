@@ -314,8 +314,8 @@ pub struct EligibleOutputGroup {
 
 /// Fail-fast gate instrumentation. Counts workspaces/groups exiting at each gate.
 ///
-/// Timing fields (`*_nanos`) accumulate wall time spent in each phase/process
-/// . They are `u64` nanosecond counts to preserve `Eq`.
+/// Timing fields (`*_nanos`) accumulate wall time spent in each phase/process.
+/// They are `u64` nanosecond counts to preserve `Eq`.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ScanCounters {
     pub directories_visited: u64,
@@ -429,7 +429,7 @@ impl ScanCounters {
 
     /// Merge final-proof counters into the dedicated proof fields.
     ///
-    /// F4: final ownership-universe re-resolution work is real work that
+    /// Final ownership-universe re-resolution work is real work that
     /// `--stats` must account for. It is merged into separate `proof_*` fields
     /// (never into the initial-scan counters) so the extra bounded Cargo cost
     /// at the destructive boundary stays visible.

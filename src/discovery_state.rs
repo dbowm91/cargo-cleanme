@@ -287,7 +287,7 @@ pub fn reconcile_full(
                 .parent()
                 .filter(|p| Some(*p) != home && !is_broad_root(p))
                 .unwrap_or(project);
-            // M-7: the `unwrap_or(project)` fallback can yield `/` itself
+            // The `unwrap_or(project)` fallback can yield `/` itself
             // (parent `None`); `is_broad_root("/")` is true but was never
             // re-tested. Withhold broad roots from learning (fail-safe).
             if is_broad_root(candidate) {
@@ -1493,7 +1493,7 @@ mod tests {
 
     #[test]
     fn filesystem_root_workspace_is_never_a_learned_root() {
-        // M-7: `project.parent()` is `None` for `/`, so the
+        // `project.parent()` is `None` for `/`, so the
         // `unwrap_or(project)` fallback yields `/` itself without an
         // `is_broad_root` recheck. Fails without the post-fallback guard.
         let observations = [ProjectObservation {

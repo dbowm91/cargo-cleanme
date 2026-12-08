@@ -19,7 +19,7 @@ distinction matters.
 - **What it is:** a Cargo subcommand (`cargo cleanme`) that finds inactive Cargo
   build artifacts on a machine and either reports or safely reclaims them.
 - **Shape:** one binary (`src/main.rs`) over one library (`src/lib.rs`) of 16
-  modules, 18 source files, 46,588 lines in `src/` (20,962 of them outside
+  modules, 18 source files, 46,585 lines in `src/` (20,973 of them outside
   every `#[cfg(test)]` scope), no async runtime of its own, and exactly one
   binary dependency that matters for safety (`cargo metadata`).
 - **Version:** 0.2.15 (published; latest published tag `v0.2.15`) ·
@@ -119,7 +119,7 @@ property C045 established — or editing the generated text per shell.
 |---|---|---|
 | Source files | 18 | `src/` |
 | Library modules | 16 | `src/lib.rs` |
-| Total lines in `src/` | 46,588 | `wc -l src/*.rs` |
+| Total lines in `src/` | 46,585 | `wc -l src/*.rs` |
 | Production lines | 20,970 | total minus every `#[cfg(test)]` scope |
 | Inline `#[test]` functions | 627 | `#[test]` attributes in `src/` |
 | Integration test files | 2 | `tests/cli_contract.rs`, `tests/end_to_end.rs` |
@@ -151,8 +151,8 @@ the file itself; the integration suites in `tests/` are counted separately in
 
 | Module | total | prod | tests | Module | total | prod | tests |
 |---|---:|---:|---:|---|---:|---:|---:|
-| `cleanup.rs` | 14258 | 5515 | 154 | `output.rs` | 1129 | 556 | 22 
-| `workspace.rs` | 7712 | 2734 | 93 | `progress.rs` | 1020 | 560 | 16 
+| `cleanup.rs` | 14257 | 5514 | 154 | `output.rs` | 1129 | 556 | 22 
+| `workspace.rs` | 7710 | 2732 | 93 | `progress.rs` | 1020 | 560 | 16 
 | `update.rs` | 3325 | 1496 | 54 | `report.rs` | 395 | 190 | 11 
 | `discovery.rs` | 2756 | 1144 | 43 | `traverse.rs` | 1334 | 984 | 12 
 | `interactive.rs` | 3610 | 1818 | 76 | `domain.rs` | 513 | 484 | 1 

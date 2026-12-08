@@ -21,11 +21,14 @@ What it matches, and only this:
                           a milestone plan, such as `M006F` or `M011B`
   `ADR 001` through `ADR 099`
                           a decision record
-  `L-1` through `L-99`          a section label from a lettering scheme
-                          that no document in this repository defines. It
-                          is the same rot as a ticket: a reader who
+  `L-1` through `L-99`,        a section label from a lettering scheme
+  `H-1` through `H-99`,        that no document in this repository defines. It
+  `M-1` through `M-99`        is the same rot as a ticket: a reader who
                           follows it finds nothing, and the comment says
                           nothing on its own without it.
+  `F1:` through `F99:`        a finding label in the same position. The
+                          colon is required, so an ordinary `F4` key name
+                          is not a match.
 
 What it deliberately does not match:
 
@@ -59,7 +62,7 @@ SRC = REPO / "src"
 
 IDENTIFIER = re.compile(
     r"(?<![0-9A-Za-z_])"
-    r"(?:C[0-9]{3}|M[0-9]{3}[A-F]?|ADR[ ]+[0-9]{3}|L-[0-9]+)"
+    r"(?:C[0-9]{3}|M[0-9]{3}[A-F]?|ADR[ ]+[0-9]{3}|[LHM]-[0-9]{1,3}|F[0-9]{1,2}:)"
     r"(?![0-9A-Za-z_])"
 )
 
@@ -209,6 +212,18 @@ def self_test() -> int:
     # A section label in parentheses, at the end of a line.
     expect("section label parenthetical", "// the fallback applies (L-4).\n", True)
 
+    # A hazard label as a comment prefix.
+    expect("hazard label", "// H-3: authorization infrastructure failure\n", True)
+
+    # A milestone sub-label as a comment prefix.
+    expect("milestone sub-label", "// M-4: an unreadable root is uncertainty\n", True)
+
+    # A section label in the middle of a sentence.
+    expect("section label mid-sentence", "// every walk is real work: the H-2 re-discovery\n", True)
+
+    # A finding label, which needs its colon.
+    expect("finding label", "// F1: a private group cannot carry a shared build\n", True)
+
     # --- The cases that must stay clean. ---
 
     # The bare word "plan" is not an identifier.
@@ -225,6 +240,12 @@ def self_test() -> int:
 
     # A hyphenated word that is not a section label.
     expect("lowercase label", "// a level-1 fallback is not a label\n", False)
+
+    # A hyphenated token whose prefix is a letter the scheme never used.
+    expect("unlisted prefix", "// the UTF-8 encoding of the path\n", False)
+
+    # A function-key name is not a finding label.
+    expect("bare F-key", "// press F4 to reload the view\n", False)
 
     # An identifier inside a quoted span in a doc comment is still a comment
     # naming a ticket. The plan exempts string literals in *code*, because

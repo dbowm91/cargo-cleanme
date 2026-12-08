@@ -687,8 +687,7 @@ pub fn enclosing_workspace_root(dir: &Path, runner: &dyn CargoRunner) -> Option<
     Some(root)
 }
 
-/// The scope roots the working directory contributes to the maintenance scope
-/// .
+/// The scope roots the working directory contributes to the maintenance scope.
 ///
 /// Two roots: the workspace that encloses the working directory, when there
 /// is one, and the working directory itself.
@@ -1790,7 +1789,7 @@ pub fn build_groups(workspaces: &[ResolvedWorkspace]) -> Vec<RawGroup> {
     }
     let mut nodes: Vec<Node> = Vec::new();
     let mut uncertain_ws: HashSet<usize> = HashSet::new();
-    // Known aliases of roots with no provable physical identity (M-1): always
+    // Known aliases of roots with no provable physical identity: always
     // the declared logical spelling, plus a resolved link target when one can
     // be read and canonicalized. A group disjoint from every alias cannot be
     // the same bytes, so only an overlapping group loses its private claim.
@@ -1909,7 +1908,7 @@ pub fn build_groups(workspaces: &[ResolvedWorkspace]) -> Vec<RawGroup> {
     let source_dirs = source_tree_dirs(workspaces);
     // A root that contributes no node (symlink, no physical identity) is
     // invisible to the union-find above, yet it can still point into a group.
-    // Exclusivity is therefore per group (M-1): only a group overlapped by an
+    // Exclusivity is therefore per group: only a group overlapped by an
     // unrepresentable root's known aliases loses `PrivateBounded`.
     for (_, idxs) in groups_map {
         let mut physicals: Vec<PathBuf> = idxs.iter().map(|i| nodes[*i].physical.clone()).collect();
@@ -2579,8 +2578,7 @@ impl AffectedGroup {
     }
 }
 
-/// One Cargo workspace cleanup invocation and everything it can affect
-/// .
+/// One Cargo workspace cleanup invocation and everything it can affect.
 ///
 /// A CleanupUnit is the unit for destructive authorization, Cargo invocation,
 /// progress, and cleanup reporting. `covering` is the deduplicated union of the
@@ -5797,7 +5795,7 @@ mod tests {
 
     #[test]
     fn disjoint_groups_stay_private_despite_a_far_away_unrepresentable_root() {
-        // M-1: one unrepresentable root anywhere used to demote every disjoint
+        // One unrepresentable root anywhere used to demote every disjoint
         // group to `Shared`. Exclusivity is per group: groups disjoint from
         // every known alias of the unrepresentable root keep their claim,
         // while the overlapping shape above still blocks. This fails on the

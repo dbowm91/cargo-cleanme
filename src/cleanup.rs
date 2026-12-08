@@ -1126,7 +1126,7 @@ impl CleanReport {
             ));
         }
         if let Some(block) = &self.scope_blocked {
-            // A mid-run block (H-2 rediscovery, per-spawn premise recheck) can
+            // A mid-run block (rediscovery, per-spawn premise recheck) can
             // fire after earlier units already ran: completed rows stay
             // visible so the human surface matches the JSON `units` list.
             out.push_str(&format!("{}\n", block.message));
@@ -2094,7 +2094,7 @@ struct ResolvedUniverse {
     /// incompleteness blocks). Only this count can raise a block.
     boundary_discovery_diagnostics: usize,
     manifests: Vec<PathBuf>,
-    /// H-2 snapshot of the manifest set the universe was built from, taken
+    /// Snapshot of the manifest set the universe was built from, taken
     /// before the first candidate reaches its final proof.
     initial_manifests: Vec<PathBuf>,
     workspaces: Vec<ResolvedWorkspace>,
@@ -2214,7 +2214,7 @@ fn discover_and_resolve_universe(
         .discovery_nanos
         .saturating_add(crate::domain::elapsed_nanos(discovery_elapsed));
     let discovery_diagnostic_count = diagnostics.len();
-    // H-2 snapshot: the manifest set the hoisted universe was built from.
+    // Snapshot: the manifest set the hoisted universe was built from.
     // The last-moment gate before each spawn rediscovers and blocks on any
     // growth, so a manifest created after hoisting cannot silently escape
     // the overlap check. Sorted so the comparison is order-independent.
@@ -2696,7 +2696,7 @@ pub fn clean_with_roots_policy_selector_guarded(
         // affect must be an idle artifact directory: private, shared, or
         // external, and measured. Uncertain output blocks the unit.
         // No Cargo process is spawned for any subset of a unit.
-        // H-3: authorization *infrastructure* failure (misconfigured or
+        // Authorization *infrastructure* failure (misconfigured or
         // unreadable roots) is a scope-level block (exit 1), not N per-unit
         // `SkippedUnauthorized` rows (exit 0). Only `Err` takes this path;
         // `Ok(false)` (private but outside the boundary) stays a per-unit
@@ -2821,7 +2821,7 @@ pub fn clean_with_roots_policy_selector_guarded(
         ) {
             Ok(p) => p,
             Err(failure) => {
-                // H-3 via the proof's defensive gate 1: an infrastructure
+                // Via the proof's defensive gate 1: an infrastructure
                 // error surfacing here (TOCTOU between the gate above and the
                 // proof) is still a scope block, not a per-unit skip. The
                 // verdict is typed (`ProofFailure::authorization_infrastructure`),
@@ -2884,7 +2884,7 @@ pub fn clean_with_roots_policy_selector_guarded(
             }
         }
 
-        // H-2 residual window, narrowed fail-closed for all modes (parity):
+        // Residual window, narrowed fail-closed for all modes (parity):
         // the hoisted universe is a snapshot, and the premise recheck covers
         // omitted/admitted roots only, not new manifests — so a manifest
         // created under an admitted root after hoisting is invisible to the
@@ -2907,7 +2907,7 @@ pub fn clean_with_roots_policy_selector_guarded(
             // A diagnostic inside the proof boundary blocks the remaining
             // scope; one outside it does not: that root was already skipped
             // and disclosed, and the uncertainty inside it is the residual
-            // Accepts in exchange for the per-root rule.
+            // the per-root rule accepts.
             let mut now: Vec<PathBuf> = Vec::new();
             let mut incomplete = false;
             for root in &roots {
@@ -3312,7 +3312,7 @@ pub fn blocked_listing_detail(
 // Refresh manifests before each dispatch.
 // Changes fail closed.
 
-/// H-2 universe-stability predicate: the rediscovered manifest set must equal
+/// Universe-stability predicate: the rediscovered manifest set must equal
 /// the hoisted snapshot exactly — growth, shrinkage, or any difference blocks
 /// the remaining scope instead of proceeding against a stale claimant set.
 ///
@@ -3614,8 +3614,8 @@ fn boundary_admits(selection: &CleanupSelection, manifest: &Path) -> bool {
         CleanupSelection::WorkingDirectory => true,
         CleanupSelection::Ancestry(anchor) => under(manifest, anchor),
         CleanupSelection::Roots(roots) => roots.iter().any(|root| under(manifest, root)),
-        // The excluded root is outside the proof boundary as well as
-        // out of the candidate set. The per-root rule makes the Full cleanup's proof
+        // The excluded root is outside the proof boundary as well as out of
+        // the candidate set. The per-root rule makes the Full cleanup's proof
         // boundary the **proven** learned root: "It blocks each learned root
         // whose own traversal did not complete, and reports those roots with
         // a typed reason." The excluded root's uncertainty is therefore
@@ -3837,8 +3837,8 @@ fn resolve_cleanup_scope(
         }
         // A finite claim does not stop unit construction. An
         // unbounded claim still does, except on a Full cleanup, where the
-        // block is per learned root and the other roots still need units
-        // . Discovery and grouping stay whole either way.
+        // block is per learned root and the other roots still need units.
+        // Discovery and grouping stay whole either way.
         let (unbounded, _) = classify_output_claims(&blocking);
         if !unbounded.is_empty() && !selection_is_per_learned_root(selection) {
             unresolved = blocking.into_iter().chain(reported).collect();
@@ -4465,8 +4465,7 @@ fn refresh_proof_universe_with_limit(
     Ok(refreshed_universe)
 }
 
-/// Single final CleanupUnit proof shared by Preview/Simulate/Execute
-/// .
+/// Single final CleanupUnit proof shared by Preview/Simulate/Execute.
 ///
 /// Runs every non-mutating pre-spawn gate Execute runs before the actual Cargo
 /// clean spawn, over the complete bounded ownership universe:
@@ -4545,7 +4544,7 @@ fn final_cleanup_proof_roots(
     // final proof must be the single authority consumed by any spawn).
     // The skip code is derived from the unit itself (`unit_skip_code`), not
     // from the message text: parsing the detail would let a prose edit
-    // silently change the machine contract. H-3: infrastructure errors stay
+    // silently change the machine contract. Infrastructure errors stay
     // distinguishable here (`SkippedSafety`, never `SkippedUnauthorized`);
     // the engine maps them to a scope block via the typed
     // `authorization_infrastructure` flag.
@@ -5047,7 +5046,7 @@ fn final_cleanup_proof_roots(
 /// Shared by the final proof (step 9) and the last-moment recheck
 /// immediately before spawn, so both gates refuse the same states with the
 /// same code. A trailing-slash spelling is judged as a symlink too.
-/// M-4: an unreadable root maps to `SkippedUncertain`, not `Changed`.
+/// An unreadable root maps to `SkippedUncertain`, not `Changed`.
 fn prove_covering_roots(covering: &[PathBuf]) -> Result<(), ProofFailure> {
     for root in covering {
         match fs::symlink_metadata(root) {
@@ -5252,7 +5251,7 @@ fn unqualified_selector_detail(selector: &str, host_cargo: Option<&str>) -> Stri
 
 /// Merge one walk's directory counters into the run's totals.
 ///
-/// Every walk is real work: the initial discovery, the H-2 re-discovery, and
+/// Every walk is real work: the initial discovery, the re-discovery, and
 /// the hoisted proof refresh. The re-walks' counters used to be discarded, so
 /// the reported `visited_directories` covered the *first* walk only while the
 /// run had actually walked the scope once more per unit — the figure
@@ -7304,8 +7303,8 @@ mod tests {
         );
     }
 
-    /// /F, TOCTOU predicate: growth and shrinkage both fail the
-    /// stability check the H-2 gate runs, while the naive always-stable stub
+    /// TOCTOU predicate: growth and shrinkage both fail the
+    /// stability check the re-discovery gate runs, while the naive always-stable stub
     /// passes growth through. Fails if the wired check ever stops comparing.
     #[test]
     fn universe_stability_predicate_detects_growth_that_naive_stub_misses() {
@@ -7332,8 +7331,8 @@ mod tests {
         );
     }
 
-    /// /F, TOCTOU engine: a manifest planted by A's own cleanup (via the
-    /// clean hook) is visible to B's H-2 rediscovery, which blocks the
+    /// TOCTOU engine: a manifest planted by A's own cleanup (via the
+    /// clean hook) is visible to B's rediscovery, which blocks the
     /// remaining scope instead of cleaning against a stale claimant set.
     /// Without the rediscovery, B would clean.
     #[test]
@@ -8140,7 +8139,7 @@ mod tests {
     }
 
     /// Hostile twin, end to end: a manifest planted by A's own cleanup
-    /// is visible to B's H-2 rediscovery, which blocks the remaining scope.
+    /// is visible to B's rediscovery, which blocks the remaining scope.
     /// Partial success: A cleaned, B never dispatched.
     #[test]
     fn mid_run_growth_blocks_remaining_scope_with_reported_note() {
@@ -10355,7 +10354,7 @@ mod tests {
 
     #[test]
     fn direct_metadata_refresh_detects_workspace_root_and_member_changes() {
-        // M-2: "root" and "malformed" break the hoisted universe itself, so
+        // "root" and "malformed" break the hoisted universe itself, so
         // they scope-block the whole run (exit 1) like scan-time
         // incompleteness. "member" growth slips through the hoisted
         // id+root check and is caught per-candidate as a member-set change.
@@ -11601,7 +11600,7 @@ mod tests {
 
     #[test]
     fn private_target_with_external_unproven_build_skips_entire_unit() {
-        // F1: a private target group cannot carry an ExternalUnproven
+        // A private target group cannot carry an ExternalUnproven
         // build directory into the same Cargo clean invocation, even when the
         // build directory is inside the bounded root and would pass location
         // authorization.
@@ -11637,7 +11636,7 @@ mod tests {
 
     #[test]
     fn private_target_with_shared_build_skips_entire_unit() {
-        // F1: a private target group cannot carry a Shared build directory
+        // A private target group cannot carry a Shared build directory
         // owned by another discovered workspace into the same invocation.
         for mode in [
             CleanMode::CargoPreview,
@@ -11696,7 +11695,7 @@ mod tests {
 
     #[test]
     fn uncertain_build_identity_skips_entire_unit() {
-        // F1: an output root whose physical identity cannot be proven makes
+        // An output root whose physical identity cannot be proven makes
         // the whole workspace unprovable; the unit is skipped, never partially
         // cleaned.
         for mode in [
@@ -11949,7 +11948,7 @@ mod tests {
 
     #[test]
     fn cross_workspace_overlap_race_into_target_skips_candidate() {
-        // F3: B is re-resolved into A's target region after the initial
+        // B is re-resolved into A's target region after the initial
         // analysis; the complete fresh graph classifies the region shared and A
         // is skipped before any Cargo clean.
         for mode in [
@@ -12118,7 +12117,7 @@ mod tests {
 
     #[test]
     fn universe_workspace_that_cannot_reresolve_fails_closed() {
-        // + M-2: failure to re-resolve any workspace that could
+        // Failure to re-resolve any workspace that could
         // affect the bounded ownership graph blocks the whole scope (exit 1
         // via `scope_blocked`), like scan-time incompleteness, instead of
         // per-unit skips (exit 0). Safety intact either way; the signal is
@@ -12577,7 +12576,7 @@ mod tests {
 
     #[test]
     fn stats_account_for_final_ownership_universe_proof_work() {
-        // F4: cleanup --stats must include the final-proof Cargo
+        // Cleanup --stats must include the final-proof Cargo
         // re-resolution work, not only the initial scan counters.
         let d = tempfile::tempdir().unwrap();
         let root_a = ws_root(d.path(), "a");
@@ -12981,7 +12980,7 @@ mod tests {
 
     #[test]
     fn authorization_infrastructure_failure_scope_blocks_instead_of_per_unit_skip() {
-        // H-3: a misconfigured/unreadable authorization root is a scope-level
+        // A misconfigured/unreadable authorization root is a scope-level
         // config error (exit 1 via `scope_blocked`), not N per-unit
         // `SkippedUnauthorized` rows (exit 0). Only the typed
         // `AuthorizationInfrastructure` verdict takes this path; `Unit` stays
@@ -13068,7 +13067,7 @@ mod tests {
 
     #[test]
     fn covering_inspect_failure_maps_permission_denied_to_uncertain() {
-        // M-4: an unreadable covering root is uncertainty (investigate/retry),
+        // An unreadable covering root is uncertainty (investigate/retry),
         // not evidence of change. `NotFound`/type changes stay `Changed`.
         let denied =
             covering_inspect_failure(io::Error::new(io::ErrorKind::PermissionDenied, "denied"));
@@ -13084,7 +13083,7 @@ mod tests {
 
     #[test]
     fn ownership_degraded_code_matches_scan_time_vocabulary() {
-        // M-5: the proof must report the fresh class specifically, like the
+        // The proof must report the fresh class specifically, like the
         // scan-time `unit_skip_code` does, instead of conflating to `Changed`.
         assert_eq!(
             ownership_degraded_code(OutputOwnershipClass::Shared),
@@ -13196,7 +13195,7 @@ mod tests {
 
     #[test]
     fn new_manifest_after_proof_blocks_remaining_scope() {
-        // H-2: a manifest created under an admitted root after the hoisted
+        // A manifest created under an admitted root after the hoisted
         // universe was built is invisible to the overlap check. The post-proof
         // rediscovery (all modes, for parity) must block instead of spawning.
         struct PlantingRunner<'a> {

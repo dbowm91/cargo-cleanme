@@ -274,7 +274,7 @@ fn unix_seconds(t: std::time::SystemTime) -> Option<u64> {
 mod path_tests {
     use super::path;
 
-    /// M-12: non-UTF-8 paths use lossy `U+FFFD` like the human report, never
+    /// Non-UTF-8 paths use lossy `U+FFFD` like the human report, never
     /// Rust `Debug` quoting (which embeds quotes and is Rust-specific).
     /// JSON must be valid UTF-8, so lossy is the correct projection.
     #[cfg(target_os = "linux")]

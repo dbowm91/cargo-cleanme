@@ -839,7 +839,7 @@ fn discover_global_roots(
                 manifest_validation_time += started.elapsed();
             }
             if valid {
-                // H-1: a manifest directly under a `PassThrough` directory is
+                // A manifest directly under a `PassThrough` directory is
                 // still excluded; only `Included`/`ReIncluded` parents are in scope.
                 let dir: &Path = path.parent().unwrap_or(path.as_path());
                 if !matches!(
@@ -892,7 +892,7 @@ fn discover_global_roots(
     let mut buffered: Vec<_> = walk_errors.into_iter().collect();
     buffered.sort_by_key(|(idx, _)| *idx);
     for (idx, (events, denied, vanished)) in buffered {
-        // M-11: dua-core's error event carries no child path, only the root
+        // dua-core's error event carries no child path, only the root
         // index. Keep `path: None` (a root would falsely identify the entire
         // root as unreadable) but name the root in the message so the failure
         // is locatable. Fail-closed: `coverage_complete` stays false.
@@ -1094,7 +1094,7 @@ fn discover_manifests_root(
                 && meta.is_file()
                 && !meta.file_type().is_symlink()
             {
-                // H-1: same `PassThrough` exclusion as the global walk. An
+                // Same `PassThrough` exclusion as the global walk. An
                 // explicit root bypasses ignore entirely.
                 if !explicit {
                     let dir: &Path = path.parent().unwrap_or(path.as_path());
@@ -1117,7 +1117,7 @@ fn discover_manifests_root(
         observer.dirs_pruned(batch_pruned);
     }
     if traversal_errors.0 > 0 {
-        // M-11: dua-core's error carries no child path; name the explicit root
+        // dua-core's error carries no child path; name the explicit root
         // so the diagnostic is locatable. Keep `path: None` and fail-closed.
         diagnostics.push(ScanDiagnostic {
             severity: DiagnosticSeverity::Warning,
@@ -2294,7 +2294,7 @@ mod tests {
 
     #[test]
     fn pass_through_directory_manifest_itself_stays_excluded() {
-        // H-1: the file-accept path must test disposition too. `/archive` is
+        // The file-accept path must test disposition too. `/archive` is
         // `PassThrough` (entered only to reach `keep`); a manifest directly
         // under it is a sibling of the exception, not the exception, and must
         // not be discovered. Fails without the parent-disposition check.
@@ -2398,7 +2398,7 @@ mod tests {
 
     #[test]
     fn explicit_walk_respects_explicit_flag_for_pass_through_manifest() {
-        // H-1 explicit half: with `explicit=false` the same `PassThrough`
+        // Explicit half: with `explicit=false` the same `PassThrough`
         // exclusion applies; with `explicit=true` the root bypasses ignore.
         let d = tempdir().unwrap();
         let root = fs::canonicalize(d.path()).unwrap();

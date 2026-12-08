@@ -467,7 +467,7 @@ pub fn classify_provenance_in(current_exe: &Path, cargo_home: Option<PathBuf>) -
     // A non-UTF-8 file name becomes `""` in `binary_name` and can never match
     // a UTF-8 `.crates.toml` record. Short-circuit here so the ancestor loop
     // below cannot read the resulting non-match as "Cargo records nothing" and
-    // fall through to hashing (M-10).
+    // fall through to hashing.
     if binary_name(current_exe).is_empty() {
         return Provenance::UnprovableOwnership {
             detail: format!(
@@ -2337,7 +2337,7 @@ mod tests {
 
     #[test]
     fn a_non_utf8_executable_name_under_an_ancestor_cargo_root_is_unprovable() {
-        // M-10: the ancestor `--root` loop mapped `DoesNotClaim|Absent` to
+        // The ancestor `--root` loop mapped `DoesNotClaim|Absent` to
         // `continue` and fell through to hashing, while the explicit-home
         // branch mapped the same `DoesNotClaim` to `Unprovable`. A non-UTF-8
         // name (`""` in `binary_name`) can never match a record, so both

@@ -1894,8 +1894,8 @@ fn run_scan(
     }
 
     // Physical grouping before sizing; equal/nested output counted once.
-    // Determinate analysis total is announced through the observer trait
-    // ; `analyze_groups` also announces it and advances via
+    // Determinate analysis total is announced through the observer trait;
+    // `analyze_groups` also announces it and advances via
     // `unit_completed`, so scan progress is genuinely determinate.
     // Phase first (re-scopes totals), then total (starts fresh scope).
     let groups = cargo_cleanme::workspace::build_groups(&workspaces);

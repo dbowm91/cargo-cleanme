@@ -100,8 +100,8 @@ from `src/`, never copied between documents.
 
 | File | `#[test]` | `mod tests` opens at | Total lines | Lines in test module |
 |---|---:|---:|---:|---:|
-| `src/cleanup.rs` | 154 | 5521 (`tests`) | 14258 | 8738 |
-| `src/workspace.rs` | 93 | 2736 (`tests`) | 7712 | 4977 |
+| `src/cleanup.rs` | 154 | 5520 (`tests`) | 14257 | 8738 |
+| `src/workspace.rs` | 93 | 2734 (`tests`) | 7710 | 4977 |
 | `src/update.rs` | 54 | 1498 (`tests`) | 3325 | 1828 |
 | `src/discovery.rs` | 43 | 1146 (`tests`) | 2756 | 1611 |
 | `src/interactive.rs` | 76 | 1820 (`tests`) | 3610 | 1791 |
@@ -118,7 +118,7 @@ from `src/`, never copied between documents.
 | `src/editor.rs` | 5 | 161 (`tests`) | 291 | 131 |
 | `src/error.rs` | 0 | — | 17 | — |
 | `src/lib.rs` | 0 | — | 16 | — |
-| **Total** | **627** | | **46588** | |
+| **Total** | **627** | | **46585** | |
 
 **The count is declared, not executed.** 627 `#[test]` functions exist in `src/`; **623
 compile on Linux x86_64**, because two are gated to the other platforms
@@ -159,15 +159,15 @@ allocation is correct, and it is the one place the pyramid is emphatically *not*
 ### The structural observation: the testing is inverted
 
 The convention is a separate `tests/` tree beside a lean `src/`. This crate does the
-opposite. `cleanup.rs` is 14,258 lines of which **8,738 are test code** — 61% of that file is
-fake-Cargo runners and assertion bodies. `workspace.rs` is 7,712 lines, 4,977 of them tests.
+opposite. `cleanup.rs` is 14,257 lines of which **8,738 are test code** — 61% of that file is
+fake-Cargo runners and assertion bodies. `workspace.rs` is 7,710 lines, 4,977 of them tests.
 `report.rs` runs the other way: its test module opens at line 192, halfway down its 395
 lines, so the rendering tests sit *below* about half of the production code they exercise.
 
 The consequence for review is concrete. Opening `src/cleanup.rs` to understand the pre-spawn
-decision puts 8,738 lines of `FakeCleanupRunner` variants (`cleanup.rs:5521`–`14258`) between
+decision puts 8,738 lines of `FakeCleanupRunner` variants (`cleanup.rs:5520`–`14257`) between
 the reader and nearly all production code. Locate the boundary first — `mod tests {` at
-`cleanup.rs:5521` — and read upward. Do not infer "few tests" from a file's position in the
+`cleanup.rs:5520` — and read upward. Do not infer "few tests" from a file's position in the
 tree, and do not count `cleanup.rs` as production code when estimating where complexity
 lives.
 
@@ -1097,8 +1097,8 @@ review.
 
 | Module | Lines | Tests | Tests / prod. lines | Verdict |
 |---|---:|---:|---:|---|
-| `cleanup.rs` | 14258 | 154 | 154 / 5515 |Appropriate. Most safety-critical module has the most tests; the race fakes show the hard cases were found and pinned — and it is also the module that carried the long-standing red, R7, now corrected by C037 |
-| `workspace.rs` | 7712 | 93 | 93 / 2734 |Appropriate, and the fakes are argument-focused rather than result-focused — the right instinct |
+| `cleanup.rs` | 14257 | 154 | 154 / 5514 |Appropriate. Most safety-critical module has the most tests; the race fakes show the hard cases were found and pinned — and it is also the module that carried the long-standing red, R7, now corrected by C037 |
+| `workspace.rs` | 7710 | 93 | 93 / 2732 |Appropriate, and the fakes are argument-focused rather than result-focused — the right instinct |
 | `update.rs` | 3325 | 54 | 54 / 1496 |Reasonable unit coverage, but this is the module whose defects (C011, C016, C017) escaped to production. Unit tests cannot see a transport that cannot reach its authority. Its transaction-hygiene evidence was briefly a false green too — see R6 |
 | `interactive.rs` | 3610 | 76 | 76 / 1818 |Good for a new module, and the only one that put the terminal behind a pure seam. Its *surface* — a real selection session — is covered nowhere outside the module, because the integration suite has no terminal |
 | `discovery.rs` | 2756 | 43 | 43 / 1144 |Permission traversal has a premise-checked Unix fixture; 1,001 synthetic errors prove per-root aggregation stays bounded |
