@@ -966,8 +966,8 @@ each. As of this pass `plans/` contains:
 | ADRs | 10 | 001, 002, 003, 004 (with an amendment), 006, 007, 008, 009 and 010 are accepted; **005 is proposed, not accepted** |
 | Numbered milestone plans | 29 | `001`…`013` across the two subsystems |
 | `M`-prefixed milestone plans | 9 | M014–M022 |
-| Corrective plans | 51 | C001–C052, less **C035 — which is absent on purpose**: it is superseded and must not be merged; it stays as the record of the rejected mechanism. |
-| Closure records | 94 | one `*-status.md` per plan in `plans/closure/`, plus the eleven `r0NN` release receipts; five plans have no record yet (C010, C033, C034, C041, C048) |
+| Corrective plans | 53 | C001–C054, less **C035 — which is absent on purpose**: it is superseded and must not be merged; it stays as the record of the rejected mechanism. |
+| Closure records | 94 | one `*-status.md` per plan in `plans/closure/`, plus the eleven `r0NN` release receipts; seven plans have no record yet (C010, C033, C034, C041, C048, C053, C054) |
 
 The load-bearing decisions are:
 
