@@ -3496,6 +3496,14 @@ fn log_is_an_explicit_value_and_invalid_formats_still_fail_closed() {
 /// once — and it asserts the guard exists in the source, which is the only
 /// mechanism available from outside the process. That is weaker than an
 /// end-to-end case and is recorded as such.
+///
+/// The manual rehearsal that covers the path this case cannot is a live
+/// `clean --full` run on a non-root host, recorded with its exit code and its
+/// traversal diagnostics. The 2026-10-21 run is in ADR 008's acceptance
+/// record: exit `2`, empty stdout, and 128 permission-denied traversal errors
+/// under `/`. The blocker on turning that into a bounded case is named in the
+/// C036 corrective's D7 row: the Full reconciliation walks the platform root,
+/// and there is no override of it.
 #[test]
 fn scan_emits_exactly_one_json_document() {
     let dir = tempfile::tempdir().unwrap();

@@ -60,7 +60,7 @@ call `crate::cleanup::covering_is_authorized`, but both lines sit inside
 
 **Test-only back edges.** `cleanup.rs` reaches back into `cli`, `domain`,
 `output`, `policy`, and `progress` — but only from the `#[cfg(test)]` module
-that begins at `cleanup.rs:4169`: `crate::cli::clean_mode` (`:4632`, `:4637`,
+that begins at `cleanup.rs:4346`: `crate::cli::clean_mode` (`:4632`, `:4637`,
 `:4381`, `:4381`), `crate::domain::OutputRootKind` (`:4381`),
 `crate::output::cleanup` (`:5988`, `:6151`),
 `crate::policy::{AutomaticOmission, recheck_admission_premise}` (`:7249`,
@@ -158,7 +158,7 @@ weight.
 **Entry-point delegation chain.**
 
 ```text
-clean_with_roots_policy_selector   :1108   ← run_engine_guarded (main.rs:682) calls the guarded form
+clean_with_roots_policy_selector   :1108   ← run_engine_guarded (main.rs:668) calls the guarded form
   └─ clean_with_roots_policy_selector_guarded :1288   (premise = None, selection = All for the unguarded path)
   └─ clean_with_roots_policy       :1086   (selector = None)
        └─ clean_with_roots         :1066   (policy = CleanupPolicy::default())
@@ -286,7 +286,7 @@ design in which the default was a Cargo-spawning preview: a reader who assumes
 
 **Where roots come from** (C028), all funnelled into
 `clean_with_roots_policy_selector_guarded` via `run_engine_guarded`
-(`main.rs:682`):
+(`main.rs:668`):
 
 | Source | Roots |
 | --- | --- |
@@ -295,12 +295,12 @@ design in which the default was a Cargo-spawning preview: a reader who assumes
 | Maintenance / `--known` | Raw Routine candidates classified `Automatic` before any collapse; a configured `scan.root` takes the strict explicit path instead. |
 | None | `AppError` (unknown scope) or a typed `ScopeBlock` (symlink/unreadable automatic root) — never a silent subset. |
 
-`run_engine_guarded` (`main.rs:705-793`) additionally defends the
+`run_engine_guarded` (`main.rs:691-779`) additionally defends the
 admission→validation race: a fatal `InvalidRoot` over an automatic scope
 triggers one fresh reclassification, and only a now-proven-omittable offender
-rebuilds the universe from scratch (`main.rs:733-771`); anything else becomes a
+rebuilds the universe from scratch (`main.rs:719-757`); anything else becomes a
 typed block, never a sibling cleanup against a stale proof.
-`cleanup.rs:3292` applies `collapse_roots` again and re-validates the collapsed
+`cleanup.rs:3570` applies `collapse_roots` again and re-validates the collapsed
 set at `:1713-1715` with the comment at `:1711-1712` that collapsing only
 narrows the set, so survivors still need checking. The roots are validated
 *before* any observable work at `:1698-1703`, so a malformed root can neither
@@ -314,11 +314,11 @@ traversing anything.
 roots alongside the admitted set. The engine re-examines the premise with
 fresh `symlink_metadata` — no timers, sleeps, or cached metadata — at two
 moments: before the first candidate reaches final proof (`cleanup.rs:2280-2284`)
-and before every later Cargo spawn (`cleanup.rs:2483-2488`). A violated premise
+and before every later Cargo spawn (`cleanup.rs:2479-2484`). A violated premise
 returns the completed results plus a whole-scope `IncompleteDiscovery` block
 instead of spawning. Policy-skipped units never reach proof and need no
 guard. `violated_admission_premise_blocks_with_zero_cargo_spawns`
-(`cleanup.rs:7224`) proves the block with zero spawns in both directions.
+(`cleanup.rs:9489`) proves the block with zero spawns in both directions.
 
 ---
 
@@ -360,12 +360,12 @@ it. Only `PrivateBounded` must sit inside a cleanup root or an allowed root
 into `PrivateBounded`.
 
 The fresh proof repeats the class rule at the spawn: `Uncertain` fails
-(`cleanup.rs:4688`), and an active co-owner — or one whose sources cannot be
-statted — keeps a shared directory (`cleanup.rs:4708-4752`).
+(`cleanup.rs:4959`), and an active co-owner — or one whose sources cannot be
+statted — keeps a shared directory (`cleanup.rs:4885-4929`).
 
-`provably_private` (`cleanup.rs:3213`) is still true only for
+`provably_private` (`cleanup.rs:3527`) is still true only for
 `PrivateBounded`. It is a presentation hint, not the eligibility verdict.
-`unit_blocking_class` (`cleanup.rs:3528`) reports the first non-private group
+`unit_blocking_class` (`cleanup.rs:3806`) reports the first non-private group
 so a cleaned shared unit is labeled `shared`.
 
 `config.toml` states the same boundary: an allow-list entry does not admit
@@ -481,7 +481,7 @@ per-candidate gate.
 ### `ProofUniverse` and hoisting
 
 ```rust
-// cleanup.rs:3603-3606
+// cleanup.rs:3780-3783
 struct ProofUniverse {
     fresh: Option<Vec<ResolvedWorkspace>>,
     failure: Option<ProofFailure>,
@@ -515,7 +515,7 @@ by root, so output is deterministic regardless of completion order. A thread
 panic degrades to `(ScanCounters::default(), None)`, treated by the caller as a
 re-resolve failure — fail-closed. Peak concurrency lands in
 `counters.proof_metadata_peak_concurrency` and reaches the user through the
-`--stats` line in `main.rs:507-518`.
+`--stats` line in `main.rs:498-509`.
 
 This apparatus is an efficiency concern the project tracked explicitly, not a
 safety mechanism: it keeps the *cost* of proving linear. Pinned by
@@ -524,7 +524,7 @@ asserts the proof spawn count grows linearly, not quadratically.
 
 ### `ExecutionProof` field by field
 
-`cleanup.rs:3286-3303`. The doc comment `:2674-2688` is the contract: it "binds
+`cleanup.rs:3564-3581`. The doc comment `:2674-2688` is the contract: it "binds
 the complete frozen state of ONE workspace CleanupUnit … all re-proven against
 the complete bounded ownership universe discovered under clean ROOT", and is
 "consumed with no intervening mutation window beyond the spawn itself. This
@@ -740,9 +740,9 @@ learned root"*, so an exclude-list is the honest shape.
 Four properties are load-bearing, and each is a separate guarantee:
 
 1. **It is applied AFTER ownership classification.** The selection is consulted
-   at `cleanup.rs:3238`, in the loop that partitions the resolved units into
+   at `cleanup.rs:3516`, in the loop that partitions the resolved units into
    `units` and `unselected` — *after* `build_groups` has classified ownership
-   across the complete resolved universe (`cleanup.rs:3230-3243`). A shared
+   across the complete resolved universe (`cleanup.rs:3508-3521`). A shared
    output between a proven root and an unproven one therefore stays `Shared`.
    An idle shared artifact directory is still cleanable. Applying the exclusion earlier — to the roots, or
    to discovery — would be the ADR 006 defect.
@@ -1241,7 +1241,7 @@ once (`equal_and_nested_target_build_are_one_unit_and_one_invocation` `:10446`).
 
 ### Is the exit-code behaviour correct?
 
-`main.rs:489-493` returns `1` if `report.failed > 0 || report.scope_blocked.is_some()`.
+`main.rs:480-484` returns `1` if `report.failed > 0 || report.scope_blocked.is_some()`.
 `report.failed` is incremented only at `:2455` (spawn error) and `:2066` (non-zero
 exit). `scope_blocked` is set only at the typed block sites listed in §8 — the
 two scan-time boundary sites, the zero-unit edge, and the mid-run block sites
@@ -1269,7 +1269,7 @@ safety hole.
 ## 10. Testing
 
 **Numbers (verified by grep):** 154 `#[test]` functions; the test module opens at
-`cleanup.rs:5448` (`#[cfg(test)]` at 5447), so production is everything outside
+`cleanup.rs:5782` (`#[cfg(test)]` at 5447), so production is everything outside
 every `#[cfg(test)]` scope — 5442 lines — and the test module runs 5448–14138
 (8691 lines, 61% of the file). One earlier item is test-only but is *not* the
 module: the `#[cfg(test)]` helper `runtime_clean_capabilities` at 5286–5288.

@@ -34,12 +34,12 @@ That is why the selection is expressed as a filter over *already proven* units
 rather than as a way to point the engine at new ones (`src/interactive.rs:12-14`).
 
 The listing itself is read-only by contract: it spawns `cargo metadata` and
-never `cargo clean` (`src/cleanup.rs:5065-5091`).
+never `cargo clean` (`src/cleanup.rs:5252-5278`).
 
 Quitting is a decision, not a failure. A cancelled session prints one line on
-stderr and exits 0 (`src/main.rs:464-467`). An empty candidate set is not a
+stderr and exits 0 (`src/main.rs:455-458`). An empty candidate set is not a
 decision at all: it prints `Nothing to clean.` on stdout and exits 0
-(`src/main.rs:464-472`).
+(`src/main.rs:455-463`).
 
 ## 2. The shape: one pure machine, one thin terminal
 
@@ -92,13 +92,13 @@ list the operator chose from.
 
 So there is exactly one pipeline. `cleanup::discover_and_resolve_universe`
 (`src/cleanup.rs:1648-1739`) is called by both the destructive engine and
-`cleanup::list_cleanup_candidates` (`src/cleanup.rs:2393-2468`). The extraction
+`cleanup::list_cleanup_candidates` (`src/cleanup.rs:2389-2464`). The extraction
 exists for no other reason: it is what makes "the list is the engine's unit set"
 a structural property rather than a promise.
 
 The contract test `the_candidate_listing_is_the_engines_own_unit_set`
-(`src/cleanup.rs:4657-4797`) pins it, over a fixture with deliberately mixed
-ownership (`src/cleanup.rs:4606-4654`): `alpha` and `beta` own private targets
+(`src/cleanup.rs:6639`) pins it, over a fixture with deliberately mixed
+ownership (`src/cleanup.rs:4783-4831`): `alpha` and `beta` own private targets
 while `gamma` redirects its output into `alpha`'s, so the comparison is between
 two units the engine would clean and one it would only inventory. Against a
 single-workspace fixture a listing that quietly filtered candidates would still
@@ -108,46 +108,46 @@ version of this test, and it survived its own mutation.
 The same test carries the *selection* half of the contract: the listing and the
 engine are handed the same `CleanupSelection::Roots`, both narrow to the same
 unit, and every deselected unit is reported as `SkippedOutsideSelection`
-rather than dropped (`src/cleanup.rs:4745-4796`). That is the property the TUI
+rather than dropped (`src/cleanup.rs:4922-4973`). That is the property the TUI
 depends on — what the operator sees is what the engine treats as candidates.
 
 ## 4. The safety boundary
 
 The listing resolves candidates with the invocation's resolved selection
-(`src/main.rs:625-636`): maintenance scopes offer only anchor-matching units,
+(`src/main.rs:611-622`): maintenance scopes offer only anchor-matching units,
 so `-i` is bounded by the working directory it runs in; `cargo cleanme ROOT` and
 `cargo cleanme --full` resolve to `CleanupSelection::All` and stay unfiltered
 because their roots already bound them. The proof universe stays wide in every
 case — `resolved.roots` still carry the full Routine set — so shared output
-stays `Shared` (`src/main.rs:630`). What the operator *gets* is always narrower
+stays `Shared` (`src/main.rs:616`). What the operator *gets* is always narrower
 than what they *saw* — `Roots` can only remove, and for maintenance it can only
 remove within the anchor.
 
 **M018's coverage exclusion applies to the interactive path too.** The anchor
 is built with `.excluding(resolved.unproven_roots.clone())`
-(`src/main.rs:625-628`), so a workspace under a learned root whose coverage
+(`src/main.rs:611-614`), so a workspace under a learned root whose coverage
 could not be proven is not offered — and the non-interactive path gets the same
-narrowing (`src/main.rs:680-689`). The exclusion is applied to the *declared
+narrowing (`src/main.rs:666-675`). The exclusion is applied to the *declared
 selection*, after ownership classification, so it can only ever remove
 candidates: a shared output between a proven root and an unproven one stays
 `Shared`. An idle shared artifact directory is still cleanable.
 
 Two refusals happen before any Cargo process is spawned, in this order:
 
-1. **Machine output formats** (`src/main.rs:594-600`). JSON and log are
+1. **Machine output formats** (`src/main.rs:580-586`). JSON and log are
    automation contracts. Carrying a terminal session in either would require
    inventing a document shape for "the operator stopped here", which is a new
    schema nobody asked for. This is checked first because it is a static property
    of the invocation — knowable without touching a stream, the same call clap
    makes by rejecting conflicting argv before anything runs.
-2. **Terminal presence** (`src/main.rs:606-615`). Checked before the listing
+2. **Terminal presence** (`src/main.rs:592-601`). Checked before the listing
    rather than after, because the listing is a full read-only resolution that
    spawns `cargo metadata` across every resolved root. Spending the operator's
    time and spawning processes for a run that was never going to happen would be
    a bad trade for a better error message.
 
 The same terminal precondition is enforced twice: once by the orchestrator
-(`src/main.rs:606-615`) and once inside the module's own entry point
+(`src/main.rs:592-601`) and once inside the module's own entry point
 (`src/interactive.rs:1280-1299`), so the module cannot be driven headless by a
 caller that forgets to check.
 
@@ -158,30 +158,30 @@ nothing a terminal could be needed for, and the result is a plain negative
 result rather than a refusal. That ordering is also what makes the case
 testable without a pty — a precondition that can only be satisfied by a real
 terminal cannot be exercised by a test process. The orchestrator's own check
-still comes first (`src/main.rs:606-615`), so a redirected `-i` still refuses
+still comes first (`src/main.rs:592-601`), so a redirected `-i` still refuses
 before the expensive listing; what the module's ordering buys is the verdict,
 not the ordering of the run.
 
 **A blocked boundary blocks the listing; out-of-boundary poison does not.**
 This is the ADR 007 rule, and it is the one place where the interactive path
 changed after M014 shipped. The listing applies the identical boundary gates as
-the engine (`src/cleanup.rs:2403-2450`): an in-boundary discovery diagnostic or
+the engine (`src/cleanup.rs:2399-2446`): an in-boundary discovery diagnostic or
 an in-boundary byte-capable unknown raises a block, and the orchestrator then
-refuses to present a session at all (`src/main.rs:637-646`). Offering rows from
+refuses to present a session at all (`src/main.rs:623-632`). Offering rows from
 an unproven universe would be ADR 006 in a new costume: the operator would be
 choosing from a list whose classification is exactly what failed. An unresolved
 manifest *outside* the selected scope is reported and never blocks
-(`src/cleanup.rs:2605-2643`), so a healthy anchored scope can still be chosen
+(`src/cleanup.rs:2601-2639`), so a healthy anchored scope can still be chosen
 from while poison exists elsewhere.
 
 The block names the unresolved participants (bounded, human surface only) with
 the same workspace-membership hint the engine's blocked report carries
-(`src/cleanup.rs:2295-2342`), so the operator knows which manifest to fix or
+(`src/cleanup.rs:1128-1143`), so the operator knows which manifest to fix or
 which healthy workspace to clean explicitly with `cargo cleanme ROOT` instead.
 
 The zero-unit edge still refuses: a scope that proves no units at all while a
 participant is unproven is an unproven universe, and an empty offer would read
-as success (`src/cleanup.rs:2429-2447`, `src/cleanup.rs:5098-5132`).
+as success (`src/cleanup.rs:2425-2443`, `src/cleanup.rs:5285-5319`).
 
 ## 5. Raw mode, and why rendering is inline
 
@@ -414,7 +414,7 @@ minus the escapes (`src/interactive.rs:2356-2372`).
 - **An empty candidate list is a plain negative result.** `run_interactive` settles
   an empty list before the terminal precondition (`src/interactive.rs:1788-1790`)
   and returns `SessionResult::NothingToClean`; the orchestrator maps that to
-  `SelectionOutcome::NothingToClean` (`src/main.rs:644-657`) and prints one line,
+  `SelectionOutcome::NothingToClean` (`src/main.rs:630-643`) and prints one line,
   `Nothing to clean.`, on stdout, exiting 0. The same scope without `-i` reports
   zero units and exits 0, so the two spellings of one scope agree. It was a
   usage error before C038: the refusal became `AppError::Config`, which

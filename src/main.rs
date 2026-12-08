@@ -444,28 +444,7 @@ fn run_cleanup(
     let resolved = resolve_cleanup_roots(&request.scope, config_path, &config, options, runner)?;
     let configured = &config.cleanup.policy;
     let overrides = &request.overrides;
-    let policy = cargo_cleanme::cleanup::CleanupPolicy {
-        min_reclaimable_bytes: overrides
-            .min_reclaimable_bytes
-            .unwrap_or(configured.min_reclaimable_bytes),
-        min_inactive_seconds: overrides.older_than.or(configured.min_inactive_seconds),
-        // The patterns are matched against canonicalized workspace roots, so a
-        // pattern spelled the way the operator's own shell shows it (through a
-        // symlink) would match nothing. The configured patterns are rewritten
-        // when the config is loaded; the command-line ones need the same
-        // rewrite, or an `--exclude` spelled through a symlink would protect
-        // nothing and the tree it named would be cleaned anyway.
-        include: if overrides.include.is_empty() {
-            configured.include.clone()
-        } else {
-            config::canonical_policy_patterns(&overrides.include)
-        },
-        exclude: if overrides.exclude.is_empty() {
-            configured.exclude.clone()
-        } else {
-            config::canonical_policy_patterns(&overrides.exclude)
-        },
-    };
+    let policy = build_policy(configured, overrides);
     let selector = overrides
         .profile
         .clone()
@@ -476,94 +455,12 @@ fn run_cleanup(
                 .clone()
                 .map(cargo_cleanme::cleanup::CleanupSelector::Package)
         });
-    // Bounded, deterministic stderr notes for safely omitted automatic roots.
-    // Human mode may name paths; log mode carries only the count in its one
-    // line, so paths never reach a retained history pane.
-    if !resolved.omitted_diagnostics.is_empty() && options.format != OutputFormat::Log {
-        for diagnostic in &resolved.omitted_diagnostics {
-            eprintln!("cargo-cleanme: {diagnostic}");
-        }
-    }
-    // The roots whose coverage could not be proven are disclosed, not
-    // hidden. A run that skipped them says so on stderr whether or not the
-    // report carries a row for them — a root with no workspace under it has
-    // no row, and its exclusion is still a fact the operator needs.
-    if !resolved.unproven_roots.is_empty() && options.format != OutputFormat::Log {
-        for unproven in &resolved.unproven_roots {
-            eprintln!(
-                "cargo-cleanme: learned root {} was skipped: {}",
-                sanitize_path_text(&unproven.root.display().to_string()),
-                unproven.detail
-            );
-        }
-    }
-    if let Some(block) = resolved.blocked.clone() {
-        // An automatic root is a symlink or indeterminately unreadable:
-        // omission could conceal an expected scan tree, so nothing is
-        // traversed and no Cargo process runs in any mode. This is a typed
-        // whole-scope block (exit 1), never a fatal usage error.
-        let report = cargo_cleanme::cleanup::CleanReport {
-            results: Vec::new(),
-            // `diagnostics` counts *filesystem diagnostic notices* on every
-            // path. Here nothing was traversed, so the only notices are the
-            // omission ones — counted the way the stderr counts them, one per
-            // (reason, noun) group, so the JSON agrees with the stderr lines.
-            diagnostics: resolved.omitted_diagnostics.len(),
-            failed: 0,
-            mode,
-            counters: Default::default(),
-            scope_blocked: Some(block),
-            unresolved_ownership: Vec::new(),
-            out_of_scope_unresolved: 0,
-            selected_roots: resolved.roots.clone(),
-            discovered_manifests: 0,
-            resolved_workspaces: 0,
-            units_considered: 0,
-            effective_policy: Some(policy),
-            selector,
-            roots_blocked: 0,
+    emit_omitted_and_unproven_notes(&resolved, options);
+    let (policy, selector) =
+        match emit_blocked_or_empty(&resolved, mode, policy, selector, options)? {
+            BlockedOrEmptyDecision::Exit(code) => return Ok(code),
+            BlockedOrEmptyDecision::Continue { policy, selector } => (policy, selector),
         };
-        emit_cleanup(&report, &resolved, &resolved.roots, options, "")?;
-        return Ok(1);
-    }
-    if resolved.roots.is_empty() {
-        // A successful no-op, not an error: there was simply nothing bounded
-        // to clean. The report still states the resolved operation, scope, and
-        // mode, so a machine consumer reads the same shape either way.
-        // `diagnostics` counts filesystem diagnostic notices, consistent with
-        // the blocked scope above and with the engine path: the omission
-        // notices, counted the way the stderr counts them (one per group), so
-        // the JSON agrees with the stderr lines.
-        let empty = cargo_cleanme::cleanup::CleanReport {
-            results: Vec::new(),
-            diagnostics: resolved.omitted_diagnostics.len(),
-            failed: 0,
-            mode,
-            counters: Default::default(),
-            scope_blocked: None,
-            unresolved_ownership: Vec::new(),
-            out_of_scope_unresolved: 0,
-            selected_roots: Vec::new(),
-            discovered_manifests: 0,
-            resolved_workspaces: 0,
-            units_considered: 0,
-            effective_policy: Some(policy),
-            selector,
-            roots_blocked: 0,
-        };
-        let empty_note = if resolved.needs_scan_nudge {
-            FULL_COLD_START_NOTE
-        } else {
-            "no bounded cleanup roots are known; no cleanup commands were run"
-        };
-        if resolved.needs_scan_nudge && options.format != OutputFormat::Human {
-            // JSON/log keep a machine document on stdout; the nudge is human
-            // guidance and belongs on stderr.
-            eprintln!("cargo-cleanme: {FULL_COLD_START_NOTE}");
-        }
-        emit_cleanup(&empty, &resolved, &[], options, empty_note)?;
-        return Ok(0);
-    }
     // Which resolved units are candidates. Resolved *here*, after the root set
     // is known, because `-i` needs those roots to list anything at all.
     let selection = match resolve_candidate_selection(&request, &resolved, &config, mode, options)?
@@ -610,6 +507,153 @@ fn run_cleanup(
     );
     renderer.finish_and_clear();
     let report = cleanup?;
+    emit_cleanup_result(&report, &resolved, options, mode, wall_start)
+}
+
+fn build_policy(
+    configured: &cargo_cleanme::config::CleanupPolicyConfig,
+    overrides: &cargo_cleanme::cli::CleanupOverrides,
+) -> cargo_cleanme::cleanup::CleanupPolicy {
+    cargo_cleanme::cleanup::CleanupPolicy {
+        min_reclaimable_bytes: overrides
+            .min_reclaimable_bytes
+            .unwrap_or(configured.min_reclaimable_bytes),
+        min_inactive_seconds: overrides.older_than.or(configured.min_inactive_seconds),
+        // The patterns are matched against canonicalized workspace roots, so a
+        // pattern spelled the way the operator's own shell shows it (through a
+        // symlink) would match nothing. The configured patterns are rewritten
+        // when the config is loaded; the command-line ones need the same
+        // rewrite, or an `--exclude` spelled through a symlink would protect
+        // nothing and the tree it named would be cleaned anyway.
+        include: if overrides.include.is_empty() {
+            configured.include.to_vec()
+        } else {
+            config::canonical_policy_patterns(&overrides.include)
+        },
+        exclude: if overrides.exclude.is_empty() {
+            configured.exclude.to_vec()
+        } else {
+            config::canonical_policy_patterns(&overrides.exclude)
+        },
+    }
+}
+
+fn emit_omitted_and_unproven_notes(resolved: &ResolvedCleanup, options: RunOptions) {
+    // Bounded, deterministic stderr notes for safely omitted automatic roots.
+    // Human mode may name paths; log mode carries only the count in its one
+    // line, so paths never reach a retained history pane.
+    if !resolved.omitted_diagnostics.is_empty() && options.format != OutputFormat::Log {
+        for diagnostic in &resolved.omitted_diagnostics {
+            eprintln!("cargo-cleanme: {diagnostic}");
+        }
+    }
+    // The roots whose coverage could not be proven are disclosed, not
+    // hidden. A run that skipped them says so on stderr whether or not the
+    // report carries a row for them — a root with no workspace under it has
+    // no row, and its exclusion is still a fact the operator needs.
+    if !resolved.unproven_roots.is_empty() && options.format != OutputFormat::Log {
+        for unproven in &resolved.unproven_roots {
+            eprintln!(
+                "cargo-cleanme: learned root {} was skipped: {}",
+                sanitize_path_text(&unproven.root.display().to_string()),
+                unproven.detail
+            );
+        }
+    }
+}
+
+enum BlockedOrEmptyDecision {
+    Exit(i32),
+    Continue {
+        policy: cargo_cleanme::cleanup::CleanupPolicy,
+        selector: Option<cargo_cleanme::cleanup::CleanupSelector>,
+    },
+}
+
+fn emit_blocked_or_empty(
+    resolved: &ResolvedCleanup,
+    mode: cargo_cleanme::cleanup::CleanMode,
+    policy: cargo_cleanme::cleanup::CleanupPolicy,
+    selector: Option<cargo_cleanme::cleanup::CleanupSelector>,
+    options: RunOptions,
+) -> Result<BlockedOrEmptyDecision, AppError> {
+    if let Some(block) = resolved.blocked.clone() {
+        // An automatic root is a symlink or indeterminately unreadable:
+        // omission could conceal an expected scan tree, so nothing is
+        // traversed and no Cargo process runs in any mode. This is a typed
+        // whole-scope block (exit 1), never a fatal usage error.
+        let report = cargo_cleanme::cleanup::CleanReport {
+            results: Vec::new(),
+            // `diagnostics` counts *filesystem diagnostic notices* on every
+            // path. Here nothing was traversed, so the only notices are the
+            // omission ones — counted the way the stderr counts them, one per
+            // (reason, noun) group, so the JSON agrees with the stderr lines.
+            diagnostics: resolved.omitted_diagnostics.len(),
+            failed: 0,
+            mode,
+            counters: Default::default(),
+            scope_blocked: Some(block),
+            unresolved_ownership: Vec::new(),
+            out_of_scope_unresolved: 0,
+            selected_roots: resolved.roots.clone(),
+            discovered_manifests: 0,
+            resolved_workspaces: 0,
+            units_considered: 0,
+            effective_policy: Some(policy),
+            selector,
+            roots_blocked: 0,
+        };
+        emit_cleanup(&report, resolved, &resolved.roots, options, "")?;
+        return Ok(BlockedOrEmptyDecision::Exit(1));
+    }
+    if resolved.roots.is_empty() {
+        // A successful no-op, not an error: there was simply nothing bounded
+        // to clean. The report still states the resolved operation, scope, and
+        // mode, so a machine consumer reads the same shape either way.
+        // `diagnostics` counts filesystem diagnostic notices, consistent with
+        // the blocked scope above and with the engine path: the omission
+        // notices, counted the way the stderr counts them (one per group), so
+        // the JSON agrees with the stderr lines.
+        let empty = cargo_cleanme::cleanup::CleanReport {
+            results: Vec::new(),
+            diagnostics: resolved.omitted_diagnostics.len(),
+            failed: 0,
+            mode,
+            counters: Default::default(),
+            scope_blocked: None,
+            unresolved_ownership: Vec::new(),
+            out_of_scope_unresolved: 0,
+            selected_roots: Vec::new(),
+            discovered_manifests: 0,
+            resolved_workspaces: 0,
+            units_considered: 0,
+            effective_policy: Some(policy),
+            selector,
+            roots_blocked: 0,
+        };
+        let empty_note = if resolved.needs_scan_nudge {
+            FULL_COLD_START_NOTE
+        } else {
+            "no bounded cleanup roots are known; no cleanup commands were run"
+        };
+        if resolved.needs_scan_nudge && options.format != OutputFormat::Human {
+            // JSON/log keep a machine document on stdout; the nudge is human
+            // guidance and belongs on stderr.
+            eprintln!("cargo-cleanme: {FULL_COLD_START_NOTE}");
+        }
+        emit_cleanup(&empty, resolved, &[], options, empty_note)?;
+        return Ok(BlockedOrEmptyDecision::Exit(0));
+    }
+    Ok(BlockedOrEmptyDecision::Continue { policy, selector })
+}
+
+fn emit_cleanup_result(
+    report: &cargo_cleanme::cleanup::CleanReport,
+    resolved: &ResolvedCleanup,
+    options: RunOptions,
+    mode: cargo_cleanme::cleanup::CleanMode,
+    wall_start: std::time::Instant,
+) -> Result<i32, AppError> {
     if options.format == OutputFormat::Human
         && options.verbose
         && let Some(generation) = resolved.state_generation
@@ -618,7 +662,7 @@ fn run_cleanup(
         // a result. It belongs to the verbose surface.
         println!("state generation last_full_at={generation} (Unix seconds)");
     }
-    emit_cleanup(&report, &resolved, &resolved.roots, options, "")?;
+    emit_cleanup(report, resolved, &resolved.roots, options, "")?;
     if options.stats {
         let elapsed = wall_start.elapsed();
         // Cleanup --stats must account for the final
@@ -644,7 +688,7 @@ fn run_cleanup(
     // fully cleaned, even when every root that *could* be proven was cleaned
     // successfully. The exit code says so, so an unattended script does not
     // read a partial Full cleanup as a complete one.
-    Ok(cleanup_exit_code(&report, &resolved.unproven_roots))
+    Ok(cleanup_exit_code(report, &resolved.unproven_roots))
 }
 
 /// What the selection step decided.

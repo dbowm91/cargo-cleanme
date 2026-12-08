@@ -57,6 +57,8 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import re
 import sys
 from pathlib import Path
@@ -70,6 +72,11 @@ INVENTORY_HEADING = "## 5. The contract checkers"
 
 # The only file types the inventory claims to cover.
 INVENTORY_SUFFIXES = (".py", ".sh")
+
+# The checked-in citation manifest: the record of what every `file.rs:N`
+# citation in the corpus points at, by content rather than by number.
+MANIFEST_PATH = REPO / "architecture" / "citation-manifest.json"
+MANIFEST_VERSION = 2
 
 # A table row, and the first `` `name.py` `` / `` `name.sh` `` inside it.
 # Only leading-`|` lines are considered, so a script named in the prose notes
@@ -127,19 +134,24 @@ def line_counts(index: dict[str, Path]) -> dict[str, int]:
     return counts
 
 
-def check_text(
+def citations(
     text: str,
-    where: str,
     index: dict[str, Path],
     counts: dict[str, int],
-) -> list[str]:
-    """Return one message per mechanically broken citation in `text`."""
-    problems: list[str] = []
+):
+    """Yield every citation in `text` that names a line.
+
+    One parser for the range rules and for the citation manifest, so the two
+    cannot drift apart: a citation the manifest does not see is a citation the
+    manifest does not police, and a gate that polices a subset of what it
+    claims to police is the failure this repository keeps meeting.
+
+    A fenced code block is **not** exempt. The corpus quotes source
+    verbatim and annotates each quoted line with a trailing `// file.rs:N`
+    pointer, so a fenced citation is a real citation and is range-checked
+    like any other.
+    """
     for lineno, line in enumerate(text.splitlines(), 1):
-        # A fenced code block is **not** exempt. The corpus quotes source
-        # verbatim and annotates each quoted line with a trailing
-        # `// file.rs:N` pointer, so a fenced citation is a real citation
-        # and is range-checked like any other.
         for match in CITATION.finditer(line):
             stem = match.group("stem")
             if stem not in index:
@@ -150,28 +162,306 @@ def check_text(
             start = int(start_raw)
             end_raw = match.group("end")
             end = int(end_raw) if end_raw else start
-            total = counts[stem]
-            location = f"{where}:{lineno}"
-            if start < 1 or start > total:
-                problems.append(
-                    f"{location}: cites {stem}.rs:{start} but that file has "
-                    f"{total} line(s)"
-                )
-                continue
-            if end < 1 or end > total:
-                problems.append(
-                    f"{location}: cites {stem}.rs:{start}-{end} but that file "
-                    f"has {total} line(s)"
-                )
-                continue
-            if end < start:
-                problems.append(
-                    f"{location}: inverted range {stem}.rs:{start}-{end} "
-                    f"(start is after end)"
-                )
+            yield lineno, stem, start, end
+
+
+def check_text(
+    text: str,
+    where: str,
+    index: dict[str, Path],
+    counts: dict[str, int],
+) -> list[str]:
+    """Return one message per mechanically broken citation in `text`."""
+    problems: list[str] = []
+    for lineno, stem, start, end in citations(text, index, counts):
+        total = counts[stem]
+        location = f"{where}:{lineno}"
+        if start < 1 or start > total:
+            problems.append(
+                f"{location}: cites {stem}.rs:{start} but that file has "
+                f"{total} line(s)"
+            )
+            continue
+        if end < 1 or end > total:
+            problems.append(
+                f"{location}: cites {stem}.rs:{start}-{end} but that file "
+                f"has {total} line(s)"
+            )
+            continue
+        if end < start:
+            problems.append(
+                f"{location}: inverted range {stem}.rs:{start}-{end} "
+                f"(start is after end)"
+            )
     return problems
 
 
+# ---------------------------------------------------------- citation manifest
+
+
+def read_lines(path: Path) -> list[str]:
+    return path.read_text(encoding="utf-8", errors="replace").splitlines()
+
+
+def content_hash(text: str) -> str:
+    """A short, stable fingerprint of a cited block's content.
+
+    Trailing whitespace is not semantic, so it is stripped before hashing.
+    Everything else is exact: a line that was rewritten in place must not
+    keep the fingerprint it had before the rewrite.
+    """
+    return hashlib.sha256(text.rstrip().encode("utf-8")).hexdigest()[:16]
+
+
+def block_hash(lines: list[str], start: int, end: int) -> str:
+    """The fingerprint of lines start..=end (1-based, inclusive)."""
+    return content_hash("\n".join(lines[start - 1 : end]))
+
+
+def manifest_key(start: int, end: int) -> str:
+    return str(start) if start == end else f"{start}-{end}"
+
+
+def key_length(key: str) -> int:
+    parts = key.split("-")
+    return int(parts[1]) - int(parts[0]) + 1 if len(parts) == 2 else 1
+
+
+def key_bounds(key: str) -> tuple[int, int]:
+    """The (start, end) line numbers a manifest key names."""
+    parts = key.split("-")
+    return (int(parts[0]), int(parts[1])) if len(parts) == 2 else (int(key), int(key))
+
+
+def load_manifest() -> dict[str, dict[str, dict[str, dict[str, str]]]]:
+    """The recorded citations, as {source file: {line range: {document: fingerprint}}}.
+
+    The fingerprint is recorded **per document**, not per line range, and that
+    is the whole design. A line range can be vacated by one citation and
+    re-occupied by another in the same pass — two citations trading line
+    numbers — and a manifest that keeps one fingerprint per line range
+    cannot tell that from the case it exists to catch: a citation whose
+    subject moved. Recording the fingerprint per document separates them.
+
+    A missing or malformed manifest is an empty record. The gate then
+    reports every citation as unregistered rather than passing vacuously,
+    which is the rule the script inventory already follows.
+    """
+    if not MANIFEST_PATH.is_file():
+        return {}
+    try:
+        data = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    files = data.get("files")
+    if not isinstance(files, dict):
+        return {}
+    out: dict[str, dict[str, dict[str, dict[str, str]]]] = {}
+    for name, entries in files.items():
+        if not isinstance(entries, dict):
+            continue
+        kept: dict[str, dict[str, dict[str, str]]] = {}
+        for key, value in entries.items():
+            if not isinstance(value, dict):
+                continue
+            by = value.get("by")
+            if not isinstance(by, dict):
+                continue
+            per_doc: dict[str, dict[str, str]] = {}
+            for doc, fingerprint in by.items():
+                if isinstance(fingerprint, dict) and "b" in fingerprint:
+                    per_doc[str(doc)] = {
+                        "b": str(fingerprint.get("b", "")),
+                        "f": str(fingerprint.get("f", "")),
+                    }
+            if per_doc:
+                kept[str(key)] = per_doc
+        out[str(name)] = kept
+    return out
+def find_block(lines: list[str], length: int, block_target: str, first_target: str) -> list[int]:
+    """Every 1-based start line whose block has the two given fingerprints."""
+    if length <= 0 or length > len(lines):
+        return []
+    by_first: dict[str, list[int]] = {}
+    for number, line in enumerate(lines, 1):
+        by_first.setdefault(content_hash(line), []).append(number)
+    found: list[int] = []
+    for start in by_first.get(first_target, ()):
+        if start - 1 + length <= len(lines):
+            if block_hash(lines, start, start + length - 1) == block_target:
+                found.append(start)
+    return found
+
+
+def cited_blocks(
+    pairs: list[tuple[str, str]],
+    index: dict[str, Path],
+    counts: dict[str, int],
+) -> dict[tuple[str, str], set[str]]:
+    """Every in-range citation the corpus makes, and who makes it.
+
+    Keyed by (source file, line range); the value is the set of documents
+    that make that citation. Two documents citing the same line range are
+    one entry with two owners, because the content they name is the same
+    content.
+    """
+    cited: dict[tuple[str, str], set[str]] = {}
+    for rel, text in pairs:
+        for _lineno, stem, start, end in citations(text, index, counts):
+            total = counts[stem]
+            if start < 1 or start > total or end < 1 or end > total or end < start:
+                continue  # the range rules already report this
+            source = index[stem].relative_to(REPO).as_posix()
+            cited.setdefault((source, manifest_key(start, end)), set()).add(rel)
+    return cited
+def source_path(source: str, index: dict[str, Path]) -> Path:
+    for path in index.values():
+        if path.relative_to(REPO).as_posix() == source:
+            return path
+    raise KeyError(source)
+
+
+def check_manifest(
+    pairs: list[tuple[str, str]],
+    index: dict[str, Path],
+    counts: dict[str, int],
+    recorded: dict[str, dict[str, dict[str, dict[str, str]]]],
+) -> list[str]:
+    """The three rules the manifest exists to enforce.
+
+    1. Every citation the corpus makes is recorded, for the document that
+       makes it.
+    2. Every recorded citation is still made, by the document it was
+       recorded for.
+    3. Every recorded citation still points at the content it was recorded
+       with.
+    """
+    problems: list[str] = []
+    cited = cited_blocks(pairs, index, counts)
+    for (source, key), docs in sorted(cited.items()):
+        entry = recorded.get(source, {}).get(key)
+        if entry is None:
+            problems.append(
+                f"{sorted(docs)[0]}: cites {source}:{key}, which the citation "
+                "manifest does not record; verify the line, then run "
+                "check-doc-citations.py --regenerate-manifest"
+            )
+            continue
+        lines = read_lines(source_path(source, index))
+        start, end = key_bounds(key)
+        current = block_hash(lines, start, end)
+        for doc in sorted(docs):
+            fingerprint = entry.get(doc)
+            if fingerprint is None:
+                problems.append(
+                    f"{doc}: cites {source}:{key}, which the citation manifest "
+                    "does not record for this document; verify the line, then "
+                    "run check-doc-citations.py --regenerate-manifest"
+                )
+                continue
+            if fingerprint.get("b") == current:
+                continue
+            moved = find_block(
+                lines, key_length(key), fingerprint.get("b", ""), fingerprint.get("f", "")
+            )
+            if moved:
+                where = ", ".join(str(number) for number in moved)
+                problems.append(
+                    f"{doc}: cites {source}:{key}, but the content it named has "
+                    f"moved to line(s) {where}; re-point the citation at the "
+                    "code it names"
+                )
+            else:
+                problems.append(
+                    f"{doc}: cites {source}:{key}, and the content there has been "
+                    "rewritten; read the new line, then accept it explicitly "
+                    "with --regenerate-manifest --accept-content-change"
+                )
+    for source, entries in sorted(recorded.items()):
+        for key, per_doc in sorted(entries.items()):
+            for doc in sorted(per_doc):
+                if doc not in cited.get((source, key), set()):
+                    problems.append(
+                        f"the citation manifest records {source}:{key} for {doc}, "
+                        "but no citation in that document names it"
+                    )
+    return problems
+def regenerate_manifest(
+    pairs: list[tuple[str, str]],
+    index: dict[str, Path],
+    counts: dict[str, int],
+    recorded: dict[str, dict[str, dict[str, dict[str, str]]]],
+    accept_content_change: bool,
+) -> tuple[
+    dict[str, dict[str, dict[str, dict[str, str]]]],
+    list[str],
+    list[str],
+    list[str],
+    list[str],
+]:
+    """Re-derive the manifest from the corpus and the tree.
+
+    Three outcomes, and the difference between them is the whole point of
+    the gate:
+
+    * A citation whose content still matches is carried over unchanged.
+    * A citation the manifest has never seen — for this document — is added,
+      with the fingerprint of what is there now.
+    * A citation whose content has changed is REFUSED, because a
+      regeneration that overwrote the fingerprint would bless the drift it
+      exists to catch. The cited content is either somewhere else in the
+      file, in which case the citation must be re-pointed at the code it
+      names, or it was rewritten in place, in which case an operator has to
+      say so with --accept-content-change.
+
+    The refusal is per document. A line range that one citation vacated and
+    another citation took over is not drift: the first citation no longer
+    names that range, so its record is dropped, and the second is new.
+    """
+    cited = cited_blocks(pairs, index, counts)
+    files: dict[str, dict[str, dict[str, dict[str, str]]]] = {}
+    added: list[str] = []
+    accepted: list[str] = []
+    removed: list[str] = []
+    refusals: list[str] = []
+    for (source, key), docs in sorted(cited.items()):
+        path = source_path(source, index)
+        lines = read_lines(path)
+        start, end = key_bounds(key)
+        current = {"b": block_hash(lines, start, end), "f": content_hash(lines[start - 1])}
+        old_entry = recorded.get(source, {}).get(key, {})
+        by: dict[str, dict[str, str]] = {}
+        for doc in sorted(docs):
+            prior = old_entry.get(doc)
+            if prior is None:
+                added.append(f"{doc}: {source}:{key}")
+            elif prior.get("b") != current["b"]:
+                moved = find_block(
+                    lines, key_length(key), prior.get("b", ""), prior.get("f", "")
+                )
+                if moved:
+                    where = ", ".join(str(number) for number in moved)
+                    refusals.append(
+                        f"{doc}: cites {source}:{key}, but the content it named "
+                        f"has moved to line(s) {where}; re-point the citation "
+                        "and regenerate again"
+                    )
+                    continue
+                if not accept_content_change:
+                    refusals.append(
+                        f"{doc}: cites {source}:{key}, and the content there was "
+                        "rewritten in place; read the new line, then regenerate "
+                        "with --accept-content-change"
+                    )
+                    continue
+                accepted.append(f"{doc}: {source}:{key}")
+            by[doc] = dict(current)
+        if by:
+            files.setdefault(source, {})[key] = by
+        for doc in sorted(old_entry):
+            if doc not in docs:
+                removed.append(f"{doc}: {source}:{key}")
+    return files, added, accepted, removed, refusals
 def default_docs() -> list[Path]:
     """Every document whose source citations this gate owns.
 
@@ -314,6 +604,7 @@ def self_test(index: dict[str, Path], counts: dict[str, int]) -> int:
     )
 
     failures.extend(inventory_self_test())
+    failures.extend(manifest_self_test(index, counts))
 
     if failures:
         print("check-doc-citations: self test FAILED", file=sys.stderr)
@@ -408,6 +699,159 @@ def inventory_self_test() -> list[str]:
     return failures
 
 
+def regenerate(pairs, index, counts, accept_content_change: bool) -> int:
+    """Re-derive the checked-in manifest and write it."""
+    recorded = load_manifest()
+    files, added, accepted, removed, refusals = regenerate_manifest(
+        pairs, index, counts, recorded, accept_content_change
+    )
+    if refusals:
+        print("check-doc-citations: manifest NOT regenerated", file=sys.stderr)
+        for refusal in refusals:
+            print(f"  - {refusal}", file=sys.stderr)
+        print(
+            "\nA regeneration that overwrote the fingerprint would bless the "
+            "drift the manifest exists to catch. Re-point the citation at the "
+            "code it names, or read the rewritten line and accept it "
+            "explicitly with --accept-content-change.",
+            file=sys.stderr,
+        )
+        return 1
+    payload = {
+        "version": MANIFEST_VERSION,
+        "note": (
+            "Generated by scripts/check-doc-citations.py "
+            "--regenerate-manifest. Each entry records the content "
+            "fingerprint of a cited block, per document, so a citation whose "
+            "code moved fails the gate instead of reading as true, while a "
+            "line range two citations traded between them does not. Do not "
+            "edit by hand."
+        ),
+        "files": {
+            name: {
+                key: {"by": {doc: fingerprint for doc, fingerprint in sorted(docs.items())}}
+                for key, docs in sorted(entries.items())
+            }
+            for name, entries in sorted(files.items())
+        },
+    }
+    MANIFEST_PATH.write_text(
+        json.dumps(payload, indent=1) + "\n", encoding="utf-8"
+    )
+    total = sum(len(entries) for entries in files.values())
+    print(
+        f"check-doc-citations: manifest regenerated with {total} cited "
+        f"block(s) across {len(files)} file(s)"
+    )
+    if added:
+        print(f"  added: {len(added)}")
+    if accepted:
+        print(f"  accepted rewritten content: {len(accepted)}")
+    if removed:
+        print(f"  removed, no longer cited: {len(removed)}")
+    return 0
+
+
+def manifest_self_test(index: dict[str, Path], counts: dict[str, int]) -> list[str]:
+    """Every manifest rule must fire on bad input and stay quiet on good input."""
+    failures: list[str] = []
+    if "main" not in index:
+        failures.append("manifest: src/main.rs is missing; the self-test cannot run")
+        return failures
+    lines = read_lines(index["main"])
+    source = index["main"].relative_to(REPO).as_posix()
+    good = {"b": block_hash(lines, 1, 1), "f": content_hash(lines[0])}
+    pairs = [("sample.md", "see `main.rs:1` for the entry point.\n")]
+
+    def expect(label: str, recorded, should_fail: bool) -> None:
+        got = check_manifest(pairs, index, counts, recorded)
+        if should_fail and not got:
+            failures.append(f"{label}: expected a failure, got none")
+        elif not should_fail and got:
+            failures.append(f"{label}: expected clean, got {got}")
+
+    # The control: a manifest that matches the tree exactly.
+    expect("matching manifest", {source: {"1": {"sample.md": dict(good)}}}, False)
+
+    # The defect the gate exists to catch: the cited content is not what
+    # the manifest recorded.
+    drifted = {source: {"1": {"sample.md": {"b": "0" * 16, "f": good["f"]}}}}
+    expect("drifted content", drifted, True)
+
+    # A citation the manifest has never seen.
+    expect("unregistered citation", {}, True)
+
+    # A recorded citation the corpus no longer makes.
+    stale = {
+        source: {
+            "1": {"sample.md": dict(good)},
+            "2": {"sample.md": {"b": good["b"], "f": good["f"]}},
+        }
+    }
+    expect("stale manifest entry", stale, True)
+
+    # The mutation must actually change the subject: a drifted fingerprint
+    # and a matching one must not produce the same verdict.
+    if check_manifest(pairs, index, counts, drifted) == check_manifest(
+        pairs, index, counts, {source: {"1": {"sample.md": dict(good)}}}
+    ):
+        failures.append("manifest drift: the mutation did not change the subject")
+
+    # Regeneration must refuse to overwrite a fingerprint that no longer
+    # matches, so a blind regeneration cannot bless the drift.
+    _files, _added, _accepted, _removed, refusals = regenerate_manifest(
+        pairs, index, counts, drifted, False
+    )
+    if not refusals:
+        failures.append("regeneration: a drifted fingerprint was accepted silently")
+
+    # Content that is still present elsewhere in the file has MOVED, and
+    # must be refused even when the operator offers to accept a rewrite.
+    elsewhere = {
+        source: {
+            "1": {"sample.md": {"b": block_hash(lines, 5, 5), "f": content_hash(lines[4])}}
+        }
+    }
+    _files, _added, _accepted, _removed, refusals = regenerate_manifest(
+        pairs, index, counts, elsewhere, True
+    )
+    if not refusals:
+        failures.append("regeneration: moved content was accepted instead of re-pointed")
+
+    # Content that exists nowhere in the file was rewritten in place, and
+    # an explicit acceptance is the only way past it.
+    absent = {source: {"1": {"sample.md": {"b": "f" * 16, "f": "e" * 16}}}}
+    _files, _added, _accepted, _removed, refusals = regenerate_manifest(
+        pairs, index, counts, absent, False
+    )
+    if not refusals:
+        failures.append("regeneration: an in-place rewrite was accepted without the flag")
+    _files, _added, accepted, _removed, refusals = regenerate_manifest(
+        pairs, index, counts, absent, True
+    )
+    if refusals or not accepted:
+        failures.append("regeneration: an explicit acceptance did not take effect")
+
+    # The case that separates a moved citation from two citations trading
+    # line numbers: the first document cited the range and has since
+    # re-pointed, so its record is dropped; the second document cites the
+    # same range for the first time. Nothing drifted, so the regeneration
+    # must not refuse.
+    traded = {
+        source: {
+            "1": {"other.md": {"b": block_hash(lines, 5, 5), "f": content_hash(lines[4])}},
+        }
+    }
+    _files, _added, _accepted, _removed, refusals = regenerate_manifest(
+        pairs, index, counts, traded, False
+    )
+    if refusals:
+        failures.append(
+            "regeneration: a traded line range was refused as drift: " + str(refusals)
+        )
+
+    return failures
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -422,6 +866,16 @@ def main() -> int:
         default=None,
         metavar="PATH",
         help="check one document instead of every gated document",
+    )
+    parser.add_argument(
+        "--regenerate-manifest",
+        action="store_true",
+        help="re-derive the checked-in citation manifest from the corpus and the tree",
+    )
+    parser.add_argument(
+        "--accept-content-change",
+        action="store_true",
+        help="with --regenerate-manifest, accept a cited block whose content was rewritten in place",
     )
     args = parser.parse_args()
 
@@ -439,14 +893,30 @@ def main() -> int:
         return self_test(index, counts)
 
     docs = args.doc if args.doc else default_docs()
-    problems: list[str] = []
+    resolved_docs: list[Path] = []
     for path in docs:
         if not path.is_absolute():
             path = (REPO / path) if not path.exists() else path
         if not path.is_file():
             print(f"check-doc-citations: no such document: {path}", file=sys.stderr)
             return 1
-        problems.extend(check_file(path.resolve(), index, counts))
+        resolved_docs.append(path.resolve())
+
+    pairs: list[tuple[str, str]] = []
+    for path in resolved_docs:
+        try:
+            rel = path.relative_to(REPO).as_posix()
+        except ValueError:
+            rel = str(path)
+        pairs.append((rel, path.read_text(encoding="utf-8", errors="replace")))
+
+    if args.regenerate_manifest:
+        return regenerate(pairs, index, counts, args.accept_content_change)
+
+    problems: list[str] = []
+    for path in resolved_docs:
+        problems.extend(check_file(path, index, counts))
+    problems.extend(check_manifest(pairs, index, counts, load_manifest()))
 
     if problems:
         print("check-doc-citations: FAILED", file=sys.stderr)

@@ -1780,13 +1780,13 @@ fn group_overlaps_uncertain(covering: &[PathBuf], uncertain_aliases: &[PathBuf])
 ///   workspace root, disjoint from every resolved member source root, and
 ///   disjoint from every unrepresentable root's known aliases.
 /// - ExternalUnproven: single owner, output outside workspace root.
-pub fn build_groups(workspaces: &[ResolvedWorkspace]) -> Vec<RawGroup> {
+struct Node {
+    ws: usize,
+    physical: PathBuf,
+}
+
+fn collect_nodes(workspaces: &[ResolvedWorkspace]) -> (Vec<Node>, HashSet<usize>, Vec<PathBuf>) {
     // Collect (workspace_idx, physical_path) for existing non-symlink roots.
-    #[derive(Clone)]
-    struct Node {
-        ws: usize,
-        physical: PathBuf,
-    }
     let mut nodes: Vec<Node> = Vec::new();
     let mut uncertain_ws: HashSet<usize> = HashSet::new();
     // Known aliases of roots with no provable physical identity: always
@@ -1851,6 +1851,10 @@ pub fn build_groups(workspaces: &[ResolvedWorkspace]) -> Vec<RawGroup> {
             nodes.push(Node { ws: idx, physical });
         }
     }
+    (nodes, uncertain_ws, uncertain_aliases)
+}
+
+fn union_groups(nodes: &[Node]) -> HashMap<usize, Vec<usize>> {
     // Union-find over nodes by overlap.
     let mut parent: Vec<usize> = (0..nodes.len()).collect();
     fn find(parent: &mut [usize], mut x: usize) -> usize {
@@ -1901,6 +1905,92 @@ pub fn build_groups(workspaces: &[ResolvedWorkspace]) -> Vec<RawGroup> {
         let r = find(&mut parent, i);
         groups_map.entry(r).or_default().push(i);
     }
+    groups_map
+}
+
+fn classify_group(
+    workspaces: &[ResolvedWorkspace],
+    nodes: &[Node],
+    idxs: &[usize],
+    uncertain_ws: &HashSet<usize>,
+    uncertain_aliases: &[PathBuf],
+    source_dirs: &[PathBuf],
+) -> RawGroup {
+    let mut physicals: Vec<PathBuf> = idxs.iter().map(|i| nodes[*i].physical.clone()).collect();
+    physicals.sort();
+    physicals.dedup();
+    let mut owners: Vec<usize> = idxs.iter().map(|i| nodes[*i].ws).collect();
+    owners.sort();
+    owners.dedup();
+    let covering = outermost(&physicals);
+    // Primary display: first covering root sorted.
+    let display = covering
+        .first()
+        .cloned()
+        .unwrap_or_else(|| physicals[0].clone());
+    // Classification. Source overlap is decided before owner count: a
+    // directory that contains a source tree is not an artifact, however
+    // many workspaces point at it. `contains` is inclusive, so equality
+    // with a member source root counts.
+    //
+    // Every workspace in the universe is consulted, not only the group's
+    // owners: `cargo clean` deletes whatever is under the root, so a
+    // project whose *sources* live inside it is destroyed just as surely
+    // as an owner's own.
+    let mut source_overlap = covering.iter().any(|c| {
+        workspaces
+            .iter()
+            .any(|w| w.members.iter().any(|m| contains(c, &m.source_root)))
+            || is_conventional_source_dir(c)
+            // An output root that lives *inside* a crate's source tree is
+            // that crate's source, not a build artifact. The on-disk form
+            // still sees a package whose metadata never resolved.
+            || inside_source_tree_dirs(c, source_dirs)
+            || inside_package_source_on_disk(c)
+    });
+    // A covering root that lives *inside* a package directory. The
+    // resolved members cannot see this shape — Cargo refuses a nested
+    // package that is not a workspace member, so the victim is exactly
+    // the package the universe does not contain. Any owner is enough.
+    let nested_source_overlap = owners.iter().any(|owner| {
+        let ws = &workspaces[*owner];
+        nested_package_overlap(&covering, &ws.root, &owned_package_roots(ws))
+    });
+    source_overlap |= nested_source_overlap;
+    let ownership = if source_overlap {
+        OutputOwnershipClass::Uncertain
+    } else if owners.len() > 1 {
+        OutputOwnershipClass::Shared
+    } else {
+        let ws = &workspaces[owners[0]];
+        let inside_root = covering.iter().all(|c| strictly_below(&ws.root, c));
+        if uncertain_ws.contains(&owners[0]) {
+            OutputOwnershipClass::Uncertain
+        } else if inside_root && !group_overlaps_uncertain(&covering, uncertain_aliases) {
+            OutputOwnershipClass::PrivateBounded
+        } else if inside_root {
+            // Inside the workspace root but overlapped by an
+            // unrepresentable root: exclusivity is unprovable for this
+            // group, while disjoint groups keep their private claim.
+            OutputOwnershipClass::Shared
+        } else {
+            OutputOwnershipClass::ExternalUnproven
+        }
+    };
+    RawGroup {
+        physicals,
+        covering,
+        display,
+        owners,
+        ownership,
+        source_overlap,
+        nested_source_overlap,
+    }
+}
+
+pub fn build_groups(workspaces: &[ResolvedWorkspace]) -> Vec<RawGroup> {
+    let (nodes, uncertain_ws, uncertain_aliases) = collect_nodes(workspaces);
+    let groups_map = union_groups(&nodes);
     let mut groups = Vec::new();
     // The source-tree directories of every resolved workspace. They are the
     // same for every group, so they are computed once here rather than once
@@ -1911,76 +2001,14 @@ pub fn build_groups(workspaces: &[ResolvedWorkspace]) -> Vec<RawGroup> {
     // Exclusivity is therefore per group: only a group overlapped by an
     // unrepresentable root's known aliases loses `PrivateBounded`.
     for (_, idxs) in groups_map {
-        let mut physicals: Vec<PathBuf> = idxs.iter().map(|i| nodes[*i].physical.clone()).collect();
-        physicals.sort();
-        physicals.dedup();
-        let mut owners: Vec<usize> = idxs.iter().map(|i| nodes[*i].ws).collect();
-        owners.sort();
-        owners.dedup();
-        let covering = outermost(&physicals);
-        // Primary display: first covering root sorted.
-        let display = covering
-            .first()
-            .cloned()
-            .unwrap_or_else(|| physicals[0].clone());
-        // Classification. Source overlap is decided before owner count: a
-        // directory that contains a source tree is not an artifact, however
-        // many workspaces point at it. `contains` is inclusive, so equality
-        // with a member source root counts.
-        //
-        // Every workspace in the universe is consulted, not only the group's
-        // owners: `cargo clean` deletes whatever is under the root, so a
-        // project whose *sources* live inside it is destroyed just as surely
-        // as an owner's own.
-        let mut source_overlap = covering.iter().any(|c| {
-            workspaces
-                .iter()
-                .any(|w| w.members.iter().any(|m| contains(c, &m.source_root)))
-                || is_conventional_source_dir(c)
-                // An output root that lives *inside* a crate's source tree is
-                // that crate's source, not a build artifact. The on-disk form
-                // still sees a package whose metadata never resolved.
-                || inside_source_tree_dirs(c, &source_dirs)
-                || inside_package_source_on_disk(c)
-        });
-        // A covering root that lives *inside* a package directory. The
-        // resolved members cannot see this shape — Cargo refuses a nested
-        // package that is not a workspace member, so the victim is exactly
-        // the package the universe does not contain. Any owner is enough.
-        let nested_source_overlap = owners.iter().any(|owner| {
-            let ws = &workspaces[*owner];
-            nested_package_overlap(&covering, &ws.root, &owned_package_roots(ws))
-        });
-        source_overlap |= nested_source_overlap;
-        let ownership = if source_overlap {
-            OutputOwnershipClass::Uncertain
-        } else if owners.len() > 1 {
-            OutputOwnershipClass::Shared
-        } else {
-            let ws = &workspaces[owners[0]];
-            let inside_root = covering.iter().all(|c| strictly_below(&ws.root, c));
-            if uncertain_ws.contains(&owners[0]) {
-                OutputOwnershipClass::Uncertain
-            } else if inside_root && !group_overlaps_uncertain(&covering, &uncertain_aliases) {
-                OutputOwnershipClass::PrivateBounded
-            } else if inside_root {
-                // Inside the workspace root but overlapped by an
-                // unrepresentable root: exclusivity is unprovable for this
-                // group, while disjoint groups keep their private claim.
-                OutputOwnershipClass::Shared
-            } else {
-                OutputOwnershipClass::ExternalUnproven
-            }
-        };
-        groups.push(RawGroup {
-            physicals,
-            covering,
-            display,
-            owners,
-            ownership,
-            source_overlap,
-            nested_source_overlap,
-        });
+        groups.push(classify_group(
+            workspaces,
+            &nodes,
+            &idxs,
+            &uncertain_ws,
+            &uncertain_aliases,
+            &source_dirs,
+        ));
     }
     // Deterministic order by display path.
     groups.sort_by(|a, b| a.display.cmp(&b.display));
@@ -2072,21 +2100,22 @@ pub struct GroupOutcome {
 /// The skip reason is retained so a workspace-level cleanup decision can
 /// name the sibling output group that blocks the whole unit, instead of
 /// silently dropping one physical group from a multi-group OutputSet.
-#[allow(clippy::too_many_arguments)]
-pub fn analyze_groups_detailed(
+struct GroupCandidates {
+    groups: Vec<RawGroup>,
+    survivor_covering: Vec<PathBuf>,
+    survivor_group_idx: Vec<usize>,
+    pre_skip: Vec<Option<GroupSkipReason>>,
+}
+
+fn classify_group_candidates(
     workspaces: &[ResolvedWorkspace],
     groups: Vec<RawGroup>,
     clock_start: SystemTime,
     clock_cutoff: SystemTime,
-    recency: Duration,
     counters: &mut ScanCounters,
     diagnostics: &mut Vec<ScanDiagnostic>,
     observer: &dyn ProgressObserver,
-) -> Vec<GroupOutcome> {
-    // Determinate analysis total once group count is known.
-    // Emitted through the observer trait so any renderer/test observer
-    // observes it without knowing the concrete type.
-    observer.units_total(ScanPhase::Analysis, groups.len() as u64);
+) -> GroupCandidates {
     // Cheap presence gate before any source walk or deep sizing.
     // We check each covering root for at least one entry; groups with no
     // entries are skipped without source/deep work.
@@ -2258,6 +2287,30 @@ pub fn analyze_groups_detailed(
             survivor_group_idx.push(gi);
         }
     }
+    GroupCandidates {
+        groups,
+        survivor_covering,
+        survivor_group_idx,
+        pre_skip,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn size_and_assemble_group_outcomes(
+    workspaces: &[ResolvedWorkspace],
+    candidates: GroupCandidates,
+    clock_cutoff: SystemTime,
+    recency: Duration,
+    counters: &mut ScanCounters,
+    diagnostics: &mut Vec<ScanDiagnostic>,
+    observer: &dyn ProgressObserver,
+) -> Vec<GroupOutcome> {
+    let GroupCandidates {
+        groups,
+        survivor_covering,
+        survivor_group_idx,
+        pre_skip,
+    } = candidates;
     // Measure survivors with one bounded pool.
     let measure_targets: Vec<(usize, PathBuf)> = survivor_covering
         .iter()
@@ -2441,6 +2494,41 @@ pub fn analyze_groups_detailed(
         });
     }
     outcomes
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn analyze_groups_detailed(
+    workspaces: &[ResolvedWorkspace],
+    groups: Vec<RawGroup>,
+    clock_start: SystemTime,
+    clock_cutoff: SystemTime,
+    recency: Duration,
+    counters: &mut ScanCounters,
+    diagnostics: &mut Vec<ScanDiagnostic>,
+    observer: &dyn ProgressObserver,
+) -> Vec<GroupOutcome> {
+    // Determinate analysis total once group count is known.
+    // Emitted through the observer trait so any renderer/test observer
+    // observes it without knowing the concrete type.
+    observer.units_total(ScanPhase::Analysis, groups.len() as u64);
+    let candidates = classify_group_candidates(
+        workspaces,
+        groups,
+        clock_start,
+        clock_cutoff,
+        counters,
+        diagnostics,
+        observer,
+    );
+    size_and_assemble_group_outcomes(
+        workspaces,
+        candidates,
+        clock_cutoff,
+        recency,
+        counters,
+        diagnostics,
+        observer,
+    )
 }
 
 /// Measured candidates only, in deterministic size-descending order.

@@ -71,10 +71,10 @@ the merged list (`src/cleanup.rs:1613-1614`, `compile_policy_globs`,
 A rootless `cargo cleanme scan` is a Full reconciliation and **never** consults
 the configured root: `policy::resolve` returns from its `full` arm before
 `config.root` is read (`src/policy.rs:20-29`), so configuration cannot narrow
-the canonical reconciliation command (`src/main.rs:1373-1376`). `scan --known` and
+the canonical reconciliation command (`src/main.rs:1359-1362`). `scan --known` and
 the Routine cleanup scope both resolve with `full: false` and no CLI root, so
 *there* the configured root *is* the scope — an exclusive Explicit override
-rather than an extra root to add (`src/policy.rs:30`, `src/main.rs:939-950`). A
+rather than an extra root to add (`src/policy.rs:30`, `src/main.rs:925-936`). A
 CLI root outranks the configured one wherever both are present
 (`src/policy.rs:30`).
 
@@ -154,7 +154,7 @@ is [overview invariant 2](overview.md#8-cross-cutting-invariants).
 
 Every pattern in `include`, `exclude` and `scan.ignore` is compiled with
 `globset::Glob::new` (`src/config.rs:144`, `:149`; recompiled per use at
-`src/discovery.rs:22`, `src/cleanup.rs:2478`), always with default `globset`
+`src/discovery.rs:22`, `src/cleanup.rs:2452`), always with default `globset`
 construction: no `literal_separator`, no `backslash_escape` override,
 case-sensitive. So `*` crosses path separators, `/` is not special on Windows,
 and matching is `globset`'s own: both sides are `/`-spelled, because
@@ -271,7 +271,7 @@ migration shim.
 file is missing, then `load`s it. It never overwrites: a malformed file stays
 malformed and stays on disk (`:406-407` — creation is attempted only when the
 file is absent; `malformed_config_is_not_replaced_automatically`,
-`:1286-1297`). Used by `scan` (`src/main.rs:1372`), `clean` (`src/main.rs:338`)
+`:1286-1297`). Used by `scan` (`src/main.rs:1358`), `clean` (`src/main.rs:338`)
 and `config show` (`src/main.rs:257`).
 
 `ensure_exists` (`:428-433`), documented at `:421` as "Ensure a config editor

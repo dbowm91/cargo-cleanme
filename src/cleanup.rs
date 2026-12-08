@@ -2272,6 +2272,254 @@ fn discover_and_resolve_universe(
 // `resolve_cleanup_scope` emits only in-boundary units.
 // Blocking conditions return before dispatch.
 // Out-of-boundary participants remain diagnostic-only.
+struct CleanupBoundaryAssessment {
+    per_root: bool,
+    blocking_participants: Vec<UnresolvedOwnershipParticipant>,
+    unbounded_participants: Vec<UnresolvedOwnershipParticipant>,
+    finite_claims: Vec<FiniteClaim>,
+    root_blocks: Vec<LearnedRootBlock>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn assess_cleanup_boundary(
+    roots: &[PathBuf],
+    selection: &CleanupSelection,
+    unresolved_ownership: &[UnresolvedOwnershipParticipant],
+    workspaces: &[ResolvedWorkspace],
+    recency_seconds: u64,
+    diagnostics: &[ScanDiagnostic],
+    discovery_diagnostic_count: usize,
+    root_diagnostics: &[(PathBuf, usize, usize)],
+    boundary_discovery_diagnostics: usize,
+    blocking_unresolved: usize,
+    units: &[workspace::CleanupUnit],
+    unselected: &[workspace::CleanupUnit],
+    report: &mut CleanReport,
+) -> Option<CleanupBoundaryAssessment> {
+    let per_root = selection_is_per_learned_root(selection);
+    let (blocking_participants, reported_participants, _) =
+        split_unresolved_for_boundary(unresolved_ownership, workspaces, selection, recency_seconds);
+    let (unbounded_participants, finite_claims) = classify_output_claims(&blocking_participants);
+    let mut root_blocks: Vec<LearnedRootBlock> = Vec::new();
+
+    // Only in-boundary discovery uncertainty blocks. Out-of-scope
+    // diagnostics stay visible in the diagnostics list; they never block.
+    // Report the actual read-only resolution outcome instead of returning
+    // misleading zero workspace/unit counts before Cargo was attempted.
+    // A Full cleanup attributes a diagnostic to the learned root whose walk
+    // produced it. Only a diagnostic that belongs to no root blocks
+    // the run.
+    if per_root {
+        match attribute_learned_root_blocks(
+            roots,
+            selection,
+            &unbounded_participants,
+            diagnostics,
+            discovery_diagnostic_count,
+            root_diagnostics,
+        ) {
+            Err(()) => {
+                report.scope_blocked = Some(ScopeBlock::new(
+                    ScopeBlockReason::IncompleteDiscovery,
+                    format!(
+                        "cleanup ownership universe is incomplete in the selected scope: an unattributable discovery diagnostic; resolved {} workspace(s), considered {} cleanup unit(s); no cleanup commands were run",
+                        workspaces.len(),
+                        units.len()
+                    ),
+                ));
+                return None;
+            }
+            Ok(blocks) => root_blocks = blocks,
+        }
+    } else if boundary_discovery_diagnostics > 0 {
+        report.scope_blocked = Some(ScopeBlock::new(
+            ScopeBlockReason::IncompleteDiscovery,
+            format!(
+                "cleanup ownership universe is incomplete in the selected scope: {} discovery diagnostic(s); resolved {} workspace(s), considered {} cleanup unit(s); no cleanup commands were run",
+                boundary_discovery_diagnostics,
+                workspaces.len(),
+                units.len()
+            ),
+        ));
+        return None;
+    }
+
+    if !per_root && blocking_unresolved > 0 {
+        let unresolved = unresolved_ownership.len();
+        report.scope_blocked = Some(ScopeBlock::new(
+            ScopeBlockReason::OwnershipUnproven,
+            format!(
+                "cleanup ownership could not be proven: {unresolved} discovered Cargo {} did not resolve; no cleanup commands were run",
+                if unresolved == 1 {
+                    "manifest"
+                } else {
+                    "manifests"
+                }
+            ),
+        ));
+        report.resolved_workspaces = workspaces.len();
+        return None;
+    }
+
+    // Edge: reported notes never block proceeding units — but a run
+    // that proves zero units against unproven participants proves nothing.
+    // Exiting 0 there would be the silent no-op: no rows, no block, no
+    // failure, and an operator script reading "success". Fail closed with
+    // the standard unproven-ownership block. Units merely unselected
+    // (outside the anchor) do not count: the elsewhere case reports
+    // skipped rows and stays exit 0.
+    if units.is_empty()
+        && unselected.is_empty()
+        && !(blocking_participants.is_empty() && reported_participants.is_empty())
+    {
+        let unresolved = blocking_participants.len() + reported_participants.len();
+        report.scope_blocked = Some(ScopeBlock::new(
+            ScopeBlockReason::OwnershipUnproven,
+            format!(
+                "cleanup ownership could not be proven: {unresolved} discovered Cargo {} did not resolve; no cleanup commands were run",
+                if unresolved == 1 {
+                    "manifest"
+                } else {
+                    "manifests"
+                }
+            ),
+        ));
+        report.resolved_workspaces = workspaces.len();
+        return None;
+    }
+
+    Some(CleanupBoundaryAssessment {
+        per_root,
+        blocking_participants,
+        unbounded_participants,
+        finite_claims,
+        root_blocks,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn filter_blocked_root_units(
+    units: Vec<workspace::CleanupUnit>,
+    per_root: bool,
+    root_blocks: &[LearnedRootBlock],
+    unbounded_participants: &[UnresolvedOwnershipParticipant],
+    workspaces: &[ResolvedWorkspace],
+    report: &mut CleanReport,
+) -> Option<Vec<workspace::CleanupUnit>> {
+    // A blocked learned root's units are reported and not spawned.
+    // The other proven roots continue. If every candidate is removed, the
+    // run is the existing scope block — exit 1, zero spawns, no rows.
+    let mut units = units;
+    if per_root {
+        let (proceed, held): (Vec<_>, Vec<_>) = units.into_iter().partition(|unit| {
+            !root_blocks
+                .iter()
+                .any(|block| path_is_within(&unit.root, &block.root))
+        });
+        if proceed.is_empty() && (!root_blocks.is_empty() || !unbounded_participants.is_empty()) {
+            let unresolved = unbounded_participants.len();
+            report.scope_blocked = Some(if unresolved == 0 {
+                ScopeBlock::new(
+                    ScopeBlockReason::IncompleteDiscovery,
+                    "cleanup ownership universe is incomplete in the selected scope: every proven learned root had a discovery diagnostic; no cleanup commands were run".into(),
+                )
+            } else {
+                ScopeBlock::new(
+                    ScopeBlockReason::OwnershipUnproven,
+                    format!(
+                        "cleanup ownership could not be proven: {unresolved} discovered Cargo {} did not resolve; no cleanup commands were run",
+                        if unresolved == 1 {
+                            "manifest"
+                        } else {
+                            "manifests"
+                        }
+                    ),
+                )
+            });
+            report.roots_blocked = root_blocks.len();
+            report.resolved_workspaces = workspaces.len();
+            return None;
+        }
+        report.roots_blocked = root_blocks.len();
+        for unit in &held {
+            let detail = root_blocks
+                .iter()
+                .find(|block| path_is_within(&unit.root, &block.root))
+                .map(learned_root_block_detail)
+                .unwrap_or_else(|| {
+                    "learned root was blocked; the workspace was left untouched".into()
+                });
+            report.results.push(CleanResult {
+                display_path: unit.root.clone(),
+                workspace_roots: vec![unit.root.clone()],
+                output_roots: unit.covering.clone(),
+                ownership: unit_blocking_class(unit),
+                outcome: CleanOutcome::Skipped,
+                policy_disposition: None,
+                reason_code: CleanupReasonCode::SkippedRootBlocked,
+                before_bytes: Some(unit.bytes),
+                after_bytes: None,
+                observed_decrease: None,
+                detail,
+            });
+        }
+        units = proceed;
+    }
+
+    Some(units)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn report_unselected_cleanup_units(
+    units: &[workspace::CleanupUnit],
+    unselected: &[workspace::CleanupUnit],
+    selection: &CleanupSelection,
+    cleanup_phase: ScanPhase,
+    report: &mut CleanReport,
+    observer: &dyn ProgressObserver,
+) {
+    // Cleanup phase is determinate only after complete ownership coverage is
+    // established. Announce the CleanupUnit total through the observer.
+    observer.units_total(cleanup_phase, units.len() as u64);
+
+    // Units removed by the operator's selection are reported, never dropped.
+    // They were discovered, resolved, sized and classified exactly like the
+    // candidates; they simply were not asked for. Silence here would be the
+    // Silent-no-op defect in a new place.
+    //
+    // One row per excluded unit, not one synthetic summary row: the report's
+    // row identity is a workspace path, and the operator's next question after
+    // "why wasn't this cleaned?" is always "which one?", which a summary row
+    // cannot answer without inventing a path that is on disk.
+    for unit in unselected {
+        let (reason_code, detail) = match selection.exclusion_reason(&unit.root) {
+            Some((code, detail)) => (code, detail),
+            None => {
+                let anchor = selection
+                    .describe()
+                    .unwrap_or_else(|| "the current selection".to_string());
+                (
+                    CleanupReasonCode::SkippedOutsideSelection,
+                    format!("workspace is outside {anchor}; it was proven and left untouched"),
+                )
+            }
+        };
+        report.results.push(CleanResult {
+            display_path: unit.root.clone(),
+            workspace_roots: vec![unit.root.clone()],
+            output_roots: unit.covering.clone(),
+            ownership: unit_blocking_class(unit),
+            outcome: CleanOutcome::Skipped,
+            policy_disposition: None,
+            reason_code,
+            before_bytes: Some(unit.bytes),
+            after_bytes: None,
+            observed_decrease: None,
+            detail,
+        });
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn clean_with_roots_policy_selector_guarded(
     roots: &[PathBuf],
@@ -2336,202 +2584,51 @@ pub fn clean_with_roots_policy_selector_guarded(
     // Recheck before each unit dispatch.
     // Any mismatch stops further cleanup.
     let provenance = snapshot_output_env(&|key| std::env::var_os(key));
-    let per_root = selection_is_per_learned_root(selection);
-    let (blocking_participants, reported_participants, _) = split_unresolved_for_boundary(
+    let assessment = assess_cleanup_boundary(
+        &roots,
+        selection,
         &unresolved_ownership,
         &workspaces,
-        selection,
         recency_seconds,
+        &diagnostics,
+        discovery_diagnostic_count,
+        &root_diagnostics,
+        boundary_discovery_diagnostics,
+        blocking_unresolved,
+        &units,
+        &unselected,
+        &mut report,
     );
-    let (unbounded_participants, finite_claims) = classify_output_claims(&blocking_participants);
-    let mut root_blocks: Vec<LearnedRootBlock> = Vec::new();
-
-    // Only in-boundary discovery uncertainty blocks. Out-of-scope
-    // diagnostics stay visible in the diagnostics list; they never block.
-    // Report the actual read-only resolution outcome instead of returning
-    // misleading zero workspace/unit counts before Cargo was attempted.
-    // A Full cleanup attributes a diagnostic to the learned root whose walk
-    // produced it. Only a diagnostic that belongs to no root blocks
-    // the run.
-    if per_root {
-        match attribute_learned_root_blocks(
-            &roots,
-            selection,
-            &unbounded_participants,
-            &diagnostics,
-            discovery_diagnostic_count,
-            &root_diagnostics,
-        ) {
-            Err(()) => {
-                report.scope_blocked = Some(ScopeBlock::new(
-                    ScopeBlockReason::IncompleteDiscovery,
-                    format!(
-                        "cleanup ownership universe is incomplete in the selected scope: an unattributable discovery diagnostic; resolved {} workspace(s), considered {} cleanup unit(s); no cleanup commands were run",
-                        workspaces.len(),
-                        units.len()
-                    ),
-                ));
-                return Ok(report);
-            }
-            Ok(blocks) => root_blocks = blocks,
-        }
-    } else if boundary_discovery_diagnostics > 0 {
-        report.scope_blocked = Some(ScopeBlock::new(
-            ScopeBlockReason::IncompleteDiscovery,
-            format!(
-                "cleanup ownership universe is incomplete in the selected scope: {} discovery diagnostic(s); resolved {} workspace(s), considered {} cleanup unit(s); no cleanup commands were run",
-                boundary_discovery_diagnostics,
-                workspaces.len(),
-                units.len()
-            ),
-        ));
+    let Some(CleanupBoundaryAssessment {
+        per_root,
+        blocking_participants,
+        unbounded_participants,
+        finite_claims,
+        root_blocks,
+    }) = assessment
+    else {
         return Ok(report);
-    }
+    };
 
-    if !per_root && blocking_unresolved > 0 {
-        let unresolved = unresolved_ownership.len();
-        report.scope_blocked = Some(ScopeBlock::new(
-            ScopeBlockReason::OwnershipUnproven,
-            format!(
-                "cleanup ownership could not be proven: {unresolved} discovered Cargo {} did not resolve; no cleanup commands were run",
-                if unresolved == 1 {
-                    "manifest"
-                } else {
-                    "manifests"
-                }
-            ),
-        ));
-        report.resolved_workspaces = workspaces.len();
+    let Some(units) = filter_blocked_root_units(
+        units,
+        per_root,
+        &root_blocks,
+        &unbounded_participants,
+        &workspaces,
+        &mut report,
+    ) else {
         return Ok(report);
-    }
+    };
 
-    // Edge: reported notes never block proceeding units — but a run
-    // that proves zero units against unproven participants proves nothing.
-    // Exiting 0 there would be the silent no-op: no rows, no block, no
-    // failure, and an operator script reading "success". Fail closed with
-    // the standard unproven-ownership block. Units merely unselected
-    // (outside the anchor) do not count: the elsewhere case reports
-    // skipped rows and stays exit 0.
-    if units.is_empty()
-        && unselected.is_empty()
-        && !(blocking_participants.is_empty() && reported_participants.is_empty())
-    {
-        let unresolved = blocking_participants.len() + reported_participants.len();
-        report.scope_blocked = Some(ScopeBlock::new(
-            ScopeBlockReason::OwnershipUnproven,
-            format!(
-                "cleanup ownership could not be proven: {unresolved} discovered Cargo {} did not resolve; no cleanup commands were run",
-                if unresolved == 1 {
-                    "manifest"
-                } else {
-                    "manifests"
-                }
-            ),
-        ));
-        report.resolved_workspaces = workspaces.len();
-        return Ok(report);
-    }
-
-    // A blocked learned root's units are reported and not spawned.
-    // The other proven roots continue. If every candidate is removed, the
-    // run is the existing scope block — exit 1, zero spawns, no rows.
-    let mut units = units;
-    if per_root {
-        let (proceed, held): (Vec<_>, Vec<_>) = units.into_iter().partition(|unit| {
-            !root_blocks
-                .iter()
-                .any(|block| path_is_within(&unit.root, &block.root))
-        });
-        if proceed.is_empty() && (!root_blocks.is_empty() || !unbounded_participants.is_empty()) {
-            let unresolved = unbounded_participants.len();
-            report.scope_blocked = Some(if unresolved == 0 {
-                ScopeBlock::new(
-                    ScopeBlockReason::IncompleteDiscovery,
-                    "cleanup ownership universe is incomplete in the selected scope: every proven learned root had a discovery diagnostic; no cleanup commands were run".into(),
-                )
-            } else {
-                ScopeBlock::new(
-                    ScopeBlockReason::OwnershipUnproven,
-                    format!(
-                        "cleanup ownership could not be proven: {unresolved} discovered Cargo {} did not resolve; no cleanup commands were run",
-                        if unresolved == 1 {
-                            "manifest"
-                        } else {
-                            "manifests"
-                        }
-                    ),
-                )
-            });
-            report.roots_blocked = root_blocks.len();
-            report.resolved_workspaces = workspaces.len();
-            return Ok(report);
-        }
-        report.roots_blocked = root_blocks.len();
-        for unit in &held {
-            let detail = root_blocks
-                .iter()
-                .find(|block| path_is_within(&unit.root, &block.root))
-                .map(learned_root_block_detail)
-                .unwrap_or_else(|| {
-                    "learned root was blocked; the workspace was left untouched".into()
-                });
-            report.results.push(CleanResult {
-                display_path: unit.root.clone(),
-                workspace_roots: vec![unit.root.clone()],
-                output_roots: unit.covering.clone(),
-                ownership: unit_blocking_class(unit),
-                outcome: CleanOutcome::Skipped,
-                policy_disposition: None,
-                reason_code: CleanupReasonCode::SkippedRootBlocked,
-                before_bytes: Some(unit.bytes),
-                after_bytes: None,
-                observed_decrease: None,
-                detail,
-            });
-        }
-        units = proceed;
-    }
-
-    // Cleanup phase is determinate only after complete ownership coverage is
-    // established. Announce the CleanupUnit total through the observer.
-    observer.units_total(cleanup_phase, units.len() as u64);
-
-    // Units removed by the operator's selection are reported, never dropped.
-    // They were discovered, resolved, sized and classified exactly like the
-    // candidates; they simply were not asked for. Silence here would be the
-    // Silent-no-op defect in a new place.
-    //
-    // One row per excluded unit, not one synthetic summary row: the report's
-    // row identity is a workspace path, and the operator's next question after
-    // "why wasn't this cleaned?" is always "which one?", which a summary row
-    // cannot answer without inventing a path that is on disk.
-    for unit in &unselected {
-        let (reason_code, detail) = match selection.exclusion_reason(&unit.root) {
-            Some((code, detail)) => (code, detail),
-            None => {
-                let anchor = selection
-                    .describe()
-                    .unwrap_or_else(|| "the current selection".to_string());
-                (
-                    CleanupReasonCode::SkippedOutsideSelection,
-                    format!("workspace is outside {anchor}; it was proven and left untouched"),
-                )
-            }
-        };
-        report.results.push(CleanResult {
-            display_path: unit.root.clone(),
-            workspace_roots: vec![unit.root.clone()],
-            output_roots: unit.covering.clone(),
-            ownership: unit_blocking_class(unit),
-            outcome: CleanOutcome::Skipped,
-            policy_disposition: None,
-            reason_code,
-            before_bytes: Some(unit.bytes),
-            after_bytes: None,
-            observed_decrease: None,
-            detail,
-        });
-    }
+    report_unselected_cleanup_units(
+        &units,
+        &unselected,
+        selection,
+        cleanup_phase,
+        &mut report,
+        observer,
+    );
 
     // Filled on the first candidate that reaches the final proof; shared by
     // every later candidate in this run (H3/O1).
@@ -2554,669 +2651,850 @@ pub fn clean_with_roots_policy_selector_guarded(
     // shares it is reported, and its bytes are not counted again.
     let mut cleaned_coverings: Vec<PathBuf> = Vec::new();
     for unit in units.iter() {
-        let skipped = |report: &mut CleanReport,
-                       detail: String,
-                       disposition: Option<PolicyDisposition>,
-                       reason_code: CleanupReasonCode| {
-            report.results.push(CleanResult {
-                display_path: unit.root.clone(),
-                workspace_roots: vec![unit.root.clone()],
-                output_roots: unit.covering.clone(),
-                ownership: unit_blocking_class(unit),
-                outcome: CleanOutcome::Skipped,
-                policy_disposition: disposition,
-                reason_code,
-                before_bytes: Some(unit.bytes),
-                after_bytes: None,
-                observed_decrease: None,
-                detail,
-            });
-        };
-        // The same row, with the size the decision was actually made against.
-        //
-        // `unit.bytes` is the scan-time measurement; a size-based decision is
-        // made against the size measured again at proof time. A row that
-        // published the scan-time figure while its `detail` quoted the
-        // proof-time one described two different numbers for one unit, and a
-        // consumer reconciling the summary total against the per-unit
-        // `before_bytes` got a mismatch no field explains.
-        let skipped_with_size = |report: &mut CleanReport,
-                                 detail: String,
-                                 disposition: Option<PolicyDisposition>,
-                                 reason_code: CleanupReasonCode,
-                                 before_bytes: u64| {
-            report.results.push(CleanResult {
-                display_path: unit.root.clone(),
-                workspace_roots: vec![unit.root.clone()],
-                output_roots: unit.covering.clone(),
-                ownership: unit_blocking_class(unit),
-                outcome: CleanOutcome::Skipped,
-                policy_disposition: disposition,
-                reason_code,
-                before_bytes: Some(before_bytes),
-                after_bytes: None,
-                observed_decrease: None,
-                detail,
-            });
-        };
-        if !includes.is_empty() && !includes.is_match(&unit.root) {
-            skipped(
-                &mut report,
-                "cleanup policy: workspace root is not included".into(),
-                Some(PolicyDisposition::NotIncluded),
-                CleanupReasonCode::NotIncluded,
-            );
-            observer.unit_completed(cleanup_phase);
-            continue;
+        match cleanup_selection_phase(
+            unit,
+            &includes,
+            &excludes,
+            &selector_capabilities,
+            &host_cargo,
+            &selector,
+            &workspaces,
+            policy,
+            &mut report,
+            cleanup_phase,
+            observer,
+        ) {
+            PhaseOutcome::Proceed(()) => {}
+            PhaseOutcome::Skipped => continue,
+            PhaseOutcome::ScopeBlocked => return Ok(report),
         }
-        if excludes.is_match(&unit.root) {
-            skipped(
-                &mut report,
-                "cleanup policy: workspace root is excluded".into(),
-                Some(PolicyDisposition::Excluded),
-                CleanupReasonCode::Excluded,
-            );
-            observer.unit_completed(cleanup_phase);
-            continue;
+        match cleanup_blocking_phase(
+            unit,
+            &authorization,
+            mode,
+            &cleaned_coverings,
+            &premise,
+            &roots,
+            &mut report,
+            &mut counters,
+            cleanup_phase,
+            observer,
+        ) {
+            PhaseOutcome::Proceed(()) => {}
+            PhaseOutcome::Skipped => continue,
+            PhaseOutcome::ScopeBlocked => return Ok(report),
         }
-        if matches!(selector.as_ref(), Some(CleanupSelector::Package(_)))
-            && !selector_capabilities.package_selector
-        {
-            skipped(
-                &mut report,
-                unqualified_selector_detail("clean --package", host_cargo.as_deref()),
-                None,
-                CleanupReasonCode::SelectorUnsupported,
-            );
-            observer.unit_completed(cleanup_phase);
-            continue;
-        }
-        if matches!(selector.as_ref(), Some(CleanupSelector::Profile(_)))
-            && !selector_capabilities.profile_selector
-        {
-            skipped(
-                &mut report,
-                unqualified_selector_detail("clean --profile", host_cargo.as_deref()),
-                None,
-                CleanupReasonCode::SelectorUnsupported,
-            );
-            observer.unit_completed(cleanup_phase);
-            continue;
-        }
-        if let Some(CleanupSelector::Package(spec)) = selector.as_ref() {
-            // Fail closed on a desynced index instead of panicking.
-            let Some(ws) = workspaces.get(unit.workspace_idx) else {
-                skipped(
-                    &mut report,
-                    format!(
-                        "workspace index {} is out of bounds; cleanup deferred",
-                        unit.workspace_idx
-                    ),
-                    None,
-                    CleanupReasonCode::SkippedSafety,
-                );
-                observer.unit_completed(cleanup_phase);
-                continue;
-            };
-            if resolve_package_spec(&ws.packages, spec).is_err() {
-                skipped(
-                    &mut report,
-                    format!("package spec {spec:?} is unknown or ambiguous in this workspace"),
-                    None,
-                    CleanupReasonCode::SelectorInvalid,
-                );
-                observer.unit_completed(cleanup_phase);
-                continue;
-            }
-        }
-        if selector.is_some() && policy.min_reclaimable_bytes != 0 {
-            skipped(
-                &mut report,
-                "selector-specific reclaimable bytes are unknown; minimum-size policy cannot be evaluated".into(),
-                Some(PolicyDisposition::SelectorEstimateUnavailable),
-                CleanupReasonCode::SelectorUnsupported,
-            );
-            observer.unit_completed(cleanup_phase);
-            continue;
-        }
-        if unit.bytes < policy.min_reclaimable_bytes {
-            skipped(
-                &mut report,
-                format!(
-                    "cleanup policy: {0} bytes is below minimum {1}",
-                    unit.bytes, policy.min_reclaimable_bytes
-                ),
-                Some(PolicyDisposition::BelowMinimumSize),
-                CleanupReasonCode::BelowMinimumSize,
-            );
-            observer.unit_completed(cleanup_phase);
-            continue;
-        }
-        // Unit-wide destructive gate. Every physical group the invocation can
-        // affect must be an idle artifact directory: private, shared, or
-        // external, and measured. Uncertain output blocks the unit.
-        // No Cargo process is spawned for any subset of a unit.
-        // Authorization *infrastructure* failure (misconfigured or
-        // unreadable roots) is a scope-level block (exit 1), not N per-unit
-        // `SkippedUnauthorized` rows (exit 0). Only `Err` takes this path;
-        // `Ok(false)` (private but outside the boundary) stays a per-unit
-        // skip, so authorization still cannot promote.
-        if let Err(reason) = unit_block_reason_roots_with(unit, &authorization) {
-            if reason.is_authorization_infrastructure() {
-                report.scope_blocked = Some(ScopeBlock::new(
-                    ScopeBlockReason::OwnershipUnproven,
-                    format!(
-                        "cleanup authorization could not be proven: {}; no cleanup commands were run",
-                        reason.detail()
-                    ),
-                ));
-                report.counters = counters.clone();
-                return Ok(report);
-            }
-            skipped(
-                &mut report,
-                reason.detail().to_owned(),
-                None,
-                unit_skip_code(unit),
-            );
-            observer.unit_completed(cleanup_phase);
-            continue;
-        }
-        if !unit.covering.is_empty()
-            && unit
-                .covering
-                .iter()
-                .all(|path| covering_already_cleaned(path, &cleaned_coverings))
-        {
-            let outcome = match mode {
-                CleanMode::Simulate => CleanOutcome::Simulated,
-                CleanMode::CargoPreview => CleanOutcome::Previewed,
-                CleanMode::Execute => CleanOutcome::Cleaned,
-            };
-            let reason_code = match mode {
-                CleanMode::Simulate => CleanupReasonCode::Simulated,
-                CleanMode::CargoPreview => CleanupReasonCode::Previewed,
-                CleanMode::Execute => CleanupReasonCode::Cleaned,
-            };
-            report.results.push(CleanResult {
-                display_path: unit.root.clone(),
-                workspace_roots: vec![unit.root.clone()],
-                output_roots: unit.covering.clone(),
-                ownership: unit_blocking_class(unit),
-                outcome,
-                policy_disposition: Some(PolicyDisposition::Selected),
-                reason_code,
-                before_bytes: Some(0),
-                after_bytes: matches!(mode, CleanMode::Execute).then_some(0),
-                observed_decrease: matches!(mode, CleanMode::Execute).then_some(0),
-                detail: "shared artifact directory is cleaned with another idle workspace; its bytes are counted once".into(),
-            });
-            observer.unit_completed(cleanup_phase);
-            continue;
-        }
-        // Late admission-premise recheck. The omitted roots were the
-        // boundary assumption of the ownership universe built above; if one
-        // reappeared (or became unreadable), or an admitted root changed,
-        // the proof would cover the wrong set. Block the pending and all
-        // later candidates with a stable reason instead of spawning. Fresh
-        // `symlink_metadata` on every check: no timers, sleeps, or cache.
-        if let Some(premise) = premise.as_ref()
-            && let Some((path, reason)) =
-                crate::policy::recheck_admission_premise(&roots, &premise.omitted)
-        {
-            report.scope_blocked = Some(ScopeBlock::new(
-                ScopeBlockReason::IncompleteDiscovery,
-                format!(
-                    "cleanup admission premise changed for {}: {reason}; no further cleanup commands were run",
-                    path.display()
-                ),
-            ));
-            report.counters = counters.clone();
-            return Ok(report);
-        }
-        // Single final CleanupUnit proof shared by
-        // Preview/Simulate/Execute, re-validated against the complete bounded
-        // ownership universe. Simulate runs every non-mutating gate Execute
-        // runs and only diverges by not spawning Cargo.
-        // H3/O1: the ownership universe is re-proven once for the whole run,
-        // on the first candidate that reaches the proof. Lazy so a run where
-        // every unit is skipped by policy still spawns nothing.
-        let hoisted = hoisted.get_or_insert_with(|| {
-            // The refresh re-applies the boundary rule against the
-            // fresh workspaces. Scan-time out-of-boundary and passenger
-            // unknowns stay tolerated; only a fresh in-boundary `MergeAll`
-            // invalidates the run.
-            ProofUniverse::refresh(
-                &workspaces,
-                &roots,
-                runner,
-                &mut counters,
-                selection,
-                &blocked_root_paths,
-                recency_seconds,
-            )
-        });
-        // A universe that could not be re-proven invalidates every
-        // candidate, like scan-time incompleteness (exit 1 via scope_blocked),
-        // not N per-unit skips (exit 0). Per-candidate refresh failures below
-        // stay per-unit skips.
-        if let Err(failure) = hoisted.get() {
-            report.scope_blocked = Some(ScopeBlock::new(
-                ScopeBlockReason::OwnershipUnproven,
-                format!("{}; no cleanup commands were run", failure.detail),
-            ));
-            report.counters = counters.clone();
-            return Ok(report);
-        }
-        let proof = match final_cleanup_proof_roots(
+        let proof = match cleanup_proof_phase(
             unit,
             &workspaces,
             &roots,
             allowed_output_roots,
             runner,
             recency_seconds,
-            hoisted,
+            &mut hoisted,
             &mut counters,
-            true,
-        ) {
-            Ok(p) => p,
-            Err(failure) => {
-                // Via the proof's defensive gate 1: an infrastructure
-                // error surfacing here (TOCTOU between the gate above and the
-                // proof) is still a scope block, not a per-unit skip. The
-                // verdict is typed (`ProofFailure::authorization_infrastructure`),
-                // not read back out of the message text.
-                if failure.authorization_infrastructure {
-                    report.scope_blocked = Some(ScopeBlock::new(
-                        ScopeBlockReason::OwnershipUnproven,
-                        format!(
-                            "cleanup authorization could not be proven: {}; no cleanup commands were run",
-                            failure.detail
-                        ),
-                    ));
-                    report.counters = counters.clone();
-                    return Ok(report);
-                }
-                skipped(&mut report, failure.detail, None, failure.code);
-                observer.unit_completed(cleanup_phase);
-                continue;
-            }
+            selection,
+            &blocked_root_paths,
+            &finite_fingerprint,
+            unbounded_count,
+            &provenance,
+            &blocking_participants,
+            &initial_manifests,
+            policy,
+            &mut report,
+            cleanup_phase,
+            observer,
+        )? {
+            PhaseOutcome::Proceed(proof) => proof,
+            PhaseOutcome::Skipped => continue,
+            PhaseOutcome::ScopeBlocked => return Ok(report),
         };
-        if proof.pre_bytes < policy.min_reclaimable_bytes {
-            skipped_with_size(
-                &mut report,
-                format!(
-                    "cleanup policy: current size {} bytes is below minimum {}",
-                    proof.pre_bytes, policy.min_reclaimable_bytes
-                ),
-                Some(PolicyDisposition::BelowMinimumSize),
-                CleanupReasonCode::BelowMinimumSize,
-                proof.pre_bytes,
-            );
-            observer.unit_completed(cleanup_phase);
-            continue;
+        match cleanup_dispatch_phase(
+            unit,
+            proof,
+            mode,
+            &premise,
+            &roots,
+            &selector,
+            runner,
+            observer,
+            cleanup_phase,
+            &mut report,
+            &mut counters,
+            &mut cleaned_coverings,
+        ) {
+            PhaseOutcome::Proceed(()) => {}
+            PhaseOutcome::Skipped => continue,
+            PhaseOutcome::ScopeBlocked => return Ok(report),
         }
-        if let Some(seconds) = policy.min_inactive_seconds {
-            let Some(activity) = proof.newest_activity else {
-                skipped(
-                    &mut report,
-                    "cleanup policy: required activity timestamp is unavailable".into(),
-                    Some(PolicyDisposition::TooRecentForPolicy),
-                    CleanupReasonCode::TooRecentForPolicy,
-                );
-                observer.unit_completed(cleanup_phase);
-                continue;
-            };
-            let cutoff = SystemTime::now()
-                .checked_sub(Duration::from_secs(seconds))
-                .ok_or_else(|| {
-                    AppError::Config("cleanup inactivity duration exceeds system time range".into())
-                })?;
-            if activity >= cutoff {
-                skipped(
-                    &mut report,
-                    "cleanup policy: workspace is too recent".into(),
-                    Some(PolicyDisposition::TooRecentForPolicy),
-                    CleanupReasonCode::TooRecentForPolicy,
-                );
-                observer.unit_completed(cleanup_phase);
-                continue;
-            }
-        }
+    }
 
-        // Residual window, narrowed fail-closed for all modes (parity):
-        // the hoisted universe is a snapshot, and the premise recheck covers
-        // omitted/admitted roots only, not new manifests — so a manifest
-        // created under an admitted root after hoisting is invisible to the
-        // overlap check.
-        //
-        // Rediscover after the proof: a manifest walk over *every* root, with
-        // no Cargo spawn. Any growth, shrinkage, or diagnostic blocks the
-        // remaining scope instead of proceeding against a stale claimant set.
-        //
-        // The walk is whole-scope, not per-candidate, and it runs once per
-        // unit — the claimant set is global, so a manifest appearing under
-        // *any* root after this unit's proof must block the units that
-        // follow, including the ones whose own roots did not change.
-        // Simulate runs it too so simulation predicts the spawn path instead
-        // of diverging from it.
-        {
-            // The re-discovery walks per root, for the same reason the
-            // initial discovery does — a traversal error carries no path, so
-            // the root that produced it is the only attribution available.
-            // A diagnostic inside the proof boundary blocks the remaining
-            // scope; one outside it does not: that root was already skipped
-            // and disclosed, and the uncertainty inside it is the residual
-            // the per-root rule accepts.
-            let mut now: Vec<PathBuf> = Vec::new();
-            let mut incomplete = false;
-            for root in &roots {
-                let rediscovery_policy = crate::domain::EffectiveScanPolicy {
-                    recency: Duration::ZERO,
-                    scope: ScanScope::ExplicitRoots(vec![root.clone()]),
-                    discovery_filters: crate::domain::DiscoveryFilters::Bypassed,
-                };
-                match discovery::discover_manifests(
-                    &rediscovery_policy,
-                    &crate::progress::NoopObserver,
-                ) {
-                    Ok(fresh) => {
-                        merge_walk_counters(&mut counters, &fresh.counters);
-                        let root_already_judged = selection.excludes_coverage_root(root);
-                        let root_already_blocked = blocked_root_paths.iter().any(|blocked| {
-                            path_is_within(root, blocked) && path_is_within(blocked, root)
-                        });
-                        for diagnostic in &fresh.diagnostics {
-                            let in_boundary = match &diagnostic.path {
-                                Some(path) => {
-                                    boundary_admits(selection, path)
-                                        && !blocked_root_paths
-                                            .iter()
-                                            .any(|blocked| path_is_within(path, blocked))
-                                }
-                                None => !root_already_judged && !root_already_blocked,
-                            };
-                            if in_boundary {
-                                incomplete = true;
-                            }
-                        }
-                        now.extend(fresh.manifests);
-                    }
-                    Err(_) => incomplete = true,
-                }
-            }
-            if incomplete {
-                report.scope_blocked = Some(ScopeBlock::new(
-                    ScopeBlockReason::IncompleteDiscovery,
-                    "cleanup ownership universe could not be re-discovered after proof; no further cleanup commands were run".into(),
-                ));
-                report.counters = counters.clone();
-                return Ok(report);
-            }
-            now.sort();
-            if !universe_manifests_stable(&initial_manifests, &now) {
-                report.scope_blocked = Some(ScopeBlock::new(
-                    ScopeBlockReason::IncompleteDiscovery,
-                    "cleanup ownership universe changed: manifest set differs after proof; no further cleanup commands were run".into(),
-                ));
-                report.counters = counters.clone();
-                return Ok(report);
-            }
-        }
+    // Include diagnostics from discovery/resolution in count (already set).
+    report.counters = counters;
+    Ok(report)
+}
 
-        // The output environment was snapshotted when the proof universe was
-        // built; re-verify before each dispatch. Any mismatch blocks the
-        // remaining units — the same direction as every other mid-run block —
-        // before any further spawn. Simulate rehearses the same check so it
-        // predicts Execute instead of diverging from it.
-        if !output_env_matches(&provenance, &|key| std::env::var_os(key)) {
-            report.scope_blocked = Some(ScopeBlock::new(
-                ScopeBlockReason::OwnershipUnproven,
-                "output environment changed after proof; remaining units blocked; no further cleanup commands were run".into(),
-            ));
-            report.counters = counters.clone();
-            return Ok(report);
-        }
-        // Re-read the claim immediately before the spawn. A config
-        // or environment change that the snapshot did not already catch
-        // blocks every unit not yet spawned. An intersection holds this
-        // unit and leaves the others to the same check.
-        let (fresh_unbounded, fresh_claims) = classify_output_claims(&blocking_participants);
-        if claim_fingerprint(&fresh_claims) != finite_fingerprint
-            || fresh_unbounded.len() != unbounded_count
-        {
-            report.scope_blocked = Some(ScopeBlock::new(
-                ScopeBlockReason::OwnershipUnproven,
-                "output claim changed after proof; remaining units blocked; no further cleanup commands were run".into(),
-            ));
-            report.counters = counters.clone();
-            return Ok(report);
-        }
-        if let Some((workspace_root, output)) = claim_hit(unit, &fresh_claims) {
-            skipped(
-                &mut report,
+enum PhaseOutcome<T> {
+    Proceed(T),
+    Skipped,
+    ScopeBlocked,
+}
+
+fn push_skipped_cleanup_result(
+    report: &mut CleanReport,
+    unit: &workspace::CleanupUnit,
+    detail: String,
+    disposition: Option<PolicyDisposition>,
+    reason_code: CleanupReasonCode,
+) {
+    report.results.push(CleanResult {
+        display_path: unit.root.clone(),
+        workspace_roots: vec![unit.root.clone()],
+        output_roots: unit.covering.clone(),
+        ownership: unit_blocking_class(unit),
+        outcome: CleanOutcome::Skipped,
+        policy_disposition: disposition,
+        reason_code,
+        before_bytes: Some(unit.bytes),
+        after_bytes: None,
+        observed_decrease: None,
+        detail,
+    });
+}
+
+// The same row, with the size the decision was actually made against.
+//
+// `unit.bytes` is the scan-time measurement; a size-based decision is
+// made against the size measured again at proof time. A row that
+// published the scan-time figure while its `detail` quoted the
+// proof-time one described two different numbers for one unit, and a
+// consumer reconciling the summary total against the per-unit
+// `before_bytes` got a mismatch no field explains.
+fn push_skipped_cleanup_result_with_size(
+    report: &mut CleanReport,
+    unit: &workspace::CleanupUnit,
+    detail: String,
+    disposition: Option<PolicyDisposition>,
+    reason_code: CleanupReasonCode,
+    before_bytes: u64,
+) {
+    report.results.push(CleanResult {
+        display_path: unit.root.clone(),
+        workspace_roots: vec![unit.root.clone()],
+        output_roots: unit.covering.clone(),
+        ownership: unit_blocking_class(unit),
+        outcome: CleanOutcome::Skipped,
+        policy_disposition: disposition,
+        reason_code,
+        before_bytes: Some(before_bytes),
+        after_bytes: None,
+        observed_decrease: None,
+        detail,
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cleanup_selection_phase(
+    unit: &workspace::CleanupUnit,
+    includes: &globset::GlobSet,
+    excludes: &globset::GlobSet,
+    selector_capabilities: &CargoCleanCapabilities,
+    host_cargo: &Option<String>,
+    selector: &Option<CleanupSelector>,
+    workspaces: &[ResolvedWorkspace],
+    policy: &CleanupPolicy,
+    report: &mut CleanReport,
+    cleanup_phase: ScanPhase,
+    observer: &dyn ProgressObserver,
+) -> PhaseOutcome<()> {
+    if !includes.is_empty() && !includes.is_match(&unit.root) {
+        push_skipped_cleanup_result(
+            report,
+            unit,
+            "cleanup policy: workspace root is not included".into(),
+            Some(PolicyDisposition::NotIncluded),
+            CleanupReasonCode::NotIncluded,
+        );
+        observer.unit_completed(cleanup_phase);
+        return PhaseOutcome::Skipped;
+    }
+    if excludes.is_match(&unit.root) {
+        push_skipped_cleanup_result(
+            report,
+            unit,
+            "cleanup policy: workspace root is excluded".into(),
+            Some(PolicyDisposition::Excluded),
+            CleanupReasonCode::Excluded,
+        );
+        observer.unit_completed(cleanup_phase);
+        return PhaseOutcome::Skipped;
+    }
+    if matches!(selector.as_ref(), Some(CleanupSelector::Package(_)))
+        && !selector_capabilities.package_selector
+    {
+        push_skipped_cleanup_result(
+            report,
+            unit,
+            unqualified_selector_detail("clean --package", host_cargo.as_deref()),
+            None,
+            CleanupReasonCode::SelectorUnsupported,
+        );
+        observer.unit_completed(cleanup_phase);
+        return PhaseOutcome::Skipped;
+    }
+    if matches!(selector.as_ref(), Some(CleanupSelector::Profile(_)))
+        && !selector_capabilities.profile_selector
+    {
+        push_skipped_cleanup_result(
+            report,
+            unit,
+            unqualified_selector_detail("clean --profile", host_cargo.as_deref()),
+            None,
+            CleanupReasonCode::SelectorUnsupported,
+        );
+        observer.unit_completed(cleanup_phase);
+        return PhaseOutcome::Skipped;
+    }
+    if let Some(CleanupSelector::Package(spec)) = selector.as_ref() {
+        // Fail closed on a desynced index instead of panicking.
+        let Some(ws) = workspaces.get(unit.workspace_idx) else {
+            push_skipped_cleanup_result(
+                report,
+                unit,
                 format!(
-                    "output {} intersects the unresolved workspace {}; the workspace was left untouched",
-                    output.display(),
-                    workspace_root.display()
+                    "workspace index {} is out of bounds; cleanup deferred",
+                    unit.workspace_idx
                 ),
                 None,
-                CleanupReasonCode::SkippedOutputClaim,
+                CleanupReasonCode::SkippedSafety,
             );
             observer.unit_completed(cleanup_phase);
-            continue;
+            return PhaseOutcome::Skipped;
+        };
+        if resolve_package_spec(&ws.packages, spec).is_err() {
+            push_skipped_cleanup_result(
+                report,
+                unit,
+                format!("package spec {spec:?} is unknown or ambiguous in this workspace"),
+                None,
+                CleanupReasonCode::SelectorInvalid,
+            );
+            observer.unit_completed(cleanup_phase);
+            return PhaseOutcome::Skipped;
         }
+    }
+    if selector.is_some() && policy.min_reclaimable_bytes != 0 {
+        push_skipped_cleanup_result(report, unit,
+            "selector-specific reclaimable bytes are unknown; minimum-size policy cannot be evaluated".into(),
+            Some(PolicyDisposition::SelectorEstimateUnavailable),
+            CleanupReasonCode::SelectorUnsupported,
+        );
+        observer.unit_completed(cleanup_phase);
+        return PhaseOutcome::Skipped;
+    }
+    if unit.bytes < policy.min_reclaimable_bytes {
+        push_skipped_cleanup_result(
+            report,
+            unit,
+            format!(
+                "cleanup policy: {0} bytes is below minimum {1}",
+                unit.bytes, policy.min_reclaimable_bytes
+            ),
+            Some(PolicyDisposition::BelowMinimumSize),
+            CleanupReasonCode::BelowMinimumSize,
+        );
+        observer.unit_completed(cleanup_phase);
+        return PhaseOutcome::Skipped;
+    }
 
-        match mode {
-            CleanMode::Simulate => {
-                // Full proof succeeded, but no `cargo clean` is invoked.
+    PhaseOutcome::Proceed(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cleanup_blocking_phase(
+    unit: &workspace::CleanupUnit,
+    authorization: &AuthorizationContext<'_>,
+    mode: CleanMode,
+    cleaned_coverings: &[PathBuf],
+    premise: &Option<AdmissionPremise>,
+    roots: &[PathBuf],
+    report: &mut CleanReport,
+    counters: &mut ScanCounters,
+    cleanup_phase: ScanPhase,
+    observer: &dyn ProgressObserver,
+) -> PhaseOutcome<()> {
+    // Unit-wide destructive gate. Every physical group the invocation can
+    // affect must be an idle artifact directory: private, shared, or
+    // external, and measured. Uncertain output blocks the unit.
+    // No Cargo process is spawned for any subset of a unit.
+    // Authorization *infrastructure* failure (misconfigured or
+    // unreadable roots) is a scope-level block (exit 1), not N per-unit
+    // `SkippedUnauthorized` rows (exit 0). Only `Err` takes this path;
+    // `Ok(false)` (private but outside the boundary) stays a per-unit
+    // skip, so authorization still cannot promote.
+    if let Err(reason) = unit_block_reason_roots_with(unit, authorization) {
+        if reason.is_authorization_infrastructure() {
+            report.scope_blocked = Some(ScopeBlock::new(
+                ScopeBlockReason::OwnershipUnproven,
+                format!(
+                    "cleanup authorization could not be proven: {}; no cleanup commands were run",
+                    reason.detail()
+                ),
+            ));
+            report.counters = counters.clone();
+            return PhaseOutcome::ScopeBlocked;
+        }
+        push_skipped_cleanup_result(
+            report,
+            unit,
+            reason.detail().to_owned(),
+            None,
+            unit_skip_code(unit),
+        );
+        observer.unit_completed(cleanup_phase);
+        return PhaseOutcome::Skipped;
+    }
+    if !unit.covering.is_empty()
+        && unit
+            .covering
+            .iter()
+            .all(|path| covering_already_cleaned(path, cleaned_coverings))
+    {
+        let outcome = match mode {
+            CleanMode::Simulate => CleanOutcome::Simulated,
+            CleanMode::CargoPreview => CleanOutcome::Previewed,
+            CleanMode::Execute => CleanOutcome::Cleaned,
+        };
+        let reason_code = match mode {
+            CleanMode::Simulate => CleanupReasonCode::Simulated,
+            CleanMode::CargoPreview => CleanupReasonCode::Previewed,
+            CleanMode::Execute => CleanupReasonCode::Cleaned,
+        };
+        report.results.push(CleanResult {
+            display_path: unit.root.clone(),
+            workspace_roots: vec![unit.root.clone()],
+            output_roots: unit.covering.clone(),
+            ownership: unit_blocking_class(unit),
+            outcome,
+            policy_disposition: Some(PolicyDisposition::Selected),
+            reason_code,
+            before_bytes: Some(0),
+            after_bytes: matches!(mode, CleanMode::Execute).then_some(0),
+            observed_decrease: matches!(mode, CleanMode::Execute).then_some(0),
+            detail: "shared artifact directory is cleaned with another idle workspace; its bytes are counted once".into(),
+        });
+        observer.unit_completed(cleanup_phase);
+        return PhaseOutcome::Skipped;
+    }
+    // Late admission-premise recheck. The omitted roots were the
+    // boundary assumption of the ownership universe built above; if one
+    // reappeared (or became unreadable), or an admitted root changed,
+    // the proof would cover the wrong set. Block the pending and all
+    // later candidates with a stable reason instead of spawning. Fresh
+    // `symlink_metadata` on every check: no timers, sleeps, or cache.
+    if let Some(premise) = premise.as_ref()
+        && let Some((path, reason)) =
+            crate::policy::recheck_admission_premise(roots, &premise.omitted)
+    {
+        report.scope_blocked = Some(ScopeBlock::new(
+            ScopeBlockReason::IncompleteDiscovery,
+            format!(
+                "cleanup admission premise changed for {}: {reason}; no further cleanup commands were run",
+                path.display()
+            ),
+        ));
+        report.counters = counters.clone();
+        return PhaseOutcome::ScopeBlocked;
+    }
+
+    PhaseOutcome::Proceed(())
+}
+
+/// Re-discover the claimant set after proof. Returns true after recording a scope block.
+fn revalidate_manifest_universe_after_proof(
+    roots: &[PathBuf],
+    initial_manifests: &[PathBuf],
+    selection: &CleanupSelection,
+    blocked_root_paths: &[PathBuf],
+    counters: &mut ScanCounters,
+    report: &mut CleanReport,
+) -> bool {
+    // The walk is whole-scope, not per-candidate: a manifest appearing under
+    // any root after proof must block all later units, including unrelated
+    // roots. Simulate runs it too so it predicts the spawn path.
+    // Walk per root because a traversal error carries no path, so its root is
+    // the only attribution available. An in-boundary diagnostic blocks; an
+    // already judged or blocked root remains diagnostic-only.
+    let mut now: Vec<PathBuf> = Vec::new();
+    let mut incomplete = false;
+    for root in roots {
+        let rediscovery_policy = crate::domain::EffectiveScanPolicy {
+            recency: Duration::ZERO,
+            scope: ScanScope::ExplicitRoots(vec![root.clone()]),
+            discovery_filters: crate::domain::DiscoveryFilters::Bypassed,
+        };
+        match discovery::discover_manifests(&rediscovery_policy, &crate::progress::NoopObserver) {
+            Ok(fresh) => {
+                merge_walk_counters(counters, &fresh.counters);
+                let root_already_judged = selection.excludes_coverage_root(root);
+                let root_already_blocked = blocked_root_paths
+                    .iter()
+                    .any(|blocked| path_is_within(root, blocked) && path_is_within(blocked, root));
+                for diagnostic in &fresh.diagnostics {
+                    let in_boundary = match &diagnostic.path {
+                        Some(path) => {
+                            boundary_admits(selection, path)
+                                && !blocked_root_paths
+                                    .iter()
+                                    .any(|blocked| path_is_within(path, blocked))
+                        }
+                        None => !root_already_judged && !root_already_blocked,
+                    };
+                    if in_boundary {
+                        incomplete = true;
+                    }
+                }
+                now.extend(fresh.manifests);
+            }
+            Err(_) => incomplete = true,
+        }
+    }
+    if incomplete {
+        report.scope_blocked = Some(ScopeBlock::new(
+            ScopeBlockReason::IncompleteDiscovery,
+            "cleanup ownership universe could not be re-discovered after proof; no further cleanup commands were run".into(),
+        ));
+        report.counters = counters.clone();
+        return true;
+    }
+    now.sort();
+    if !universe_manifests_stable(initial_manifests, &now) {
+        report.scope_blocked = Some(ScopeBlock::new(
+            ScopeBlockReason::IncompleteDiscovery,
+            "cleanup ownership universe changed: manifest set differs after proof; no further cleanup commands were run".into(),
+        ));
+        report.counters = counters.clone();
+        return true;
+    }
+    false
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cleanup_proof_phase(
+    unit: &workspace::CleanupUnit,
+    workspaces: &[ResolvedWorkspace],
+    roots: &[PathBuf],
+    allowed_output_roots: &[PathBuf],
+    runner: &dyn CleanupRunner,
+    recency_seconds: u64,
+    hoisted: &mut Option<ProofUniverse>,
+    counters: &mut ScanCounters,
+    selection: &CleanupSelection,
+    blocked_root_paths: &[PathBuf],
+    finite_fingerprint: &[(PathBuf, Vec<PathBuf>)],
+    unbounded_count: usize,
+    provenance: &OutputProvenanceSnapshot,
+    blocking_participants: &[UnresolvedOwnershipParticipant],
+    initial_manifests: &[PathBuf],
+    policy: &CleanupPolicy,
+    report: &mut CleanReport,
+    cleanup_phase: ScanPhase,
+    observer: &dyn ProgressObserver,
+) -> Result<PhaseOutcome<ExecutionProof>, AppError> {
+    // Single final CleanupUnit proof shared by
+    // Preview/Simulate/Execute, re-validated against the complete bounded
+    // ownership universe. Simulate runs every non-mutating gate Execute
+    // runs and only diverges by not spawning Cargo.
+    // H3/O1: the ownership universe is re-proven once for the whole run,
+    // on the first candidate that reaches the proof. Lazy so a run where
+    // every unit is skipped by policy still spawns nothing.
+    let hoisted = hoisted.get_or_insert_with(|| {
+        // The refresh re-applies the boundary rule against the
+        // fresh workspaces. Scan-time out-of-boundary and passenger
+        // unknowns stay tolerated; only a fresh in-boundary `MergeAll`
+        // invalidates the run.
+        ProofUniverse::refresh(
+            workspaces,
+            roots,
+            runner,
+            counters,
+            selection,
+            blocked_root_paths,
+            recency_seconds,
+        )
+    });
+    // A universe that could not be re-proven invalidates every
+    // candidate, like scan-time incompleteness (exit 1 via scope_blocked),
+    // not N per-unit skips (exit 0). Per-candidate refresh failures below
+    // stay per-unit skips.
+    if let Err(failure) = hoisted.get() {
+        report.scope_blocked = Some(ScopeBlock::new(
+            ScopeBlockReason::OwnershipUnproven,
+            format!("{}; no cleanup commands were run", failure.detail),
+        ));
+        report.counters = counters.clone();
+        return Ok(PhaseOutcome::ScopeBlocked);
+    }
+    let proof = match final_cleanup_proof_roots(
+        unit,
+        workspaces,
+        roots,
+        allowed_output_roots,
+        runner,
+        recency_seconds,
+        hoisted,
+        &mut *counters,
+        true,
+    ) {
+        Ok(p) => p,
+        Err(failure) => {
+            // Via the proof's defensive gate 1: an infrastructure
+            // error surfacing here (TOCTOU between the gate above and the
+            // proof) is still a scope block, not a per-unit skip. The
+            // verdict is typed (`ProofFailure::authorization_infrastructure`),
+            // not read back out of the message text.
+            if failure.authorization_infrastructure {
+                report.scope_blocked = Some(ScopeBlock::new(
+                    ScopeBlockReason::OwnershipUnproven,
+                    format!(
+                        "cleanup authorization could not be proven: {}; no cleanup commands were run",
+                        failure.detail
+                    ),
+                ));
+                report.counters = counters.clone();
+                return Ok(PhaseOutcome::ScopeBlocked);
+            }
+            push_skipped_cleanup_result(report, unit, failure.detail, None, failure.code);
+            observer.unit_completed(cleanup_phase);
+            return Ok(PhaseOutcome::Skipped);
+        }
+    };
+    if proof.pre_bytes < policy.min_reclaimable_bytes {
+        push_skipped_cleanup_result_with_size(
+            report,
+            unit,
+            format!(
+                "cleanup policy: current size {} bytes is below minimum {}",
+                proof.pre_bytes, policy.min_reclaimable_bytes
+            ),
+            Some(PolicyDisposition::BelowMinimumSize),
+            CleanupReasonCode::BelowMinimumSize,
+            proof.pre_bytes,
+        );
+        observer.unit_completed(cleanup_phase);
+        return Ok(PhaseOutcome::Skipped);
+    }
+    if let Some(seconds) = policy.min_inactive_seconds {
+        let Some(activity) = proof.newest_activity else {
+            push_skipped_cleanup_result(
+                report,
+                unit,
+                "cleanup policy: required activity timestamp is unavailable".into(),
+                Some(PolicyDisposition::TooRecentForPolicy),
+                CleanupReasonCode::TooRecentForPolicy,
+            );
+            observer.unit_completed(cleanup_phase);
+            return Ok(PhaseOutcome::Skipped);
+        };
+        let cutoff = SystemTime::now()
+            .checked_sub(Duration::from_secs(seconds))
+            .ok_or_else(|| {
+                AppError::Config("cleanup inactivity duration exceeds system time range".into())
+            })?;
+        if activity >= cutoff {
+            push_skipped_cleanup_result(
+                report,
+                unit,
+                "cleanup policy: workspace is too recent".into(),
+                Some(PolicyDisposition::TooRecentForPolicy),
+                CleanupReasonCode::TooRecentForPolicy,
+            );
+            observer.unit_completed(cleanup_phase);
+            return Ok(PhaseOutcome::Skipped);
+        }
+    }
+
+    // Repeat whole-scope manifest discovery after proof for every mode. This
+    // blocks on in-boundary uncertainty or a changed claimant set.
+    if revalidate_manifest_universe_after_proof(
+        roots,
+        initial_manifests,
+        selection,
+        blocked_root_paths,
+        counters,
+        report,
+    ) {
+        return Ok(PhaseOutcome::ScopeBlocked);
+    }
+
+    // The output environment was snapshotted when the proof universe was
+    // built; re-verify before each dispatch. Any mismatch blocks the
+    // remaining units — the same direction as every other mid-run block —
+    // before any further spawn. Simulate rehearses the same check so it
+    // predicts Execute instead of diverging from it.
+    if !output_env_matches(provenance, &|key| std::env::var_os(key)) {
+        report.scope_blocked = Some(ScopeBlock::new(
+            ScopeBlockReason::OwnershipUnproven,
+            "output environment changed after proof; remaining units blocked; no further cleanup commands were run".into(),
+        ));
+        report.counters = counters.clone();
+        return Ok(PhaseOutcome::ScopeBlocked);
+    }
+    // Re-read the claim immediately before the spawn. A config
+    // or environment change that the snapshot did not already catch
+    // blocks every unit not yet spawned. An intersection holds this
+    // unit and leaves the others to the same check.
+    let (fresh_unbounded, fresh_claims) = classify_output_claims(blocking_participants);
+    if claim_fingerprint(&fresh_claims).as_slice() != finite_fingerprint
+        || fresh_unbounded.len() != unbounded_count
+    {
+        report.scope_blocked = Some(ScopeBlock::new(
+            ScopeBlockReason::OwnershipUnproven,
+            "output claim changed after proof; remaining units blocked; no further cleanup commands were run".into(),
+        ));
+        report.counters = counters.clone();
+        return Ok(PhaseOutcome::ScopeBlocked);
+    }
+    if let Some((workspace_root, output)) = claim_hit(unit, &fresh_claims) {
+        push_skipped_cleanup_result(
+            report,
+            unit,
+            format!(
+                "output {} intersects the unresolved workspace {}; the workspace was left untouched",
+                output.display(),
+                workspace_root.display()
+            ),
+            None,
+            CleanupReasonCode::SkippedOutputClaim,
+        );
+        observer.unit_completed(cleanup_phase);
+        return Ok(PhaseOutcome::Skipped);
+    }
+
+    Ok(PhaseOutcome::Proceed(proof))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cleanup_dispatch_phase(
+    unit: &workspace::CleanupUnit,
+    proof: ExecutionProof,
+    mode: CleanMode,
+    premise: &Option<AdmissionPremise>,
+    roots: &[PathBuf],
+    selector: &Option<CleanupSelector>,
+    runner: &dyn CleanupRunner,
+    observer: &dyn ProgressObserver,
+    cleanup_phase: ScanPhase,
+    report: &mut CleanReport,
+    counters: &mut ScanCounters,
+    cleaned_coverings: &mut Vec<PathBuf>,
+) -> PhaseOutcome<()> {
+    match mode {
+        CleanMode::Simulate => {
+            // Full proof succeeded, but no `cargo clean` is invoked.
+            report.results.push(CleanResult {
+                display_path: unit.root.clone(),
+                workspace_roots: proof.workspace_roots.clone(),
+                output_roots: proof.covering.clone(),
+                ownership: proof.ownership,
+                outcome: CleanOutcome::Simulated,
+                policy_disposition: Some(PolicyDisposition::Selected),
+                reason_code: CleanupReasonCode::Simulated,
+                before_bytes: Some(proof.pre_bytes),
+                after_bytes: None,
+                observed_decrease: None,
+                detail: "simulation: no `cargo clean` command was invoked".into(),
+            });
+            cleaned_coverings.extend(proof.covering.iter().cloned());
+            observe_unit_groups(observer, unit);
+            observer.unit_completed(cleanup_phase);
+        }
+        CleanMode::CargoPreview | CleanMode::Execute => {
+            // Proof was generated immediately before spawn and is consumed
+            // here with no intervening mutation window beyond the spawn
+            // itself (fail-closed TOCTOU minimization, not elimination).
+            // The premise is re-examined before *every* spawn, not
+            // just before the first proof, so a root that reappears
+            // mid-run blocks the remaining candidates instead of letting
+            // them run against a stale boundary.
+            if let Some(premise) = premise.as_ref()
+                && let Some((path, reason)) =
+                    crate::policy::recheck_admission_premise(roots, &premise.omitted)
+            {
+                report.scope_blocked = Some(ScopeBlock::new(
+                    ScopeBlockReason::IncompleteDiscovery,
+                    format!(
+                        "cleanup admission premise changed for {}: {reason}; no further cleanup commands were run",
+                        path.display()
+                    ),
+                ));
+                report.counters = counters.clone();
+                return PhaseOutcome::ScopeBlocked;
+            }
+            let frozen = proof.frozen_env.clone();
+            // Last-moment covering-root recheck: the proof's step-9 check
+            // is a moment old by the time we spawn. A symlink swap of a
+            // covering root in that window would redirect `cargo clean`
+            // outside the proven boundary, so re-prove here with the
+            // same gate and skip instead of spawning on any failure.
+            // `prove_covering_roots` maps unreadable roots to
+            // `SkippedUncertain` (via `covering_inspect_failure`), not
+            // `Changed`, so the code still distinguishes the response.
+            if let Err(failure) = prove_covering_roots(&proof.covering) {
+                push_skipped_cleanup_result(report, unit, failure.detail, None, failure.code);
+                observer.unit_completed(cleanup_phase);
+                return PhaseOutcome::Skipped;
+            }
+            // An invalid marker is part of the proof (step 11); re-prove
+            // at the last moment so a marker replaced with a non-Cargo
+            // signature in the proof→spawn window skips instead of
+            // spawning. A marker that is simply absent does not skip:
+            // the spawn omits `--target-dir` and the frozen environment
+            // pins the directory, which is the invocation Cargo accepts.
+            if let Err(failure) = require_cargo_markers(&proof.covering) {
+                push_skipped_cleanup_result(report, unit, failure.detail, None, failure.code);
+                observer.unit_completed(cleanup_phase);
+                return PhaseOutcome::Skipped;
+            }
+            let cwd = proof.workspace_root.clone();
+            let targets = clean_invocation_dirs(&proof);
+            // Re-read immediately before spawn. An invalid marker is the
+            // same refusal as the check above. An absent marker is pinned
+            // through the environment, without `--target-dir`.
+            let explicit_flags: Result<Vec<bool>, ProofFailure> = targets
+                .iter()
+                .map(|target_dir| match read_cache_marker(target_dir) {
+                    CacheMarker::Signed => Ok(true),
+                    CacheMarker::Absent => Ok(false),
+                    CacheMarker::Invalid(failure) => Err(failure),
+                })
+                .collect();
+            let explicit_flags = match explicit_flags {
+                Ok(flags) => flags,
+                Err(failure) => {
+                    push_skipped_cleanup_result(report, unit, failure.detail, None, failure.code);
+                    observer.unit_completed(cleanup_phase);
+                    return PhaseOutcome::Skipped;
+                }
+            };
+            let mut details: Vec<String> = Vec::new();
+            let mut spawn_failure: Option<String> = None;
+            for (target_dir, explicit_target_dir) in targets.iter().zip(explicit_flags) {
+                let isolated = target_dir != &proof.target;
+                let args = clean_args_for(
+                    &proof,
+                    mode,
+                    selector.as_ref(),
+                    target_dir,
+                    explicit_target_dir,
+                );
+                let isolated_env;
+                let spawned = if isolated {
+                    isolated_env = isolated_clean_env(target_dir);
+                    runner.run_with_env(&cwd, &args, &isolated_env)
+                } else if frozen.is_empty() {
+                    runner.run(&cwd, &args)
+                } else {
+                    runner.run_with_env(&cwd, &args, &frozen)
+                };
+                let output = match spawned {
+                    Ok(output) => output,
+                    Err(e) => {
+                        spawn_failure = Some(format!("could not start Cargo: {e}"));
+                        break;
+                    }
+                };
+                if !output.success {
+                    spawn_failure = Some(format!(
+                        "Cargo exited {:?}: {}",
+                        output.code,
+                        output_text(&output)
+                    ));
+                    break;
+                }
+                details.push(output_text(&output));
+            }
+            if let Some(detail) = spawn_failure {
+                report.failed += 1;
                 report.results.push(CleanResult {
                     display_path: unit.root.clone(),
                     workspace_roots: proof.workspace_roots.clone(),
                     output_roots: proof.covering.clone(),
                     ownership: proof.ownership,
-                    outcome: CleanOutcome::Simulated,
+                    outcome: CleanOutcome::Failed,
                     policy_disposition: Some(PolicyDisposition::Selected),
-                    reason_code: CleanupReasonCode::Simulated,
+                    reason_code: CleanupReasonCode::CargoFailed,
                     before_bytes: Some(proof.pre_bytes),
                     after_bytes: None,
                     observed_decrease: None,
-                    detail: "simulation: no `cargo clean` command was invoked".into(),
+                    detail,
                 });
-                cleaned_coverings.extend(proof.covering.iter().cloned());
-                observe_unit_groups(observer, unit);
                 observer.unit_completed(cleanup_phase);
+                return PhaseOutcome::Skipped;
             }
-            CleanMode::CargoPreview | CleanMode::Execute => {
-                // Proof was generated immediately before spawn and is consumed
-                // here with no intervening mutation window beyond the spawn
-                // itself (fail-closed TOCTOU minimization, not elimination).
-                // The premise is re-examined before *every* spawn, not
-                // just before the first proof, so a root that reappears
-                // mid-run blocks the remaining candidates instead of letting
-                // them run against a stale boundary.
-                if let Some(premise) = premise.as_ref()
-                    && let Some((path, reason)) =
-                        crate::policy::recheck_admission_premise(&roots, &premise.omitted)
-                {
-                    report.scope_blocked = Some(ScopeBlock::new(
-                        ScopeBlockReason::IncompleteDiscovery,
-                        format!(
-                            "cleanup admission premise changed for {}: {reason}; no further cleanup commands were run",
-                            path.display()
-                        ),
-                    ));
-                    report.counters = counters.clone();
-                    return Ok(report);
-                }
-                let frozen = proof.frozen_env.clone();
-                // Last-moment covering-root recheck: the proof's step-9 check
-                // is a moment old by the time we spawn. A symlink swap of a
-                // covering root in that window would redirect `cargo clean`
-                // outside the proven boundary, so re-prove here with the
-                // same gate and skip instead of spawning on any failure.
-                // `prove_covering_roots` maps unreadable roots to
-                // `SkippedUncertain` (via `covering_inspect_failure`), not
-                // `Changed`, so the code still distinguishes the response.
-                if let Err(failure) = prove_covering_roots(&proof.covering) {
-                    skipped(&mut report, failure.detail, None, failure.code);
-                    observer.unit_completed(cleanup_phase);
-                    continue;
-                }
-                // An invalid marker is part of the proof (step 11); re-prove
-                // at the last moment so a marker replaced with a non-Cargo
-                // signature in the proof→spawn window skips instead of
-                // spawning. A marker that is simply absent does not skip:
-                // the spawn omits `--target-dir` and the frozen environment
-                // pins the directory, which is the invocation Cargo accepts.
-                if let Err(failure) = require_cargo_markers(&proof.covering) {
-                    skipped(&mut report, failure.detail, None, failure.code);
-                    observer.unit_completed(cleanup_phase);
-                    continue;
-                }
-                let cwd = proof.workspace_root.clone();
-                let targets = clean_invocation_dirs(&proof);
-                // Re-read immediately before spawn. An invalid marker is the
-                // same refusal as the check above. An absent marker is pinned
-                // through the environment, without `--target-dir`.
-                let explicit_flags: Result<Vec<bool>, ProofFailure> = targets
-                    .iter()
-                    .map(|target_dir| match read_cache_marker(target_dir) {
-                        CacheMarker::Signed => Ok(true),
-                        CacheMarker::Absent => Ok(false),
-                        CacheMarker::Invalid(failure) => Err(failure),
-                    })
-                    .collect();
-                let explicit_flags = match explicit_flags {
-                    Ok(flags) => flags,
-                    Err(failure) => {
-                        skipped(&mut report, failure.detail, None, failure.code);
-                        observer.unit_completed(cleanup_phase);
-                        continue;
+            let detail = details.join("\n");
+            if mode == CleanMode::CargoPreview {
+                report.results.push(CleanResult {
+                    display_path: unit.root.clone(),
+                    workspace_roots: proof.workspace_roots.clone(),
+                    output_roots: proof.covering.clone(),
+                    ownership: proof.ownership,
+                    outcome: CleanOutcome::Previewed,
+                    policy_disposition: Some(PolicyDisposition::Selected),
+                    reason_code: CleanupReasonCode::Previewed,
+                    before_bytes: Some(proof.pre_bytes),
+                    after_bytes: None,
+                    observed_decrease: None,
+                    detail,
+                });
+            } else {
+                // One post-clean measurement of the complete
+                // deduplicated covering-root union these invocations could
+                // affect, compared against the same union before they ran.
+                match measure_union(&proof.covering) {
+                    Ok(after) => {
+                        let decrease = proof.pre_bytes.saturating_sub(after);
+                        report.results.push(CleanResult {
+                            display_path: unit.root.clone(),
+                            workspace_roots: proof.workspace_roots.clone(),
+                            output_roots: proof.covering.clone(),
+                            ownership: proof.ownership,
+                            outcome: CleanOutcome::Cleaned,
+                            policy_disposition: Some(PolicyDisposition::Selected),
+                            reason_code: CleanupReasonCode::Cleaned,
+                            before_bytes: Some(proof.pre_bytes),
+                            after_bytes: Some(after),
+                            observed_decrease: Some(decrease),
+                            detail,
+                        });
                     }
-                };
-                let mut details: Vec<String> = Vec::new();
-                let mut spawn_failure: Option<String> = None;
-                for (target_dir, explicit_target_dir) in targets.iter().zip(explicit_flags) {
-                    let isolated = target_dir != &proof.target;
-                    let args = clean_args_for(
-                        &proof,
-                        mode,
-                        selector.as_ref(),
-                        target_dir,
-                        explicit_target_dir,
-                    );
-                    let isolated_env;
-                    let spawned = if isolated {
-                        isolated_env = isolated_clean_env(target_dir);
-                        runner.run_with_env(&cwd, &args, &isolated_env)
-                    } else if frozen.is_empty() {
-                        runner.run(&cwd, &args)
-                    } else {
-                        runner.run_with_env(&cwd, &args, &frozen)
-                    };
-                    let output = match spawned {
-                        Ok(output) => output,
-                        Err(e) => {
-                            spawn_failure = Some(format!("could not start Cargo: {e}"));
-                            break;
-                        }
-                    };
-                    if !output.success {
-                        spawn_failure = Some(format!(
-                            "Cargo exited {:?}: {}",
-                            output.code,
-                            output_text(&output)
-                        ));
-                        break;
-                    }
-                    details.push(output_text(&output));
-                }
-                if let Some(detail) = spawn_failure {
-                    report.failed += 1;
-                    report.results.push(CleanResult {
-                        display_path: unit.root.clone(),
-                        workspace_roots: proof.workspace_roots.clone(),
-                        output_roots: proof.covering.clone(),
-                        ownership: proof.ownership,
-                        outcome: CleanOutcome::Failed,
-                        policy_disposition: Some(PolicyDisposition::Selected),
-                        reason_code: CleanupReasonCode::CargoFailed,
-                        before_bytes: Some(proof.pre_bytes),
-                        after_bytes: None,
-                        observed_decrease: None,
-                        detail,
-                    });
-                    observer.unit_completed(cleanup_phase);
-                    continue;
-                }
-                let detail = details.join("\n");
-                if mode == CleanMode::CargoPreview {
-                    report.results.push(CleanResult {
-                        display_path: unit.root.clone(),
-                        workspace_roots: proof.workspace_roots.clone(),
-                        output_roots: proof.covering.clone(),
-                        ownership: proof.ownership,
-                        outcome: CleanOutcome::Previewed,
-                        policy_disposition: Some(PolicyDisposition::Selected),
-                        reason_code: CleanupReasonCode::Previewed,
-                        before_bytes: Some(proof.pre_bytes),
-                        after_bytes: None,
-                        observed_decrease: None,
-                        detail,
-                    });
-                } else {
-                    // One post-clean measurement of the complete
-                    // deduplicated covering-root union these invocations could
-                    // affect, compared against the same union before they ran.
-                    match measure_union(&proof.covering) {
-                        Ok(after) => {
-                            let decrease = proof.pre_bytes.saturating_sub(after);
-                            report.results.push(CleanResult {
-                                display_path: unit.root.clone(),
-                                workspace_roots: proof.workspace_roots.clone(),
-                                output_roots: proof.covering.clone(),
-                                ownership: proof.ownership,
-                                outcome: CleanOutcome::Cleaned,
-                                policy_disposition: Some(PolicyDisposition::Selected),
-                                reason_code: CleanupReasonCode::Cleaned,
-                                before_bytes: Some(proof.pre_bytes),
-                                after_bytes: Some(after),
-                                observed_decrease: Some(decrease),
-                                detail,
-                            });
-                        }
-                        Err(e) => {
-                            // Measurement uncertainty after Cargo success is
-                            // diagnostic; it must not fabricate recovered bytes.
-                            report.results.push(CleanResult {
-                                display_path: unit.root.clone(),
-                                workspace_roots: proof.workspace_roots.clone(),
-                                output_roots: proof.covering.clone(),
-                                ownership: proof.ownership,
-                                outcome: CleanOutcome::Cleaned,
-                                policy_disposition: Some(PolicyDisposition::Selected),
-                                reason_code: CleanupReasonCode::MeasurementFailed,
-                                before_bytes: Some(proof.pre_bytes),
-                                after_bytes: None,
-                                observed_decrease: None,
-                                detail: format!(
-                                    "Cargo succeeded; post-clean measurement failed: {e}"
-                                ),
-                            });
-                            report.diagnostics += 1;
-                        }
+                    Err(e) => {
+                        // Measurement uncertainty after Cargo success is
+                        // diagnostic; it must not fabricate recovered bytes.
+                        report.results.push(CleanResult {
+                            display_path: unit.root.clone(),
+                            workspace_roots: proof.workspace_roots.clone(),
+                            output_roots: proof.covering.clone(),
+                            ownership: proof.ownership,
+                            outcome: CleanOutcome::Cleaned,
+                            policy_disposition: Some(PolicyDisposition::Selected),
+                            reason_code: CleanupReasonCode::MeasurementFailed,
+                            before_bytes: Some(proof.pre_bytes),
+                            after_bytes: None,
+                            observed_decrease: None,
+                            detail: format!("Cargo succeeded; post-clean measurement failed: {e}"),
+                        });
+                        report.diagnostics += 1;
                     }
                 }
-                cleaned_coverings.extend(proof.covering.iter().cloned());
-                observe_unit_groups(observer, unit);
-                observer.unit_completed(cleanup_phase);
             }
+            cleaned_coverings.extend(proof.covering.iter().cloned());
+            observe_unit_groups(observer, unit);
+            observer.unit_completed(cleanup_phase);
         }
     }
-    // Include diagnostics from discovery/resolution in count (already set).
-    report.counters = counters;
-    Ok(report)
+
+    PhaseOutcome::Proceed(())
 }
 
 /// One cleanup unit offered to the operator by the interactive list.
@@ -4528,34 +4806,19 @@ pub fn final_cleanup_proof(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn final_cleanup_proof_roots(
+struct FreshProofComparison<'a> {
+    fresh_groups: Vec<workspace::RawGroup>,
+    fresh_ws: &'a ResolvedWorkspace,
+    proof_ownership: OutputOwnershipClass,
+}
+
+fn refresh_candidate_proof_universe(
     unit: &workspace::CleanupUnit,
-    universe: &[ResolvedWorkspace],
-    clean_roots: &[PathBuf],
-    allowed_output_roots: &[PathBuf],
     runner: &dyn CleanupRunner,
-    recency_seconds: u64,
     hoisted: &ProofUniverse,
     counters: &mut ScanCounters,
     refresh_candidate: bool,
-) -> Result<ExecutionProof, ProofFailure> {
-    // 1. Unit-wide gate (defensive: the caller gates before dispatch, and the
-    // final proof must be the single authority consumed by any spawn).
-    // The skip code is derived from the unit itself (`unit_skip_code`), not
-    // from the message text: parsing the detail would let a prose edit
-    // silently change the machine contract. Infrastructure errors stay
-    // distinguishable here (`SkippedSafety`, never `SkippedUnauthorized`);
-    // the engine maps them to a scope block via the typed
-    // `authorization_infrastructure` flag.
-    if let Err(reason) = unit_block_reason_roots(unit, clean_roots, allowed_output_roots) {
-        return Err(match reason {
-            BlockReason::AuthorizationInfrastructure(detail) => {
-                ProofFailure::authorization_infrastructure(detail)
-            }
-            BlockReason::Unit(detail) => ProofFailure::new(unit_skip_code(unit), detail),
-        });
-    }
+) -> Result<Vec<ResolvedWorkspace>, ProofFailure> {
     // 2. Fresh Cargo resolution for the complete bounded ownership universe,
     // re-proven once per run (see `ProofUniverse`) rather than once per
     // candidate. Comparisons are canonicalized so `/tmp` vs `/private/tmp`
@@ -4602,8 +4865,16 @@ fn final_cleanup_proof_roots(
             }
         }
     }
+    Ok(fresh_universe)
+}
+
+fn compare_fresh_proof_universe<'a>(
+    unit: &workspace::CleanupUnit,
+    universe: &[ResolvedWorkspace],
+    fresh_universe: &'a [ResolvedWorkspace],
+) -> Result<FreshProofComparison<'a>, ProofFailure> {
     // 3. Complete fresh physical output graph.
-    let fresh_groups = workspace::build_groups(&fresh_universe);
+    let fresh_groups = workspace::build_groups(fresh_universe);
     // 4/5. Candidate identity, member set, and target/build identity.
     let fresh_ws = fresh_universe
         .iter()
@@ -4742,6 +5013,99 @@ fn final_cleanup_proof_roots(
             "workspace changed before cleanup; skipped: physical output shape changed",
         ));
     }
+    Ok(FreshProofComparison {
+        fresh_groups,
+        fresh_ws,
+        proof_ownership,
+    })
+}
+
+fn revalidate_output_measurement(
+    unit: &workspace::CleanupUnit,
+    cutoff: SystemTime,
+    mut newest_activity: Option<SystemTime>,
+    counters: &mut ScanCounters,
+) -> Result<(Vec<PathBuf>, u64, Option<SystemTime>), ProofFailure> {
+    let sizing_start = std::time::Instant::now();
+    let mut fresh_bytes = 0u64;
+    // Each covering root is its own `cargo clean`. A member or nested package
+    // `target/` that is too recent, or whose cache marker is present but
+    // invalid, must not defer the workspace target beside it. A missing
+    // marker does not defer: Cargo refuses `cargo clean --target-dir` in that
+    // case and accepts the same directory when it is pinned with
+    // `CARGO_TARGET_DIR` and the flag is omitted. When nothing remains, the
+    // unit skips for the same reason a single-root proof used to: activity
+    // first, then an invalid marker.
+    let mut cleanable: Vec<PathBuf> = Vec::new();
+    let mut saw_active: Option<ProofFailure> = None;
+    let mut saw_marker: Option<ProofFailure> = None;
+    for covering in &unit.covering {
+        let stats = traverse::measure_single_target(covering);
+        if stats.uncertain {
+            return Err(ProofFailure::new(
+                CleanupReasonCode::SkippedUncertain,
+                "revalidation output measurement uncertain",
+            ));
+        }
+        // The cleaned region must hold build output only. `cargo clean`
+        // removes whatever is under the root it is given, so a package
+        // directory inside the region would take its checked-in sources with
+        // it. The classification refuses such a group; this re-proves it
+        // against the filesystem at the moment of the spawn.
+        if let Some(package_dir) = &stats.package_dir {
+            return Err(ProofFailure::new(
+                CleanupReasonCode::SkippedSafety,
+                format!(
+                    "ownership could not be re-proven: the cleaned output {} holds the package directory {}, not only build output",
+                    covering.display(),
+                    package_dir.display()
+                ),
+            ));
+        }
+        // The cutoff is `start - recency` with an *unsigned* recency, so
+        // `cutoff <= start` and "modified since the scan began" is already
+        // inside "modified since the cutoff". The second disjunct was
+        // subsumed by the first and could never change the verdict.
+        if stats.newest.is_some_and(|t| t >= cutoff) {
+            if saw_active.is_none() {
+                saw_active = Some(ProofFailure::new(
+                    CleanupReasonCode::SkippedActive,
+                    "workspace changed before cleanup; skipped: output became active",
+                ));
+            }
+            continue;
+        }
+        if let Err(failure) = require_cargo_markers(std::slice::from_ref(covering)) {
+            if saw_marker.is_none() {
+                saw_marker = Some(failure);
+            }
+            continue;
+        }
+        cleanable.push(covering.clone());
+        fresh_bytes = fresh_bytes.saturating_add(stats.bytes);
+        if let Some(t) = stats.newest {
+            newest_activity = Some(newest_activity.map_or(t, |old| old.max(t)));
+        }
+    }
+    if cleanable.is_empty() && !unit.covering.is_empty() {
+        return Err(saw_active.or(saw_marker).unwrap_or_else(|| {
+            ProofFailure::new(
+                CleanupReasonCode::SkippedSafety,
+                "no covering root was cleanable; cleanup deferred",
+            )
+        }));
+    }
+    counters.proof_output_sizing_nanos = counters
+        .proof_output_sizing_nanos
+        .saturating_add(crate::domain::elapsed_nanos(sizing_start.elapsed()));
+    Ok((cleanable, fresh_bytes, newest_activity))
+}
+
+fn verify_fresh_co_owner_safety(
+    unit: &workspace::CleanupUnit,
+    fresh_universe: &[ResolvedWorkspace],
+    recency_seconds: u64,
+) -> Result<(), ProofFailure> {
     // 8. Another discovered workspace may share the artifact directory. That
     // is cleanable when every such workspace is idle. An active co-owner, or
     // one whose sources cannot be statted, keeps the directory. A co-owner's
@@ -4756,12 +5120,12 @@ fn final_cleanup_proof_roots(
             )
         })?;
     let mut co_owner_outputs: Vec<PathBuf> = Vec::new();
-    for other in &fresh_universe {
+    for other in fresh_universe {
         for root in [&other.output.target, &other.output.build] {
             co_owner_outputs.extend(provable_output_paths(root));
         }
     }
-    for other in &fresh_universe {
+    for other in fresh_universe {
         if other.id == unit.id {
             continue;
         }
@@ -4822,6 +5186,46 @@ fn final_cleanup_proof_roots(
             }
         }
     }
+
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn final_cleanup_proof_roots(
+    unit: &workspace::CleanupUnit,
+    universe: &[ResolvedWorkspace],
+    clean_roots: &[PathBuf],
+    allowed_output_roots: &[PathBuf],
+    runner: &dyn CleanupRunner,
+    recency_seconds: u64,
+    hoisted: &ProofUniverse,
+    counters: &mut ScanCounters,
+    refresh_candidate: bool,
+) -> Result<ExecutionProof, ProofFailure> {
+    // 1. Unit-wide gate (defensive: the caller gates before dispatch, and the
+    // final proof must be the single authority consumed by any spawn).
+    // The skip code is derived from the unit itself (`unit_skip_code`), not
+    // from the message text: parsing the detail would let a prose edit
+    // silently change the machine contract. Infrastructure errors stay
+    // distinguishable here (`SkippedSafety`, never `SkippedUnauthorized`);
+    // the engine maps them to a scope block via the typed
+    // `authorization_infrastructure` flag.
+    if let Err(reason) = unit_block_reason_roots(unit, clean_roots, allowed_output_roots) {
+        return Err(match reason {
+            BlockReason::AuthorizationInfrastructure(detail) => {
+                ProofFailure::authorization_infrastructure(detail)
+            }
+            BlockReason::Unit(detail) => ProofFailure::new(unit_skip_code(unit), detail),
+        });
+    }
+    let fresh_universe =
+        refresh_candidate_proof_universe(unit, runner, hoisted, counters, refresh_candidate)?;
+    let FreshProofComparison {
+        fresh_groups,
+        fresh_ws,
+        proof_ownership,
+    } = compare_fresh_proof_universe(unit, universe, &fresh_universe)?;
+    verify_fresh_co_owner_safety(unit, &fresh_universe, recency_seconds)?;
     // 9. The cleaned region must not be nested inside a package directory.
     // The classification refuses such a group, because `cargo clean` removes
     // whatever is under the root it is given and a root inside another
@@ -4919,78 +5323,8 @@ fn final_cleanup_proof_roots(
     counters.proof_source_activity_nanos = counters
         .proof_source_activity_nanos
         .saturating_add(crate::domain::elapsed_nanos(activity_start.elapsed()));
-    let sizing_start = std::time::Instant::now();
-    let mut fresh_bytes = 0u64;
-    // Each covering root is its own `cargo clean`. A member or nested package
-    // `target/` that is too recent, or whose cache marker is present but
-    // invalid, must not defer the workspace target beside it. A missing
-    // marker does not defer: Cargo refuses `cargo clean --target-dir` in that
-    // case and accepts the same directory when it is pinned with
-    // `CARGO_TARGET_DIR` and the flag is omitted. When nothing remains, the
-    // unit skips for the same reason a single-root proof used to: activity
-    // first, then an invalid marker.
-    let mut cleanable: Vec<PathBuf> = Vec::new();
-    let mut saw_active: Option<ProofFailure> = None;
-    let mut saw_marker: Option<ProofFailure> = None;
-    for covering in &unit.covering {
-        let stats = traverse::measure_single_target(covering);
-        if stats.uncertain {
-            return Err(ProofFailure::new(
-                CleanupReasonCode::SkippedUncertain,
-                "revalidation output measurement uncertain",
-            ));
-        }
-        // The cleaned region must hold build output only. `cargo clean`
-        // removes whatever is under the root it is given, so a package
-        // directory inside the region would take its checked-in sources with
-        // it. The classification refuses such a group; this re-proves it
-        // against the filesystem at the moment of the spawn.
-        if let Some(package_dir) = &stats.package_dir {
-            return Err(ProofFailure::new(
-                CleanupReasonCode::SkippedSafety,
-                format!(
-                    "ownership could not be re-proven: the cleaned output {} holds the package directory {}, not only build output",
-                    covering.display(),
-                    package_dir.display()
-                ),
-            ));
-        }
-        // The cutoff is `start - recency` with an *unsigned* recency, so
-        // `cutoff <= start` and "modified since the scan began" is already
-        // inside "modified since the cutoff". The second disjunct was
-        // subsumed by the first and could never change the verdict.
-        if stats.newest.is_some_and(|t| t >= cutoff) {
-            if saw_active.is_none() {
-                saw_active = Some(ProofFailure::new(
-                    CleanupReasonCode::SkippedActive,
-                    "workspace changed before cleanup; skipped: output became active",
-                ));
-            }
-            continue;
-        }
-        if let Err(failure) = require_cargo_markers(std::slice::from_ref(covering)) {
-            if saw_marker.is_none() {
-                saw_marker = Some(failure);
-            }
-            continue;
-        }
-        cleanable.push(covering.clone());
-        fresh_bytes = fresh_bytes.saturating_add(stats.bytes);
-        if let Some(t) = stats.newest {
-            newest_activity = Some(newest_activity.map_or(t, |old| old.max(t)));
-        }
-    }
-    if cleanable.is_empty() && !unit.covering.is_empty() {
-        return Err(saw_active.or(saw_marker).unwrap_or_else(|| {
-            ProofFailure::new(
-                CleanupReasonCode::SkippedSafety,
-                "no covering root was cleanable; cleanup deferred",
-            )
-        }));
-    }
-    counters.proof_output_sizing_nanos = counters
-        .proof_output_sizing_nanos
-        .saturating_add(crate::domain::elapsed_nanos(sizing_start.elapsed()));
+    let (cleanable, fresh_bytes, newest_activity) =
+        revalidate_output_measurement(unit, cutoff, newest_activity, counters)?;
     // 13. Frozen-environment capability validation from the fresh OutputSet.
     let target = fresh_ws
         .output
