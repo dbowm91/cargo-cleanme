@@ -119,6 +119,36 @@ fn update_nothing_to_do_log_line(current: &str, published: &str, dry_run: bool) 
     )
 }
 
+/// The JSON document for an update that had nothing to do.
+///
+/// Two outcomes reach this: "already current" and "newer than
+/// published". They are different facts, but the machine contract for
+/// both is `changed: false`, and a field added to one and not the other
+/// forks that contract silently.
+fn update_nothing_to_do_json(current: &str, published: &str, dry_run: bool) -> serde_json::Value {
+    let target = cargo_cleanme::update::host_target().unwrap_or("unknown");
+    let asset = cargo_cleanme::update::asset_for_target(target).unwrap_or("");
+    let provenance = std::env::current_exe()
+        .ok()
+        .map(|exe| cargo_cleanme::update::classify_provenance(&exe).code())
+        .unwrap_or("unprovable_ownership");
+    serde_json::json!({
+        "schema_version": 1,
+        "cargo_cleanme_version": env!("CARGO_PKG_VERSION"),
+        "operation": "update",
+        "dry_run": dry_run,
+        "result": {
+            "from_version": current,
+            "to_version": published,
+            "target": target,
+            "asset": asset,
+            "tag": format!("v{published}"),
+            "provenance": provenance,
+            "changed": false,
+        }
+    })
+}
+
 fn run_update(dry_run: bool, format: OutputFormat) -> Result<i32, AppError> {
     let plan = match cargo_cleanme::update::update(dry_run) {
         Ok(plan) => plan,
@@ -130,27 +160,7 @@ fn run_update(dry_run: bool, format: OutputFormat) -> Result<i32, AppError> {
         // variant the version comparison produced.
         Err(cargo_cleanme::update::UpdateError::AlreadyCurrent { current, published }) => {
             if format == OutputFormat::Json {
-                let target = cargo_cleanme::update::host_target().unwrap_or("unknown");
-                let asset = cargo_cleanme::update::asset_for_target(target).unwrap_or("");
-                let provenance = std::env::current_exe()
-                    .ok()
-                    .map(|exe| cargo_cleanme::update::classify_provenance(&exe).code())
-                    .unwrap_or("unprovable_ownership");
-                let document = serde_json::json!({
-                    "schema_version": 1,
-                    "cargo_cleanme_version": env!("CARGO_PKG_VERSION"),
-                    "operation": "update",
-                    "dry_run": dry_run,
-                    "result": {
-                        "from_version": current,
-                        "to_version": published,
-                        "target": target,
-                        "asset": asset,
-                        "tag": format!("v{published}"),
-                        "provenance": provenance,
-                        "changed": false,
-                    }
-                });
+                let document = update_nothing_to_do_json(&current, &published, dry_run);
                 println!("{document}");
             } else if format == OutputFormat::Log {
                 println!(
@@ -166,27 +176,7 @@ fn run_update(dry_run: bool, format: OutputFormat) -> Result<i32, AppError> {
         }
         Err(cargo_cleanme::update::UpdateError::NewerThanPublished { current, published }) => {
             if format == OutputFormat::Json {
-                let target = cargo_cleanme::update::host_target().unwrap_or("unknown");
-                let asset = cargo_cleanme::update::asset_for_target(target).unwrap_or("");
-                let provenance = std::env::current_exe()
-                    .ok()
-                    .map(|exe| cargo_cleanme::update::classify_provenance(&exe).code())
-                    .unwrap_or("unprovable_ownership");
-                let document = serde_json::json!({
-                    "schema_version": 1,
-                    "cargo_cleanme_version": env!("CARGO_PKG_VERSION"),
-                    "operation": "update",
-                    "dry_run": dry_run,
-                    "result": {
-                        "from_version": current,
-                        "to_version": published,
-                        "target": target,
-                        "asset": asset,
-                        "tag": format!("v{published}"),
-                        "provenance": provenance,
-                        "changed": false,
-                    }
-                });
+                let document = update_nothing_to_do_json(&current, &published, dry_run);
                 println!("{document}");
             } else if format == OutputFormat::Log {
                 println!(
@@ -261,7 +251,7 @@ fn run_config(
             if log {
                 println!("{}", cargo_cleanme::output::log::config("path"));
             } else {
-                println!("{}", sanitize_path_text(&path.display().to_string()));
+                println!("{}", sanitize_path(path));
             }
         }
         ConfigCommand::Show => {
@@ -297,7 +287,7 @@ fn run_config(
                 } else {
                     eprintln!(
                         "cargo-cleanme: editor exited with {status}; config was not reverted: {}",
-                        sanitize_path_text(&path.display().to_string())
+                        sanitize_path(path)
                     );
                 }
                 // The exit contract is 0/1/2: an editor's arbitrary status
@@ -309,19 +299,19 @@ fn run_config(
                 // deleted config would silently reset every policy.
                 return Err(AppError::Config(format!(
                     "editor removed the config file {}; refusing to treat that as an edit to defaults",
-                    sanitize_path_text(&path.display().to_string())
+                    sanitize_path(path)
                 )));
             }
             config::load(path).map_err(|e| {
                 AppError::Config(format!(
                     "edited config {} is invalid: {e}",
-                    sanitize_path_text(&path.display().to_string())
+                    sanitize_path(path)
                 ))
             })?;
             if log {
                 println!("{}", cargo_cleanme::output::log::config("edit"));
             } else {
-                println!("edited {}", sanitize_path_text(&path.display().to_string()));
+                println!("edited {}", sanitize_path(path));
             }
         }
     }
@@ -362,6 +352,27 @@ struct ResolvedCleanup {
     /// True when `--full` found no learned roots: nudge the operator toward
     /// `cargo cleanme scan` instead of looking like a silent no-op.
     needs_scan_nudge: bool,
+}
+
+/// An explicit scope: the roots the operator named, and nothing else.
+///
+/// The three explicit arms differ only in the roots they admit and in the
+/// state generation they carry. Every other field is the same: an
+/// explicit scope never omits an automatic root, never blocks on one, and
+/// never nags about a scan.
+fn resolved_explicit(roots: Vec<std::path::PathBuf>, generation: Option<u64>) -> ResolvedCleanup {
+    ResolvedCleanup {
+        roots,
+        scope_label: "explicit",
+        state_generation: generation,
+        omitted_diagnostics: Vec::new(),
+        omitted: Vec::new(),
+        blocked: None,
+        unproven_roots: Vec::new(),
+        verification_elapsed: None,
+        automatic: false,
+        needs_scan_nudge: false,
+    }
 }
 
 /// The **static** preconditions of an interactive run.
@@ -538,6 +549,41 @@ fn build_policy(
     }
 }
 
+/// A report that says nothing was cleaned.
+///
+/// Every report this binary builds outside the engine is a report with no
+/// results: the scope was blocked, there was nothing to clean, or the
+/// roots turned out to be empty. The fields that differ between those are
+/// the scope, the diagnostics, the policy, the selector and the mode; the
+/// rest are the same in all of them, and spelling them out at every site
+/// is how one of them drifts.
+fn empty_clean_report(
+    mode: cargo_cleanme::cleanup::CleanMode,
+    diagnostics: usize,
+    scope_blocked: Option<cargo_cleanme::cleanup::ScopeBlock>,
+    selected_roots: Vec<std::path::PathBuf>,
+    effective_policy: Option<cargo_cleanme::cleanup::CleanupPolicy>,
+    selector: Option<cargo_cleanme::cleanup::CleanupSelector>,
+) -> cargo_cleanme::cleanup::CleanReport {
+    cargo_cleanme::cleanup::CleanReport {
+        results: Vec::new(),
+        diagnostics,
+        failed: 0,
+        mode,
+        counters: Default::default(),
+        scope_blocked,
+        unresolved_ownership: Vec::new(),
+        out_of_scope_unresolved: 0,
+        selected_roots,
+        discovered_manifests: 0,
+        resolved_workspaces: 0,
+        units_considered: 0,
+        effective_policy,
+        selector,
+        roots_blocked: 0,
+    }
+}
+
 fn emit_omitted_and_unproven_notes(resolved: &ResolvedCleanup, options: RunOptions) {
     // Bounded, deterministic stderr notes for safely omitted automatic roots.
     // Human mode may name paths; log mode carries only the count in its one
@@ -555,7 +601,7 @@ fn emit_omitted_and_unproven_notes(resolved: &ResolvedCleanup, options: RunOptio
         for unproven in &resolved.unproven_roots {
             eprintln!(
                 "cargo-cleanme: learned root {} was skipped: {}",
-                sanitize_path_text(&unproven.root.display().to_string()),
+                sanitize_path(&unproven.root),
                 unproven.detail
             );
         }
@@ -582,27 +628,18 @@ fn emit_blocked_or_empty(
         // omission could conceal an expected scan tree, so nothing is
         // traversed and no Cargo process runs in any mode. This is a typed
         // whole-scope block (exit 1), never a fatal usage error.
-        let report = cargo_cleanme::cleanup::CleanReport {
-            results: Vec::new(),
-            // `diagnostics` counts *filesystem diagnostic notices* on every
-            // path. Here nothing was traversed, so the only notices are the
-            // omission ones — counted the way the stderr counts them, one per
-            // (reason, noun) group, so the JSON agrees with the stderr lines.
-            diagnostics: resolved.omitted_diagnostics.len(),
-            failed: 0,
+        // `diagnostics` counts *filesystem diagnostic notices* on every
+        // path. Here nothing was traversed, so the only notices are the
+        // omission ones — counted the way the stderr counts them, one per
+        // (reason, noun) group, so the JSON agrees with the stderr lines.
+        let report = empty_clean_report(
             mode,
-            counters: Default::default(),
-            scope_blocked: Some(block),
-            unresolved_ownership: Vec::new(),
-            out_of_scope_unresolved: 0,
-            selected_roots: resolved.roots.clone(),
-            discovered_manifests: 0,
-            resolved_workspaces: 0,
-            units_considered: 0,
-            effective_policy: Some(policy),
+            resolved.omitted_diagnostics.len(),
+            Some(block),
+            resolved.roots.clone(),
+            Some(policy),
             selector,
-            roots_blocked: 0,
-        };
+        );
         emit_cleanup(&report, resolved, &resolved.roots, options, "")?;
         return Ok(BlockedOrEmptyDecision::Exit(1));
     }
@@ -614,23 +651,14 @@ fn emit_blocked_or_empty(
         // the blocked scope above and with the engine path: the omission
         // notices, counted the way the stderr counts them (one per group), so
         // the JSON agrees with the stderr lines.
-        let empty = cargo_cleanme::cleanup::CleanReport {
-            results: Vec::new(),
-            diagnostics: resolved.omitted_diagnostics.len(),
-            failed: 0,
+        let empty = empty_clean_report(
             mode,
-            counters: Default::default(),
-            scope_blocked: None,
-            unresolved_ownership: Vec::new(),
-            out_of_scope_unresolved: 0,
-            selected_roots: Vec::new(),
-            discovered_manifests: 0,
-            resolved_workspaces: 0,
-            units_considered: 0,
-            effective_policy: Some(policy),
+            resolved.omitted_diagnostics.len(),
+            None,
+            Vec::new(),
+            Some(policy),
             selector,
-            roots_blocked: 0,
-        };
+        );
         let empty_note = if resolved.needs_scan_nudge {
             FULL_COLD_START_NOTE
         } else {
@@ -730,34 +758,35 @@ fn resolve_candidate_selection(
     mode: cargo_cleanme::cleanup::CleanMode,
     options: RunOptions,
 ) -> Result<SelectionOutcome, AppError> {
-    if !request.interactive {
-        // The coverage exclusion is applied to the declared selection,
-        // so it can only ever remove candidates. The discovery universe stays
-        // whole: a shared output between a proven root and an unproven one
-        // stays `Shared`.
-        let declared = request.selection.resolved()?;
-        return Ok(SelectionOutcome::Chosen(
-            declared.excluding(resolved.unproven_roots.clone()),
-        ));
+    if request.interactive {
+        // The static preconditions are re-checked here, for the same reason the
+        // listing itself is: this function must stay safe on its own. `run_cleanup`
+        // already ran them *before* the scope resolution, so the refusal costs no
+        // Cargo spawn.
+        check_interactive_preconditions(request, &options)?;
     }
-    // The static preconditions are re-checked here, for the same reason the
-    // listing itself is: this function must stay safe on its own. `run_cleanup`
-    // already ran them *before* the scope resolution, so the refusal costs no
-    // Cargo spawn.
-    check_interactive_preconditions(request, &options)?;
-    // Progress bars would fight the repainting list, so the listing runs
-    // silent. It is a read-only resolution: `cargo metadata` only.
-    let silent = cargo_cleanme::progress::IndicatifRenderer::new(true, options.verbose);
-    // The working directory anchors selection, not discovery.
-    // Resolve the declared selection first so `-i` on a maintenance scope
-    // offers only anchor-matching units. The proof universe stays wide —
-    // `resolved.roots` still carry the full Routine set — so shared output
-    // stays `Shared`. A bounded `ROOT`/`--full` resolve to `All` and stay
-    // unfiltered because their roots already bound them.
+    // The declared selection, narrowed by the coverage exclusion. The exclusion
+    // is a filter *on top of* the declared selection, so it can only ever
+    // remove candidates. The discovery universe stays whole: a shared output
+    // between a proven root and an unproven one stays `Shared`. Both arms of
+    // this function computed the same value; it is one value, and the
+    // interactive precondition still runs before it.
     let anchor = request
         .selection
         .resolved()?
         .excluding(resolved.unproven_roots.clone());
+    if !request.interactive {
+        return Ok(SelectionOutcome::Chosen(anchor));
+    }
+    // Progress bars would fight the repainting list, so the listing runs
+    // silent. It is a read-only resolution: `cargo metadata` only.
+    let silent = cargo_cleanme::progress::IndicatifRenderer::new(true, options.verbose);
+    // The working directory anchors selection, not discovery. The declared
+    // selection was resolved above, so `-i` on a maintenance scope offers
+    // only anchor-matching units. The proof universe stays wide —
+    // `resolved.roots` still carry the full Routine set — so shared output
+    // stays `Shared`. A bounded `ROOT`/`--full` resolve to `All` and stay
+    // unfiltered because their roots already bound them.
     let listing = cargo_cleanme::cleanup::list_cleanup_candidates(
         &resolved.roots,
         config.scan.recency_seconds,
@@ -859,49 +888,31 @@ fn run_engine_guarded(
                     let admitted = collapse_roots(reclassified.admitted);
                     if admitted.is_empty() {
                         let diagnostics = omission_notices;
-                        return Ok(cargo_cleanme::cleanup::CleanReport {
-                            results: Vec::new(),
-                            diagnostics,
-                            failed: 0,
+                        return Ok(empty_clean_report(
                             mode,
-                            counters: Default::default(),
-                            scope_blocked: None,
-                            unresolved_ownership: Vec::new(),
-                            out_of_scope_unresolved: 0,
-                            selected_roots: Vec::new(),
-                            discovered_manifests: 0,
-                            resolved_workspaces: 0,
-                            units_considered: 0,
-                            effective_policy: Some(policy.clone()),
-                            selector: selector.clone(),
-                            roots_blocked: 0,
-                        });
+                            diagnostics,
+                            None,
+                            Vec::new(),
+                            Some(policy.clone()),
+                            selector.clone(),
+                        ));
                     }
                     let rebuilt = cargo_cleanme::cleanup::AdmissionPremise { omitted };
                     attempt(&admitted, Some(rebuilt))
                 }
-                _ => Ok(cargo_cleanme::cleanup::CleanReport {
-                    results: Vec::new(),
-                    diagnostics: resolved.omitted_diagnostics.len(),
-                    failed: 0,
+                _ => Ok(empty_clean_report(
                     mode,
-                    counters: Default::default(),
-                    scope_blocked: Some(cargo_cleanme::cleanup::ScopeBlock::new(
+                    resolved.omitted_diagnostics.len(),
+                    Some(cargo_cleanme::cleanup::ScopeBlock::new(
                         cargo_cleanme::cleanup::ScopeBlockReason::IncompleteDiscovery,
                         format!(
                             "cleanup root {path} became invalid during admission ({reason}); no cleanup commands were run"
                         ),
                     )),
-                    unresolved_ownership: Vec::new(),
-                    out_of_scope_unresolved: 0,
-                    selected_roots: resolved.roots.clone(),
-                    discovered_manifests: 0,
-                    resolved_workspaces: 0,
-                    units_considered: 0,
-                    effective_policy: Some(policy.clone()),
-                    selector: selector.clone(),
-                    roots_blocked: 0,
-                }),
+                    resolved.roots.clone(),
+                    Some(policy.clone()),
+                    selector.clone(),
+                )),
             }
         }
         Err(e) => Err(e),
@@ -923,10 +934,7 @@ fn zero_proven_block(
     if unproven.is_empty() {
         return None;
     }
-    let mut paths: Vec<String> = unproven
-        .iter()
-        .map(|u| sanitize_path_text(&u.root.display().to_string()))
-        .collect();
+    let mut paths: Vec<String> = unproven.iter().map(|u| sanitize_path(&u.root)).collect();
     paths.sort();
     Some(cargo_cleanme::cleanup::ScopeBlock::new(
         cargo_cleanme::cleanup::ScopeBlockReason::OwnershipUnproven,
@@ -1126,18 +1134,7 @@ fn resolve_cleanup_roots(
                 absolute,
                 cargo_cleanme::policy::RootProvenance::Explicit,
             )])?;
-            Ok(ResolvedCleanup {
-                roots: collapse_roots(classified.admitted),
-                scope_label: "explicit",
-                state_generation: None,
-                omitted_diagnostics: Vec::new(),
-                omitted: Vec::new(),
-                blocked: None,
-                unproven_roots: Vec::new(),
-                verification_elapsed: None,
-                automatic: false,
-                needs_scan_nudge: false,
-            })
+            Ok(resolved_explicit(collapse_roots(classified.admitted), None))
         }
         CleanupScope::Full => resolve_full_from_learned(config, options),
         // Bare maintenance and `clean` with no scope selector land here and use
@@ -1161,23 +1158,15 @@ fn resolve_cleanup_roots(
                         root,
                         cargo_cleanme::policy::RootProvenance::Explicit,
                     )])?;
-                    Ok(ResolvedCleanup {
-                        roots: collapse_roots(classified.admitted),
-                        scope_label: "explicit",
-                        state_generation: match cargo_cleanme::discovery_state::load_default() {
+                    Ok(resolved_explicit(
+                        collapse_roots(classified.admitted),
+                        match cargo_cleanme::discovery_state::load_default() {
                             cargo_cleanme::discovery_state::StateLoad::Loaded(state) => {
                                 state.last_full_at
                             }
                             _ => None,
                         },
-                        omitted_diagnostics: Vec::new(),
-                        omitted: Vec::new(),
-                        blocked: None,
-                        unproven_roots: Vec::new(),
-                        verification_elapsed: None,
-                        automatic: false,
-                        needs_scan_nudge: false,
-                    })
+                    ))
                 }
                 ScanScope::ExplicitRoots(roots) => {
                     let entries = roots
@@ -1185,18 +1174,7 @@ fn resolve_cleanup_roots(
                         .map(|r| (r, cargo_cleanme::policy::RootProvenance::Explicit))
                         .collect();
                     let classified = cargo_cleanme::policy::classify_cleanup_roots(entries)?;
-                    Ok(ResolvedCleanup {
-                        roots: collapse_roots(classified.admitted),
-                        scope_label: "explicit",
-                        state_generation: None,
-                        omitted_diagnostics: Vec::new(),
-                        omitted: Vec::new(),
-                        blocked: None,
-                        unproven_roots: Vec::new(),
-                        verification_elapsed: None,
-                        automatic: false,
-                        needs_scan_nudge: false,
-                    })
+                    Ok(resolved_explicit(collapse_roots(classified.admitted), None))
                 }
                 ScanScope::Routine(_) => {
                     // Cleanup admission classifies the raw candidates —
@@ -1345,11 +1323,27 @@ fn canonicalize_cached(
 /// selection surfaces use — and the bound is applied to the *escaped* text,
 /// so a path of control characters cannot push the visible text past the
 /// bound by rendering shorter than it is.
+/// The number of characters a sanitized path is bounded to.
+///
+/// The bound is applied to the *escaped* text, so a path of control
+/// characters cannot push the visible text past the bound by rendering
+/// shorter than it is.
+const SANITIZED_PATH_CHARS: usize = 200;
+
 fn sanitize_path_text(path: &str) -> String {
     cargo_cleanme::report::escape_path_text(path)
         .chars()
-        .take(200)
+        .take(SANITIZED_PATH_CHARS)
         .collect()
+}
+
+/// A path rendered for a human-readable report.
+///
+/// The one place a path becomes report text: the escaping and the bound
+/// are applied once, and every call site says `sanitize_path(path)`
+/// instead of spelling the conversion out.
+fn sanitize_path(path: &std::path::Path) -> String {
+    sanitize_path_text(&path.display().to_string())
 }
 
 /// Admit one automatic (Routine/Full) candidate set: classify by provenance
@@ -1394,12 +1388,7 @@ fn admit_automatic(
         let mut entries: Vec<(String, String)> = classified
             .blocked
             .iter()
-            .map(|b| {
-                (
-                    sanitize_path_text(&b.path.display().to_string()),
-                    b.reason.clone(),
-                )
-            })
+            .map(|b| (sanitize_path(&b.path), b.reason.clone()))
             .collect();
         entries.sort();
         let examples: Vec<String> = entries
@@ -1477,7 +1466,7 @@ fn emit_cleanup(
                 "combined roots {}\n{}",
                 roots
                     .iter()
-                    .map(|r| sanitize_path_text(&r.display().to_string()))
+                    .map(|r| sanitize_path(r))
                     .collect::<Vec<_>>()
                     .join(", "),
                 report.render(&human)
@@ -1612,10 +1601,7 @@ fn note_absent_learned_roots(gone: &[std::path::PathBuf], notices: &mut Vec<Stri
     if gone.is_empty() {
         return;
     }
-    let mut paths: Vec<String> = gone
-        .iter()
-        .map(|path| sanitize_path_text(&path.display().to_string()))
-        .collect();
+    let mut paths: Vec<String> = gone.iter().map(|path| sanitize_path(path)).collect();
     paths.sort();
     let extra = paths.len().saturating_sub(3);
     let shown = paths.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
@@ -2066,9 +2052,7 @@ fn run_scan(
                 if group.1.len() < 3
                     && let Some(path) = &diagnostic.path
                 {
-                    group
-                        .1
-                        .push(sanitize_path_text(&path.display().to_string()));
+                    group.1.push(sanitize_path(path));
                 }
             }
             for (cause, (count, paths)) in cargo_groups.iter().take(8) {
@@ -2100,7 +2084,7 @@ fn run_scan(
                     diagnostic
                         .path
                         .as_ref()
-                        .map(|p| format!(" ({})", sanitize_path_text(&p.display().to_string())))
+                        .map(|p| format!(" ({})", sanitize_path(p)))
                         .unwrap_or_default()
                 );
             }
@@ -2153,27 +2137,11 @@ mod tests {
         CleanMode, CleanOutcome, CleanReport, CleanResult, CleanupReasonCode, ScopeBlock,
         ScopeBlockReason,
     };
-    use cargo_cleanme::domain::{OutputOwnershipClass, ScanCounters};
+    use cargo_cleanme::domain::OutputOwnershipClass;
 
     /// A report that says nothing at all.
     fn empty_report() -> CleanReport {
-        CleanReport {
-            results: Vec::new(),
-            diagnostics: 0,
-            failed: 0,
-            mode: CleanMode::Execute,
-            counters: ScanCounters::default(),
-            scope_blocked: None,
-            unresolved_ownership: Vec::new(),
-            out_of_scope_unresolved: 0,
-            selected_roots: Vec::new(),
-            discovered_manifests: 0,
-            resolved_workspaces: 0,
-            units_considered: 0,
-            effective_policy: None,
-            selector: None,
-            roots_blocked: 0,
-        }
+        empty_clean_report(CleanMode::Execute, 0, None, Vec::new(), None, None)
     }
 
     /// `--full` always measures each learned root: there is no platform walk

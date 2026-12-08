@@ -87,6 +87,17 @@ impl ConfigPathResolver {
         Ok(d.config_dir().join("config.toml"))
     }
 }
+fn validate_globs<'a>(
+    patterns: impl IntoIterator<Item = &'a String>,
+    what: &str,
+) -> Result<(), AppError> {
+    for pattern in patterns {
+        globset::Glob::new(pattern)
+            .map_err(|e| AppError::Config(format!("invalid {what} glob {pattern:?}: {e}")))?;
+    }
+    Ok(())
+}
+
 pub fn load(path: &Path) -> Result<Config, AppError> {
     let mut c = if path.exists() {
         let s = fs::read_to_string(path)
@@ -134,21 +145,15 @@ pub fn load(path: &Path) -> Result<Config, AppError> {
     }
     // Every pattern the scanner and the cleaner compile is validated here, so
     // `config edit` fails exactly as loudly as the next scan/clean would.
-    for pattern in c
-        .cleanup
-        .policy
-        .include
-        .iter()
-        .chain(&c.cleanup.policy.exclude)
-    {
-        globset::Glob::new(pattern).map_err(|e| {
-            AppError::Config(format!("invalid cleanup policy glob {pattern:?}: {e}"))
-        })?;
-    }
-    for pattern in &c.scan.ignore {
-        globset::Glob::new(pattern)
-            .map_err(|e| AppError::Config(format!("invalid scan.ignore glob {pattern:?}: {e}")))?;
-    }
+    validate_globs(
+        c.cleanup
+            .policy
+            .include
+            .iter()
+            .chain(&c.cleanup.policy.exclude),
+        "cleanup policy",
+    )?;
+    validate_globs(&c.scan.ignore, "scan.ignore")?;
     // Patterns are matched against canonicalized paths, so a pattern spelled the
     // way the user's own shell shows it (`/tmp/...` where `/tmp` is a symlink)
     // would silently match nothing. Canonicalize each pattern's literal prefix.
@@ -165,10 +170,8 @@ pub fn load(path: &Path) -> Result<Config, AppError> {
         .unignore
         .iter()
         .map(|p| {
-            PathBuf::from(canonical_pattern_prefix(
-                &p.to_string_lossy(),
-                PatternKind::Literal,
-            ))
+            let spelling = lossy_path_text(p);
+            PathBuf::from(canonical_pattern_prefix(&spelling, PatternKind::Literal))
         })
         .collect();
     c.cleanup.policy.include = canonical_policy_patterns(&c.cleanup.policy.include);
@@ -179,21 +182,15 @@ pub fn load(path: &Path) -> Result<Config, AppError> {
     // turning a good pattern into an uncompilable one (or, worse, a different
     // one). No authorization depends on this list: `ignore`/`include`/`exclude`
     // filter discovery and policy, never ownership.
-    for pattern in &c.scan.ignore {
-        globset::Glob::new(pattern)
-            .map_err(|e| AppError::Config(format!("invalid scan.ignore glob {pattern:?}: {e}")))?;
-    }
-    for pattern in c
-        .cleanup
-        .policy
-        .include
-        .iter()
-        .chain(&c.cleanup.policy.exclude)
-    {
-        globset::Glob::new(pattern).map_err(|e| {
-            AppError::Config(format!("invalid cleanup policy glob {pattern:?}: {e}"))
-        })?;
-    }
+    validate_globs(&c.scan.ignore, "scan.ignore")?;
+    validate_globs(
+        c.cleanup
+            .policy
+            .include
+            .iter()
+            .chain(&c.cleanup.policy.exclude),
+        "cleanup policy",
+    )?;
     Ok(c)
 }
 
@@ -223,7 +220,12 @@ enum PatternKind {
 /// one of the rejected characters. The separator was never the problem; it was
 /// only the reason the rewrite could not run.
 fn glob_spelling(path: &Path) -> String {
-    glob_spelling_with(&path.to_string_lossy(), std::path::MAIN_SEPARATOR)
+    let spelling = lossy_path_text(path);
+    glob_spelling_with(&spelling, std::path::MAIN_SEPARATOR)
+}
+
+fn lossy_path_text(path: &Path) -> Cow<'_, str> {
+    path.to_string_lossy()
 }
 
 /// [`glob_spelling`] for a spelling whose separators are known.
@@ -375,7 +377,7 @@ fn canonical_pattern_prefix(pattern: &str, kind: PatternKind) -> String {
     let separators = &prefix[bare.len()..];
     match fs::canonicalize(bare) {
         Ok(canonical) => {
-            let native = canonical.to_string_lossy();
+            let native = lossy_path_text(&canonical);
             if native == bare {
                 pattern.to_owned()
             } else {

@@ -379,17 +379,18 @@ pub fn reconcile_full(
             learned.push(old.clone());
         }
     }
+    next.learned_roots = collapse_learned_roots(learned);
+    Reconciliation::Publish(next)
+}
+
+fn collapse_learned_roots(mut learned: Vec<LearnedRoot>) -> Vec<LearnedRoot> {
     learned.sort_by(|a, b| a.path.cmp(&b.path));
-    // Collapse by nearest already-represented ancestor. `learned` is sorted, and
-    // a parent always sorts before its children, so every possible parent has
-    // been seen when its child is reached (L5/O2).
+    // A parent sorts before its children, so every possible parent has been
+    // seen when its child is reached. Starting at the root itself also folds
+    // exact duplicates.
     let mut collapsed: Vec<LearnedRoot> = Vec::new();
     let mut representative: HashMap<PathBuf, usize> = HashMap::new();
     for root in learned {
-        // The walk starts at the root itself, not at its parent, so an exact
-        // duplicate folds too. A workspace with N members contributes N
-        // observations that all resolve to one root, and the parent-only walk
-        // folded nesting while publishing the identical path N times.
         let mut cursor = Some(root.path.as_path());
         let parent = loop {
             let Some(candidate) = cursor else { break None };
@@ -410,8 +411,7 @@ pub fn reconcile_full(
             }
         }
     }
-    next.learned_roots = collapsed;
-    Reconciliation::Publish(next)
+    collapsed
 }
 
 /// Fold a bounded `scan ROOT` into the global learned list.
@@ -509,31 +509,7 @@ pub fn reconcile_scoped(
         });
     }
 
-    learned.sort_by(|a, b| a.path.cmp(&b.path));
-    let mut collapsed: Vec<LearnedRoot> = Vec::new();
-    let mut representative: HashMap<PathBuf, usize> = HashMap::new();
-    for root in learned {
-        let mut cursor = Some(root.path.as_path());
-        let parent = loop {
-            let Some(candidate) = cursor else { break None };
-            if let Some(&index) = representative.get(candidate) {
-                break Some(index);
-            }
-            cursor = candidate.parent();
-        };
-        match parent {
-            Some(index) => {
-                collapsed[index].last_project_seen_at = collapsed[index]
-                    .last_project_seen_at
-                    .max(root.last_project_seen_at);
-            }
-            None => {
-                representative.insert(root.path.clone(), collapsed.len());
-                collapsed.push(root);
-            }
-        }
-    }
-    next.learned_roots = collapsed;
+    next.learned_roots = collapse_learned_roots(learned);
     next
 }
 

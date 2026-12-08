@@ -228,11 +228,26 @@ fn classify_cleanup_roots_with_home(
     entries: CleanupCandidates,
     home: Option<&Path>,
 ) -> Result<ClassifiedRoots, AppError> {
+    fn root_is_symlink(meta: &fs::Metadata, path: &Path) -> bool {
+        meta.file_type().is_symlink() || path_is_symlink(path)
+    }
+
+    fn push_block(out: &mut ClassifiedRoots, path: &Path, reason: String) {
+        out.blocked.push(AutomaticBlock {
+            path: path.to_path_buf(),
+            reason,
+        });
+    }
+
+    fn push_omission(out: &mut ClassifiedRoots, omission: AutomaticOmission) {
+        out.omitted.push(omission);
+    }
+
     let mut out = ClassifiedRoots::default();
     for (path, provenance) in entries {
         match (fs::symlink_metadata(&path), provenance) {
             (Ok(meta), RootProvenance::Explicit) => {
-                if !meta.is_dir() || meta.file_type().is_symlink() || path_is_symlink(&path) {
+                if !meta.is_dir() || root_is_symlink(&meta, &path) {
                     return Err(AppError::InvalidRoot {
                         path: path.display().to_string(),
                         reason: "expected a real directory".into(),
@@ -243,30 +258,32 @@ fn classify_cleanup_roots_with_home(
             (Ok(meta), RootProvenance::Automatic) => {
                 // A trailing slash (`link/`) makes `symlink_metadata` follow
                 // the link, so the stripped spelling is judged too.
-                if meta.file_type().is_symlink() || path_is_symlink(&path) {
-                    out.blocked.push(AutomaticBlock {
-                        path: path.clone(),
-                        reason: format!(
+                if root_is_symlink(&meta, &path) {
+                    push_block(
+                        &mut out,
+                        &path,
+                        format!(
                             "automatic root {} is a symlink; refusing to follow or omit",
                             path.display()
                         ),
-                    });
+                    );
                 } else if meta.is_dir() {
                     if crate::discovery_state::automatic_root_is_maintainable(&path, home) {
                         out.admitted.push(path);
                     } else if let Err(error) = fs::read_dir(&path) {
-                        out.blocked.push(AutomaticBlock {
-                            path: path.clone(),
-                            reason: format!(
+                        push_block(
+                            &mut out,
+                            &path,
+                            format!(
                                 "cannot establish coverage of non-maintainable automatic root {}: {error}",
                                 path.display()
                             ),
-                        });
+                        );
                     } else {
-                        out.omitted.push(AutomaticOmission::NotMaintainable(path));
+                        push_omission(&mut out, AutomaticOmission::NotMaintainable(path));
                     }
                 } else {
-                    out.omitted.push(AutomaticOmission::NonDirectory(path));
+                    push_omission(&mut out, AutomaticOmission::NonDirectory(path));
                 }
             }
             (Ok(meta), RootProvenance::Operator) => {
@@ -275,19 +292,19 @@ fn classify_cleanup_roots_with_home(
                 // keeps the automatic root's handling: a symlink blocks the
                 // scope rather than being followed, and a non-directory root
                 // is omitted.
-                if meta.file_type().is_symlink() || path_is_symlink(&path) {
-                    out.blocked.push(AutomaticBlock {
-                        path: path.clone(),
-                        reason: format!(
+                if root_is_symlink(&meta, &path) {
+                    push_block(
+                        &mut out,
+                        &path,
+                        format!(
                             "operator root {} is a symlink; refusing to follow or omit",
                             path.display()
                         ),
-                    });
+                    );
                 } else if meta.is_dir() {
                     out.admitted.push(path);
                 } else {
-                    out.omitted
-                        .push(AutomaticOmission::OperatorNonDirectory(path));
+                    push_omission(&mut out, AutomaticOmission::OperatorNonDirectory(path));
                 }
             }
             (Err(e), RootProvenance::Explicit) => {
@@ -300,7 +317,7 @@ fn classify_cleanup_roots_with_home(
                 if e.kind() == std::io::ErrorKind::NotFound
                     && crate::discovery_state::automatic_root_is_maintainable(&path, home)
                 {
-                    out.omitted.push(AutomaticOmission::NotFound(path));
+                    push_omission(&mut out, AutomaticOmission::NotFound(path));
                 } else if e.kind() == std::io::ErrorKind::NotFound {
                     // Typed provenance before availability. A missing
                     // path at a known-transient origin (deleted Codex
@@ -310,20 +327,22 @@ fn classify_cleanup_roots_with_home(
                     // symlinks never reach this arm (`symlink_metadata`
                     // succeeds for them, including broken links), and every
                     // other failure still blocks below.
-                    out.omitted.push(AutomaticOmission::NotMaintainable(path));
+                    push_omission(&mut out, AutomaticOmission::NotMaintainable(path));
                 } else if e.kind() == std::io::ErrorKind::PermissionDenied {
-                    out.blocked.push(AutomaticBlock {
-                        path: path.clone(),
-                        reason: format!("cannot access automatic root {}: {e}", path.display()),
-                    });
+                    push_block(
+                        &mut out,
+                        &path,
+                        format!("cannot access automatic root {}: {e}", path.display()),
+                    );
                 } else {
-                    out.blocked.push(AutomaticBlock {
-                        path: path.clone(),
-                        reason: format!(
+                    push_block(
+                        &mut out,
+                        &path,
+                        format!(
                             "indeterminate filesystem state for automatic root {}: {e}",
                             path.display()
                         ),
-                    });
+                    );
                 }
             }
             (Err(e), RootProvenance::Operator) => {
@@ -332,21 +351,22 @@ fn classify_cleanup_roots_with_home(
                 // not a maintainability judgement. An indeterminate state
                 // still blocks: the scope cannot be reduced silently.
                 if e.kind() == std::io::ErrorKind::NotFound {
-                    out.omitted
-                        .push(AutomaticOmission::OperatorUnavailable(path));
+                    push_omission(&mut out, AutomaticOmission::OperatorUnavailable(path));
                 } else if e.kind() == std::io::ErrorKind::PermissionDenied {
-                    out.blocked.push(AutomaticBlock {
-                        path: path.clone(),
-                        reason: format!("cannot access operator root {}: {e}", path.display()),
-                    });
+                    push_block(
+                        &mut out,
+                        &path,
+                        format!("cannot access operator root {}: {e}", path.display()),
+                    );
                 } else {
-                    out.blocked.push(AutomaticBlock {
-                        path: path.clone(),
-                        reason: format!(
+                    push_block(
+                        &mut out,
+                        &path,
+                        format!(
                             "indeterminate filesystem state for operator root {}: {e}",
                             path.display()
                         ),
-                    });
+                    );
                 }
             }
         }

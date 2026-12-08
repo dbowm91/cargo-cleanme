@@ -33,6 +33,10 @@ impl Filters {
             unignore: unignore.to_vec(),
         })
     }
+    fn lossy_path_text(path: &Path) -> std::borrow::Cow<'_, str> {
+        path.to_string_lossy()
+    }
+
     /// Whether a user rule names this directory **itself**.
     ///
     /// This is the only place globs are matched, so it also pins the
@@ -44,7 +48,7 @@ impl Filters {
         if self.globs.is_empty() {
             return false;
         }
-        self.globs.is_match(p.to_string_lossy().as_ref())
+        self.globs.is_match(Self::lossy_path_text(p).as_ref())
     }
     /// Whether `p`, or any directory above it, is named directly by an ignore
     /// rule — that is, whether `p` carries excluded state rather than merely

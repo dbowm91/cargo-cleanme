@@ -143,6 +143,19 @@ pub enum OutputRootKind {
     Build,
 }
 
+impl OutputRootKind {
+    /// The wire label this kind carries in a diagnostic or a block reason.
+    ///
+    /// One label per kind, so every surface that names the output
+    /// directory says the same word for the same kind.
+    pub(crate) fn as_str(&self) -> &'static str {
+        match self {
+            OutputRootKind::Target => "target",
+            OutputRootKind::Build => "build",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OutputRoot {
     pub kind: OutputRootKind,
@@ -438,25 +451,29 @@ impl ScanCounters {
     /// Cargo subprocess calls: the universe is refreshed once per run and each
     /// candidate re-resolves its own workspace, so the number is a count of
     /// workspaces, not of processes.
+    pub(crate) fn merge_saturating(target: &mut u64, incoming: u64) {
+        *target = (*target).saturating_add(incoming);
+    }
+
     pub fn merge_proof(&mut self, proof: &ScanCounters) {
-        self.proof_cargo_locate_calls = self
-            .proof_cargo_locate_calls
-            .saturating_add(proof.cargo_locate_calls);
-        self.proof_cargo_metadata_calls = self
-            .proof_cargo_metadata_calls
-            .saturating_add(proof.cargo_metadata_calls);
-        self.proof_cargo_locate_nanos = self
-            .proof_cargo_locate_nanos
-            .saturating_add(proof.cargo_locate_nanos);
-        self.proof_cargo_metadata_nanos = self
-            .proof_cargo_metadata_nanos
-            .saturating_add(proof.cargo_metadata_nanos);
-        self.proof_source_activity_nanos = self
-            .proof_source_activity_nanos
-            .saturating_add(proof.source_activity_nanos);
-        self.proof_output_sizing_nanos = self
-            .proof_output_sizing_nanos
-            .saturating_add(proof.output_sizing_nanos);
+        Self::merge_saturating(&mut self.proof_cargo_locate_calls, proof.cargo_locate_calls);
+        Self::merge_saturating(
+            &mut self.proof_cargo_metadata_calls,
+            proof.cargo_metadata_calls,
+        );
+        Self::merge_saturating(&mut self.proof_cargo_locate_nanos, proof.cargo_locate_nanos);
+        Self::merge_saturating(
+            &mut self.proof_cargo_metadata_nanos,
+            proof.cargo_metadata_nanos,
+        );
+        Self::merge_saturating(
+            &mut self.proof_source_activity_nanos,
+            proof.source_activity_nanos,
+        );
+        Self::merge_saturating(
+            &mut self.proof_output_sizing_nanos,
+            proof.output_sizing_nanos,
+        );
     }
 
     /// Final-proof counter line for `cleanup --stats` stderr output.

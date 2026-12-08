@@ -353,21 +353,26 @@ pub mod log {
     /// reclaimed-bytes figure would be claiming bytes it did not recover.
     pub fn cleanup(report: &CleanReport, scope: &str) -> String {
         let block: Option<&ScopeBlock> = report.scope_blocked.as_ref();
-        let failed = report
-            .results
-            .iter()
-            .filter(|r| r.outcome == CleanOutcome::Failed)
-            .count();
-        let skipped = report
-            .results
-            .iter()
-            .filter(|r| r.outcome == CleanOutcome::Skipped)
-            .count();
-        let executed = report
-            .results
-            .iter()
-            .filter(|r| r.outcome == CleanOutcome::Cleaned)
-            .count();
+        let mut failed = 0;
+        let mut skipped = 0;
+        let mut executed = 0;
+        let mut reclaimed = 0u64;
+        let mut output_claims = 0;
+        for result in &report.results {
+            if result.outcome == CleanOutcome::Failed {
+                failed += 1;
+            }
+            if result.outcome == CleanOutcome::Skipped {
+                skipped += 1;
+            }
+            if result.outcome == CleanOutcome::Cleaned {
+                executed += 1;
+            }
+            reclaimed = reclaimed.saturating_add(result.observed_decrease.unwrap_or(0));
+            if result.reason_code == crate::cleanup::CleanupReasonCode::SkippedOutputClaim {
+                output_claims += 1;
+            }
+        }
         let status = if block.is_some() {
             "blocked"
         } else if failed > 0 || report.failed > 0 {
@@ -375,9 +380,6 @@ pub mod log {
         } else {
             "ok"
         };
-        let reclaimed: u64 = report.results.iter().fold(0u64, |a, r| {
-            a.saturating_add(r.observed_decrease.unwrap_or(0))
-        });
 
         // Ordered most-valuable-first, because the bound drops from the tail:
         // a typed code an operator can alert on must survive a crowded line, a
@@ -410,11 +412,6 @@ pub mod log {
         if report.roots_blocked > 0 {
             optional.push(("roots_blocked", report.roots_blocked.to_string()));
         }
-        let output_claims = report
-            .results
-            .iter()
-            .filter(|row| row.reason_code == crate::cleanup::CleanupReasonCode::SkippedOutputClaim)
-            .count();
         if output_claims > 0 {
             optional.push(("output_claims", output_claims.to_string()));
         }

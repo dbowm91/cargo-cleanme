@@ -44,13 +44,7 @@ pub trait CargoRunner: Sync {
 /// manifest's directory is unchanged. A relative path that cannot be anchored
 /// is passed through unchanged, and Cargo produces the error it always would.
 fn manifest_path_for_cargo(manifest: &Path) -> PathBuf {
-    if manifest.is_absolute() {
-        return manifest.to_path_buf();
-    }
-    match std::env::current_dir() {
-        Ok(cwd) => cwd.join(manifest),
-        Err(_) => manifest.to_path_buf(),
-    }
+    absolute_or_raw(manifest)
 }
 
 /// Refresh one previously resolved root manifest directly through Cargo metadata.
@@ -81,7 +75,7 @@ pub struct SystemCargoRunner;
 /// invoking real Cargo. CI and agent sandboxes often set `CARGO_TARGET_DIR` globally;
 /// that would shadow `.cargo/config.toml` and `cargo metadata`'s authoritative
 /// `target_directory`, breaking integration tests that assert redirected paths.
-fn cargo_command_without_global_output_env(cwd: &Path) -> std::process::Command {
+pub(crate) fn cargo_command_without_global_output_env(cwd: &Path) -> std::process::Command {
     let mut cmd = std::process::Command::new("cargo");
     cmd.current_dir(cwd);
     cmd.env_remove("CARGO_TARGET_DIR");
@@ -89,17 +83,27 @@ fn cargo_command_without_global_output_env(cwd: &Path) -> std::process::Command 
     cmd
 }
 
+/// The four fields every runner reads out of a finished child process.
+///
+/// The scan seam and the cleanup seam spawn the same child and read the same
+/// four fields, so the reading is written once. A field added to one runner
+/// and forgotten in the other would be a silent difference in what the tool
+/// believes Cargo said.
+pub(crate) fn process_output_from(output: std::process::Output) -> ProcessOutput {
+    ProcessOutput {
+        success: output.status.success(),
+        code: output.status.code(),
+        stdout: output.stdout,
+        stderr: output.stderr,
+    }
+}
+
 impl CargoRunner for SystemCargoRunner {
     fn run(&self, cwd: &Path, args: &[std::ffi::OsString]) -> io::Result<ProcessOutput> {
         let output = cargo_command_without_global_output_env(cwd)
             .args(args)
             .output()?;
-        Ok(ProcessOutput {
-            success: output.status.success(),
-            code: output.status.code(),
-            stdout: output.stdout,
-            stderr: output.stderr,
-        })
+        Ok(process_output_from(output))
     }
 }
 
@@ -218,6 +222,40 @@ fn canonical_or_absolute(path: &Path) -> Result<PathBuf, String> {
     }
 }
 
+/// The raw-path fallback: the path exactly as spelled.
+///
+/// A path that cannot be canonicalized still has to be comparable - two
+/// paths are matched for containment - and comparing the spelling is
+/// what these call sites already did. One definition, so the rule is
+/// stated once.
+pub(crate) fn canonical_or_raw(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// The working-directory-joined fallback: an absolute spelling of the
+/// path.
+///
+/// A relative path is joined to the working directory; a path that is
+/// already absolute is left alone; an unreadable working directory
+/// leaves the path as spelled. This is a different answer from
+/// `canonical_or_raw`, and the difference is load-bearing, so the two
+/// helpers stay separate.
+pub(crate) fn absolute_or_raw(path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    }
+}
+
+/// Canonicalize `path`, falling back to the working-directory-joined
+/// spelling rather than the raw one.
+pub(crate) fn canonical_or_joined(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| absolute_or_raw(path))
+}
+
 /// Bounded causal excerpt from a failed Cargo invocation's stderr.
 ///
 /// The other failure modes in this module carry their cause — "could not start:
@@ -279,10 +317,7 @@ fn output_root(
             path: Some(logical.clone()),
             message: format!(
                 "Cargo declares a filesystem root as its {} directory; it will not be sized or cleaned",
-                match kind {
-                    OutputRootKind::Target => "target",
-                    OutputRootKind::Build => "build",
-                }
+                kind.as_str()
             ),
         });
         return OutputRoot {
@@ -325,10 +360,7 @@ fn output_root(
                 path: Some(logical.clone()),
                 message: format!(
                     "cannot inspect {} output directory {}: {e}",
-                    match kind {
-                        OutputRootKind::Target => "target",
-                        OutputRootKind::Build => "build",
-                    },
+                    kind.as_str(),
                     logical.display()
                 ),
             });
@@ -367,7 +399,11 @@ fn output_root(
 }
 
 fn canonical_manifest_key(path: &Path) -> PathBuf {
-    canonical_or_absolute(path).unwrap_or_else(|_| path.to_path_buf())
+    // `canonical_or_absolute` resolved a Cargo-reported path and rejected a
+    // relative one; the identity key it produced was the canonical path,
+    // the absolute spelling, or the raw path - which is exactly what the
+    // canonicalize-or-raw fallback yields in every one of those cases.
+    canonical_or_raw(path)
 }
 
 /// The workspace manifest Cargo names when a package claims a workspace that
@@ -392,8 +428,7 @@ fn believed_workspace_manifest(reason: &str) -> Option<PathBuf> {
 /// caller that wants a tolerant reading of the same refusal can ask for the
 /// path without inheriting the strict sentence gate.
 fn named_workspace_manifest(reason: &str) -> Option<PathBuf> {
-    let idx = reason.find("workspace:")?;
-    let after = &reason[idx + "workspace:".len()..];
+    let (_, after) = reason.split_once("workspace:")?;
     for token in after.split_whitespace() {
         let t = token.trim_matches(|c: char| {
             c == '|' || c == '"' || c == '\'' || c == ',' || c == ';' || c == '(' || c == ')'

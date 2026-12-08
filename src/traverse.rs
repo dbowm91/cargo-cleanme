@@ -242,6 +242,10 @@ fn collapse_resolved_protecting(
     collapsed
 }
 
+fn is_vcs_name_os(name: &std::ffi::OsStr) -> bool {
+    is_vcs_name(&name.to_string_lossy())
+}
+
 /// Whether `path` is a directory holding a nested-repository marker.
 ///
 /// One definition, four call sites: the descend decision and the entry
@@ -252,7 +256,7 @@ fn contains_vcs_marker(path: &Path) -> bool {
         children.any(|child| {
             child
                 .ok()
-                .is_some_and(|child| is_vcs_name(&child.file_name().to_string_lossy()))
+                .is_some_and(|child| is_vcs_name_os(&child.file_name()))
         })
     })
 }
@@ -662,22 +666,13 @@ pub fn source_activity(
         walk_options(),
         move |entry| {
             let path = entry.path();
-            if path != descend_project
-                && (path == descend_target || path.starts_with(&descend_target))
-            {
-                return false;
-            }
-            if path != descend_project
-                && path
-                    .file_name()
-                    .is_some_and(|n| is_vcs_name(&n.to_string_lossy()))
-            {
-                return false;
-            }
-            if path != descend_project && entry.file_type.is_dir() && descend_markers.probe(&path) {
-                return false;
-            }
-            true
+            !is_excluded_multi(
+                &descend_project,
+                std::iter::once(descend_target.as_path()),
+                &descend_markers,
+                &path,
+                entry.file_type.is_dir(),
+            )
         },
     );
     let mut newest: Option<SystemTime> = None;
@@ -719,19 +714,7 @@ fn is_excluded(
     path: &Path,
     is_dir: bool,
 ) -> bool {
-    if path == project {
-        return false;
-    }
-    if path == target || path.starts_with(target) {
-        return true;
-    }
-    if path
-        .file_name()
-        .is_some_and(|n| is_vcs_name(&n.to_string_lossy()))
-    {
-        return true;
-    }
-    is_dir && markers.probe(path)
+    is_excluded_multi(project, std::iter::once(target), markers, path, is_dir)
 }
 
 /// Scan one workspace member root for recent activity, excluding *all*
@@ -769,24 +752,13 @@ pub fn workspace_member_activity(
         walk_options(),
         move |entry| {
             let path = entry.path();
-            if path != descend_root
-                && outputs_for_closure
-                    .iter()
-                    .any(|o| path == *o || path.starts_with(o))
-            {
-                return false;
-            }
-            if path != descend_root
-                && path
-                    .file_name()
-                    .is_some_and(|n| is_vcs_name(&n.to_string_lossy()))
-            {
-                return false;
-            }
-            if path != descend_root && entry.file_type.is_dir() && descend_markers.probe(&path) {
-                return false;
-            }
-            true
+            !is_excluded_multi(
+                &descend_root,
+                &outputs_for_closure,
+                &descend_markers,
+                &path,
+                entry.file_type.is_dir(),
+            )
         },
     );
     let mut newest: Option<SystemTime> = None;
@@ -811,23 +783,27 @@ pub fn workspace_member_activity(
     Ok(SourceActivity::Quiet(newest))
 }
 
-fn is_excluded_multi(
+fn is_excluded_multi<I, O>(
     member_root: &Path,
-    outputs: &[PathBuf],
+    outputs: I,
     markers: &NestedRepoMarkers,
     path: &Path,
     is_dir: bool,
-) -> bool {
+) -> bool
+where
+    I: IntoIterator<Item = O>,
+    O: AsRef<Path>,
+{
     if path == member_root {
         return false;
     }
-    if outputs.iter().any(|o| path == *o || path.starts_with(o)) {
+    if outputs.into_iter().any(|output| {
+        let output = output.as_ref();
+        path == output || path.starts_with(output)
+    }) {
         return true;
     }
-    if path
-        .file_name()
-        .is_some_and(|n| is_vcs_name(&n.to_string_lossy()))
-    {
+    if path.file_name().is_some_and(is_vcs_name_os) {
         return true;
     }
     is_dir && markers.probe(path)
@@ -865,24 +841,13 @@ pub fn inventory_member_roots_activity(
                 return false;
             };
             let path = entry.path();
-            if path != *root
-                && descend_outputs
-                    .iter()
-                    .any(|output| path == *output || path.starts_with(output))
-            {
-                return false;
-            }
-            if path != *root
-                && path
-                    .file_name()
-                    .is_some_and(|name| is_vcs_name(&name.to_string_lossy()))
-            {
-                return false;
-            }
-            if path != *root && entry.file_type.is_dir() && descend_markers.probe(&path) {
-                return false;
-            }
-            true
+            !is_excluded_multi(
+                root,
+                &descend_outputs,
+                &descend_markers,
+                &path,
+                entry.file_type.is_dir(),
+            )
         },
     );
     let mut verdicts: Vec<RootActivity> = (0..member_roots.len())
@@ -1218,6 +1183,122 @@ mod tests {
         assert_eq!(recorded.get(&nested), Some(&true));
     }
 
+    /// Set a path's modification time, for a file or a directory.
+    ///
+    /// `File::open` cannot open a directory on Windows, and opening one for
+    /// writing fails too, so `set_modified` never reaches a directory there.
+    /// Windows needs `FILE_FLAG_BACKUP_SEMANTICS` and `SetFileTime`.
+    fn set_path_modified(path: &Path, when: SystemTime) -> std::io::Result<()> {
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStrExt;
+            use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
+            use windows_sys::Win32::Storage::FileSystem::{
+                CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE,
+                FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, SetFileTime,
+            };
+
+            const EPOCH_OFFSET_TICKS: u128 = 11_644_473_600 * 10_000_000;
+            const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
+            let since_epoch = when.duration_since(SystemTime::UNIX_EPOCH).map_err(|_| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "timestamp predates the Unix epoch",
+                )
+            })?;
+            let ticks =
+                u64::try_from(since_epoch.as_nanos() / 100 + EPOCH_OFFSET_TICKS).map_err(|_| {
+                    std::io::Error::new(std::io::ErrorKind::InvalidInput, "timestamp out of range")
+                })?;
+            let filetime = FILETIME {
+                dwLowDateTime: (ticks & 0xFFFF_FFFF) as u32,
+                dwHighDateTime: (ticks >> 32) as u32,
+            };
+            let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+            wide.push(0);
+            // SAFETY: `wide` is a NUL-terminated UTF-16 buffer that outlives
+            // the call, the security-attributes pointer is null as documented,
+            // and the returned handle is closed on every path below.
+            let handle = unsafe {
+                CreateFileW(
+                    wide.as_ptr(),
+                    FILE_WRITE_ATTRIBUTES,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    std::ptr::null(),
+                    OPEN_EXISTING,
+                    FILE_ATTRIBUTE_NORMAL | FILE_FLAG_BACKUP_SEMANTICS,
+                    std::ptr::null_mut(),
+                )
+            };
+            if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+                return Err(std::io::Error::last_os_error());
+            }
+            // SAFETY: `handle` was opened above and is closed exactly once;
+            // `filetime` outlives the call.
+            let ok = unsafe {
+                SetFileTime(
+                    handle,
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    &filetime as *const FILETIME,
+                )
+            };
+            // SAFETY: `handle` was successfully opened above.
+            unsafe { CloseHandle(handle) };
+            if ok == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        {
+            if fs::symlink_metadata(path)?.is_dir() {
+                fs::File::open(path)?.set_modified(when)
+            } else {
+                fs::OpenOptions::new()
+                    .write(true)
+                    .open(path)?
+                    .set_modified(when)
+            }
+        }
+    }
+
+    /// The activity guard keys on directory mtimes, not only on file mtimes.
+    ///
+    /// A project whose files are all old but whose directories were touched
+    /// recently is still active: backdating the sources is not enough to make
+    /// a project idle, because the walk counts every included entry and a
+    /// directory is an entry.
+    ///
+    /// *Fails if:* the guard stops counting a directory's own mtime, so a
+    /// fixture that backdates its files but not its directories reports a
+    /// quiet project on one platform and an active one on another.
+    #[test]
+    fn a_fresh_directory_mtime_keeps_the_project_active() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("project");
+        fs::create_dir(&project).unwrap();
+        let source = project.join("src");
+        fs::create_dir(&source).unwrap();
+        let file = source.join("lib.rs");
+        fs::write(&file, "fn main() {}").unwrap();
+        let target = project.join("target");
+        fs::create_dir(&target).unwrap();
+        let old = SystemTime::now() - Duration::from_secs(3600);
+        // The project root and the only source file are old. `src/` is not:
+        // creating the file touched it, and that is the only fresh evidence
+        // the walk can find. The target is fresh too, but it is excluded.
+        set_path_modified(&project, old).unwrap();
+        set_path_modified(&file, old).unwrap();
+        let now = SystemTime::now();
+        let cutoff = now - Duration::from_secs(300);
+        match source_activity(&project, &target, now, cutoff).unwrap() {
+            SourceActivity::Recent(_) => {}
+            SourceActivity::Quiet(_) => {
+                panic!("a fresh directory mtime keeps the project active")
+            }
+        }
+    }
     #[test]
     fn source_scan_short_circuits_recent_files() {
         let dir = tempfile::tempdir().unwrap();

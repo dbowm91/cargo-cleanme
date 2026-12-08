@@ -21,10 +21,10 @@ use crate::{
     workspace::{self, CargoRunner},
 };
 use std::{
+    collections::HashMap,
     ffi::OsString,
     fs, io,
     path::{Path, PathBuf},
-    process::Command,
     time::{Duration, SystemTime},
 };
 
@@ -310,8 +310,8 @@ impl CleanupSelection {
 /// Both sides are compared canonically, so a symlinked prefix cannot fail
 /// open: the path that matters is the one on disk, not the spelling.
 fn path_is_within(path: &Path, root: &Path) -> bool {
-    let canon_path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let canon_root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let canon_path = workspace::canonical_or_raw(path);
+    let canon_root = workspace::canonical_or_raw(root);
     canon_path.starts_with(&canon_root)
 }
 
@@ -332,15 +332,7 @@ struct FiniteClaim {
 
 fn paths_intersect(left: &Path, right: &Path) -> bool {
     fn resolved(path: &Path) -> PathBuf {
-        fs::canonicalize(path).unwrap_or_else(|_| {
-            if path.is_absolute() {
-                path.to_path_buf()
-            } else {
-                std::env::current_dir()
-                    .map(|cwd| cwd.join(path))
-                    .unwrap_or_else(|_| path.to_path_buf())
-            }
-        })
+        workspace::canonical_or_joined(path)
     }
     let left = resolved(left);
     let right = resolved(right);
@@ -442,7 +434,7 @@ fn finite_output_directories(workspace_root: &Path) -> Option<Vec<PathBuf>> {
         } else {
             base.join(raw)
         };
-        Some(fs::canonicalize(&absolute).unwrap_or(absolute))
+        Some(workspace::canonical_or_raw(&absolute))
     };
     let target_dir = match &target {
         Some((value, base)) => resolve(value, base)?,
@@ -1484,25 +1476,12 @@ pub trait CleanupRunner: Sync {
 
 pub struct SystemCleanupRunner;
 
-fn cargo_command_without_global_output_env(cwd: &Path) -> Command {
-    let mut cmd = Command::new("cargo");
-    cmd.current_dir(cwd);
-    cmd.env_remove("CARGO_TARGET_DIR");
-    cmd.env_remove("CARGO_BUILD_BUILD_DIR");
-    cmd
-}
-
 impl CargoRunner for SystemCleanupRunner {
     fn run(&self, cwd: &Path, args: &[OsString]) -> io::Result<ProcessOutput> {
-        let output = cargo_command_without_global_output_env(cwd)
+        let output = workspace::cargo_command_without_global_output_env(cwd)
             .args(args)
             .output()?;
-        Ok(ProcessOutput {
-            success: output.status.success(),
-            code: output.status.code(),
-            stdout: output.stdout,
-            stderr: output.stderr,
-        })
+        Ok(workspace::process_output_from(output))
     }
 }
 
@@ -1516,18 +1495,13 @@ impl CleanupRunner for SystemCleanupRunner {
         args: &[OsString],
         env: &[(OsString, OsString)],
     ) -> io::Result<ProcessOutput> {
-        let mut cmd = cargo_command_without_global_output_env(cwd);
+        let mut cmd = workspace::cargo_command_without_global_output_env(cwd);
         cmd.args(args);
         for (k, v) in env {
             cmd.env(k, v);
         }
         let output = cmd.output()?;
-        Ok(ProcessOutput {
-            success: output.status.success(),
-            code: output.status.code(),
-            stdout: output.stdout,
-            stderr: output.stderr,
-        })
+        Ok(workspace::process_output_from(output))
     }
 }
 
@@ -1567,7 +1541,12 @@ pub fn is_authorized(
     // purely about the group's covering roots inside the bounded clean root.
     // (It used to be accepted and ignored, which invited the belief that the
     // universe participated in the decision.)
-    covering_is_authorized(group.ownership, &group.covering, clean_root, allowed_roots)
+    covering_is_authorized_roots(
+        group.ownership,
+        &group.covering,
+        std::slice::from_ref(&clean_root.to_path_buf()),
+        allowed_roots,
+    )
 }
 
 /// Location authorization for one physical group's covering roots.
@@ -1850,10 +1829,12 @@ pub fn unit_block_reason(
     clean_root: &Path,
     allowed_output_roots: &[PathBuf],
 ) -> Result<(), BlockReason> {
-    unit_block_reason_roots(
+    unit_block_reason_roots_with(
         unit,
-        std::slice::from_ref(&clean_root.to_path_buf()),
-        allowed_output_roots,
+        &AuthorizationContext::new(
+            std::slice::from_ref(&clean_root.to_path_buf()),
+            allowed_output_roots,
+        ),
     )
 }
 
@@ -1876,10 +1857,7 @@ fn unit_block_reason_roots_with(
     if let Some(root) = unit.unmapped.first() {
         return Err(BlockReason::Unit(format!(
             "{} output {} has unproven physical identity; cleanup deferred",
-            match root.kind {
-                OutputRootKind::Target => "target",
-                OutputRootKind::Build => "build",
-            },
+            root.kind.as_str(),
             root.logical_path.display()
         )));
     }
@@ -3883,8 +3861,8 @@ fn observe_unit_groups(observer: &dyn ProgressObserver, unit: &workspace::Cleanu
 /// participant inside the boundary blocks rather than slipping through.
 fn boundary_admits(selection: &CleanupSelection, manifest: &Path) -> bool {
     fn under(path: &Path, root: &Path) -> bool {
-        let canon_path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        let canon_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let canon_path = workspace::canonical_or_raw(path);
+        let canon_root = workspace::canonical_or_raw(root);
         canon_path.starts_with(&canon_root) || canon_root.starts_with(&canon_path)
     }
     match selection {
@@ -4221,10 +4199,6 @@ pub struct ExecutionProof {
 // Backwards-compatible alias for existing callers/tests.
 type RevalidatedContext = ExecutionProof;
 
-fn canon(path: &Path) -> PathBuf {
-    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
-}
-
 fn canon_strict(path: &Path) -> Option<PathBuf> {
     fs::canonicalize(path).ok()
 }
@@ -4252,6 +4226,53 @@ fn output_identity_strict(physical: &Option<PathBuf>, logical: &Path) -> Option<
 /// logical path compare equal here; an existence flip or a logical change
 /// is `Changed` (still fail-closed); only a present-but-unresolvable side
 /// is `Unproven`.
+/// The proof's "the output changed under us" failure.
+///
+/// One message shape for every changed-output failure: the kind noun is
+/// the only thing that differs between them, and the reason code is the
+/// same.
+fn proof_changed_before_cleanup(kind: &str, old: &Path, new: &Path) -> ProofFailure {
+    ProofFailure::new(
+        CleanupReasonCode::SkippedChangedBeforeCleanup,
+        format!(
+            "workspace changed before cleanup; skipped: {kind} changed (was {}, now {})",
+            old.display(),
+            new.display()
+        ),
+    )
+}
+
+/// The proof's "the output appeared or disappeared" failure.
+///
+/// The same reason code as a changed output, and a different rendering:
+/// the operator's next step is to look for a build that started or
+/// stopped, not for a moved directory.
+fn proof_presence_changed_before_cleanup(kind: &str, old: &Path, new: &Path) -> ProofFailure {
+    ProofFailure::new(
+        CleanupReasonCode::SkippedChangedBeforeCleanup,
+        format!(
+            "workspace changed before cleanup; skipped: {kind} appeared or disappeared (was {}, now {})",
+            old.display(),
+            new.display()
+        ),
+    )
+}
+
+/// The proof's "the output identity could not be re-established" failure.
+///
+/// Distinct from a change: nothing is known to have moved, the identity
+/// simply cannot be established, and the operator's next step is to
+/// re-establish it.
+fn proof_ownership_unproven(kind: &str, unit_root: &Path) -> ProofFailure {
+    ProofFailure::new(
+        CleanupReasonCode::SkippedOwnershipUnproven,
+        format!(
+            "ownership could not be re-proven: {kind} of workspace {} cannot be resolved",
+            unit_root.display()
+        ),
+    )
+}
+
 fn output_identity_pair(
     old: &OutputRoot,
     new: &OutputRoot,
@@ -4262,45 +4283,23 @@ fn output_identity_pair(
         if old.logical_path == new.logical_path {
             return Ok((old.logical_path.clone(), new.logical_path.clone()));
         }
-        return Err(ProofFailure::new(
-            CleanupReasonCode::SkippedChangedBeforeCleanup,
-            format!(
-                "workspace changed before cleanup; skipped: {kind} changed (was {}, now {})",
-                old.logical_path.display(),
-                new.logical_path.display()
-            ),
+        return Err(proof_changed_before_cleanup(
+            kind,
+            &old.logical_path,
+            &new.logical_path,
         ));
     }
     if old.exists != new.exists {
-        return Err(ProofFailure::new(
-            CleanupReasonCode::SkippedChangedBeforeCleanup,
-            format!(
-                "workspace changed before cleanup; skipped: {kind} appeared or disappeared (was {}, now {})",
-                old.logical_path.display(),
-                new.logical_path.display()
-            ),
+        return Err(proof_presence_changed_before_cleanup(
+            kind,
+            &old.logical_path,
+            &new.logical_path,
         ));
     }
-    let old_canon =
-        output_identity_strict(&old.physical_path, &old.logical_path).ok_or_else(|| {
-            ProofFailure::new(
-                CleanupReasonCode::SkippedOwnershipUnproven,
-                format!(
-                    "ownership could not be re-proven: {kind} of workspace {} cannot be resolved",
-                    unit_root.display()
-                ),
-            )
-        })?;
-    let new_canon =
-        output_identity_strict(&new.physical_path, &new.logical_path).ok_or_else(|| {
-            ProofFailure::new(
-                CleanupReasonCode::SkippedOwnershipUnproven,
-                format!(
-                    "ownership could not be re-proven: {kind} of workspace {} cannot be resolved",
-                    unit_root.display()
-                ),
-            )
-        })?;
+    let old_canon = output_identity_strict(&old.physical_path, &old.logical_path)
+        .ok_or_else(|| proof_ownership_unproven(kind, unit_root))?;
+    let new_canon = output_identity_strict(&new.physical_path, &new.logical_path)
+        .ok_or_else(|| proof_ownership_unproven(kind, unit_root))?;
     Ok((old_canon, new_canon))
 }
 
@@ -4591,18 +4590,22 @@ fn refresh_combined_universe(
         &mut diagnostics,
         &crate::progress::NoopObserver,
     );
-    counters.proof_cargo_metadata_calls = counters
-        .proof_cargo_metadata_calls
-        .saturating_add(refreshed_counters.cargo_metadata_calls);
-    counters.proof_cargo_metadata_nanos = counters
-        .proof_cargo_metadata_nanos
-        .saturating_add(refreshed_counters.cargo_metadata_nanos);
-    counters.proof_cargo_locate_calls = counters
-        .proof_cargo_locate_calls
-        .saturating_add(refreshed_counters.cargo_locate_calls);
-    counters.proof_cargo_locate_nanos = counters
-        .proof_cargo_locate_nanos
-        .saturating_add(refreshed_counters.cargo_locate_nanos);
+    ScanCounters::merge_saturating(
+        &mut counters.proof_cargo_metadata_calls,
+        refreshed_counters.cargo_metadata_calls,
+    );
+    ScanCounters::merge_saturating(
+        &mut counters.proof_cargo_metadata_nanos,
+        refreshed_counters.cargo_metadata_nanos,
+    );
+    ScanCounters::merge_saturating(
+        &mut counters.proof_cargo_locate_calls,
+        refreshed_counters.cargo_locate_calls,
+    );
+    ScanCounters::merge_saturating(
+        &mut counters.proof_cargo_locate_nanos,
+        refreshed_counters.cargo_locate_nanos,
+    );
     if !coverage.unresolved.is_empty() {
         // The refresh re-applies the boundary rule against the
         // fresh workspaces instead of carrying a scan-time tolerated list.
@@ -4952,23 +4955,17 @@ fn compare_fresh_proof_universe<'a>(
         &unit.root,
     )?;
     if old_target_canon != new_target_canon {
-        return Err(ProofFailure::new(
-            CleanupReasonCode::SkippedChangedBeforeCleanup,
-            format!(
-                "workspace changed before cleanup; skipped: target changed (was {}, now {})",
-                old_target_canon.display(),
-                new_target_canon.display()
-            ),
+        return Err(proof_changed_before_cleanup(
+            "target",
+            &old_target_canon,
+            &new_target_canon,
         ));
     }
     if old_build_canon != new_build_canon {
-        return Err(ProofFailure::new(
-            CleanupReasonCode::SkippedChangedBeforeCleanup,
-            format!(
-                "workspace changed before cleanup; skipped: build-dir changed (was {}, now {})",
-                old_build_canon.display(),
-                new_build_canon.display()
-            ),
+        return Err(proof_changed_before_cleanup(
+            "build-dir",
+            &old_build_canon,
+            &new_build_canon,
         ));
     }
     // 6/7. Remap the complete fresh candidate OutputSet onto the complete fresh
@@ -5352,7 +5349,7 @@ fn final_cleanup_proof_roots(
             let mut v: Vec<PathBuf> = fresh_ws
                 .members
                 .iter()
-                .map(|m| canon(&m.source_root))
+                .map(|m| workspace::canonical_or_raw(&m.source_root))
                 .collect();
             v.sort();
             v.dedup();
@@ -5601,27 +5598,19 @@ fn merge_walk_counters(
     totals: &mut crate::domain::ScanCounters,
     walk: &crate::domain::ScanCounters,
 ) {
-    totals.directories_visited = totals
-        .directories_visited
-        .saturating_add(walk.directories_visited);
-    totals.directories_pruned = totals
-        .directories_pruned
-        .saturating_add(walk.directories_pruned);
-    totals.platform_system_prunes = totals
-        .platform_system_prunes
-        .saturating_add(walk.platform_system_prunes);
-    totals.cargo_home_prunes = totals
-        .cargo_home_prunes
-        .saturating_add(walk.cargo_home_prunes);
-    totals.rustup_home_prunes = totals
-        .rustup_home_prunes
-        .saturating_add(walk.rustup_home_prunes);
-    totals.target_vcs_prunes = totals
-        .target_vcs_prunes
-        .saturating_add(walk.target_vcs_prunes);
-    totals.user_ignore_prunes = totals
-        .user_ignore_prunes
-        .saturating_add(walk.user_ignore_prunes);
+    // One helper per counter, so a counter added to `ScanCounters` and
+    // forgotten in a merge is a wrong total rather than a silent one.
+    let merge = crate::domain::ScanCounters::merge_saturating;
+    merge(&mut totals.directories_visited, walk.directories_visited);
+    merge(&mut totals.directories_pruned, walk.directories_pruned);
+    merge(
+        &mut totals.platform_system_prunes,
+        walk.platform_system_prunes,
+    );
+    merge(&mut totals.cargo_home_prunes, walk.cargo_home_prunes);
+    merge(&mut totals.rustup_home_prunes, walk.rustup_home_prunes);
+    merge(&mut totals.target_vcs_prunes, walk.target_vcs_prunes);
+    merge(&mut totals.user_ignore_prunes, walk.user_ignore_prunes);
 }
 
 /// The host Cargo's version, as `cargo --version` reports it.
@@ -5675,28 +5664,30 @@ fn resolve_package_spec<'a>(
     packages: &'a [WorkspacePackage],
     spec: &str,
 ) -> Result<&'a WorkspacePackage, PackageSpecResolutionError> {
-    let matches: Vec<_> = packages
-        .iter()
-        .filter(|package| {
-            package.name == spec
-                || package.id == spec
-                || format!("{}@{}", package.name, package.version) == spec
-                || package_spec_name_version(spec).is_some_and(|(name, version)| {
-                    package.name == name && semver_spec_matches(&package.version, version)
-                })
-        })
-        .collect();
-    let package = match matches.as_slice() {
-        [] => return Err(PackageSpecResolutionError::Unknown),
-        [package] => *package,
-        _ => return Err(PackageSpecResolutionError::Ambiguous),
-    };
-    if packages
-        .iter()
-        .filter(|candidate| candidate.name == package.name)
-        .count()
-        != 1
-    {
+    // One traversal answers both questions: which packages the spec names,
+    // and how many packages carry each name. The second answer is what
+    // makes a shared name ambiguous even when the version part of the spec
+    // picked exactly one of them.
+    let mut matched: Option<&'a WorkspacePackage> = None;
+    let mut name_counts: HashMap<&str, usize> = HashMap::new();
+    for package in packages {
+        *name_counts.entry(package.name.as_str()).or_default() += 1;
+        let matches = package.name == spec
+            || package.id == spec
+            || format!("{}@{}", package.name, package.version) == spec
+            || package_spec_name_version(spec).is_some_and(|(name, version)| {
+                package.name == name && semver_spec_matches(&package.version, version)
+            });
+        if !matches {
+            continue;
+        }
+        if matched.is_some() {
+            return Err(PackageSpecResolutionError::Ambiguous);
+        }
+        matched = Some(package);
+    }
+    let package = matched.ok_or(PackageSpecResolutionError::Unknown)?;
+    if name_counts.get(package.name.as_str()).copied().unwrap_or(0) != 1 {
         return Err(PackageSpecResolutionError::Ambiguous);
     }
     Ok(package)
@@ -5855,6 +5846,7 @@ mod tests {
     use super::*;
     use crate::progress::NoopObserver;
     use std::ffi::OsStr;
+    use std::process::Command;
     use std::sync::Mutex;
     use tempfile::TempDir;
 
@@ -6126,8 +6118,10 @@ mod tests {
                 .push((cwd.to_path_buf(), args.to_vec(), Vec::new()));
             if args.first().is_some_and(|a| a == "locate-project") {
                 if self.unresolved_manifest.as_ref().is_some_and(|p| {
-                    args.last()
-                        .is_some_and(|arg| canon(Path::new(arg)) == canon(p))
+                    args.last().is_some_and(|arg| {
+                        workspace::canonical_or_raw(Path::new(arg))
+                            == workspace::canonical_or_raw(p)
+                    })
                 }) {
                     return Ok(ProcessOutput {
                         success: false,
@@ -6574,6 +6568,43 @@ mod tests {
         });
         assert!(resolve_package_spec(&duplicate, "alpha").is_err());
         assert!(resolve_package_spec(&duplicate, "alpha@0.3.0").is_err());
+    }
+
+    /// The ambiguity rule is about the *name*, not about how many packages
+    /// the spec matched.
+    ///
+    /// `alpha@0.3.0` names exactly one package, but `alpha` is carried by two
+    /// versions, and a package selector has to resolve to one workspace
+    /// identity. The one-pass implementation answers both questions in one
+    /// traversal, so this pins the answer it must keep giving.
+    #[test]
+    fn a_shared_package_name_is_ambiguous_even_when_the_version_picks_one() {
+        let packages = vec![
+            WorkspacePackage {
+                id: "path+file:///tmp/ws#alpha@0.1.0".into(),
+                name: "alpha".into(),
+                version: "0.1.0".into(),
+                manifest_path: PathBuf::from("/tmp/ws/alpha/Cargo.toml"),
+            },
+            WorkspacePackage {
+                id: "registry+https://example.invalid#alpha@0.3.0".into(),
+                name: "alpha".into(),
+                version: "0.3.0".into(),
+                manifest_path: PathBuf::from("/tmp/ws/alpha2/Cargo.toml"),
+            },
+        ];
+        assert_eq!(
+            resolve_package_spec(&packages, "alpha@0.3.0").unwrap_err(),
+            PackageSpecResolutionError::Ambiguous
+        );
+        assert_eq!(
+            resolve_package_spec(&packages, "alpha").unwrap_err(),
+            PackageSpecResolutionError::Ambiguous
+        );
+        assert_eq!(
+            resolve_package_spec(&packages, "beta").unwrap_err(),
+            PackageSpecResolutionError::Unknown
+        );
     }
 
     /// Three workspaces under one root: `alpha` and `beta` own private targets,
@@ -7428,7 +7459,7 @@ mod tests {
             assert_eq!(report.unresolved_ownership.len(), 1, "{mode:?}");
             assert_eq!(
                 report.unresolved_ownership[0].manifest,
-                canon(&root.join("unresolved/Cargo.toml"))
+                workspace::canonical_or_raw(&root.join("unresolved/Cargo.toml"))
             );
             assert!(
                 report

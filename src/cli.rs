@@ -46,8 +46,8 @@ pub struct CleanupFlags {
     pub dryrun_legacy: bool,
     /// Complete Full reconciliation before cleaning its learned roots.
     ///
-    /// The canonical spelling of the Full cleanup operation.
-    /// `cargo cleanme clean --full` remains accepted as a hidden alias.
+    /// The canonical spelling of the Full cleanup operation is at the root:
+    /// `cargo cleanme --full`.
     #[arg(long, conflicts_with = "root")]
     pub full: bool,
     /// Optional bounded sandbox root. Omit to use the maintenance scope
@@ -699,11 +699,17 @@ fn merged_clean_mode(root: (bool, bool, bool), clean: (bool, bool, bool)) -> Cle
     }
 }
 
+/// Render a level-conflict usage message from its literal template.
+fn level_conflict(a: &str, b: &str, why: &str) -> String {
+    why.replace("{a}", a).replace("{b}", b)
+}
+
 /// The same override given at two levels is ambiguous.
 fn duplicate_override(flag: &str) -> String {
-    format!(
-        "{flag} was given at the root and on `clean`. The two values are ambiguous; \
-         give it at one level only."
+    level_conflict(
+        flag,
+        "",
+        "{a} was given at the root and on `clean`. The two values are ambiguous; give it at one level only.",
     )
 }
 
@@ -738,7 +744,11 @@ fn dry_run_spellings(
 fn duplicate_dry_run(spellings: &[&str]) -> String {
     let named = spellings.join(" and ");
     let verb = if spellings.len() == 1 { "was" } else { "were" };
-    format!("{named} {verb} given at the root and on `clean`. Give it at one level only.")
+    level_conflict(
+        &named,
+        verb,
+        "{a} {b} given at the root and on `clean`. Give it at one level only.",
+    )
 }
 
 /// Two mutually exclusive selectors were given at different levels.
@@ -750,9 +760,10 @@ fn duplicate_dry_run(spellings: &[&str]) -> String {
 /// to prevent, and the consequence here is a *different* destructive action
 /// than the one that was asked for.
 fn conflicting_selectors(root_flag: &str, clean_flag: &str) -> String {
-    format!(
-        "{root_flag} was given at the root and {clean_flag} on `clean`. The two selectors are \
-         mutually exclusive; give one selector at one level only."
+    level_conflict(
+        root_flag,
+        clean_flag,
+        "{a} was given at the root and {b} on `clean`. The two selectors are mutually exclusive; give one selector at one level only.",
     )
 }
 
@@ -762,9 +773,10 @@ fn conflicting_selectors(root_flag: &str, clean_flag: &str) -> String {
 /// selector and `clean --known` cannot both stand. The message names the two
 /// flags that actually collide: the root's own flag was never `--known`.
 fn conflicting_scopes(root_flag: &str) -> String {
-    format!(
-        "{root_flag} at the root and `--known` on `clean` select different scopes; \
-         give one scope selector at one level only."
+    level_conflict(
+        root_flag,
+        "",
+        "{a} at the root and `--known` on `clean` select different scopes; give one scope selector at one level only.",
     )
 }
 
@@ -776,9 +788,10 @@ fn conflicting_scopes(root_flag: &str) -> String {
 /// prevent is at its worst here, because the discarded selector is the
 /// *bounded* one.
 fn conflicting_scope_selectors(root_flag: &str, clean_flag: &str) -> String {
-    format!(
-        "{root_flag} at the root and {clean_flag} on `clean` select different scopes; \
-         give one scope selector at one level only."
+    level_conflict(
+        root_flag,
+        clean_flag,
+        "{a} at the root and {b} on `clean` select different scopes; give one scope selector at one level only.",
     )
 }
 
@@ -2238,6 +2251,53 @@ mod tests {
                 "{args:?} must be rejected before any traversal"
             );
         }
+    }
+
+    /// Bare `scan` is the machine reconciliation, not a usage error.
+    ///
+    /// The scan's ROOT is optional: with no ROOT the scan walks the
+    /// platform, learns where Cargo projects live, and is the only operation
+    /// allowed to expire learned roots. A plan that treated the bare form as
+    /// a usage error would have had to rewrite a true sentence to satisfy
+    /// its own criterion.
+    ///
+    /// *Fails if:* the scan's ROOT becomes required, so the machine
+    /// reconciliation becomes unreachable and the root's help goes on
+    /// describing a form that no longer parses.
+    #[test]
+    fn a_bare_scan_is_the_machine_reconciliation() {
+        let parsed = Cli::try_parse_from(["cargo-cleanme", "scan"])
+            .expect("a bare scan is accepted: it is the machine reconciliation");
+        match parsed.command {
+            Some(Command::Scan { root }) => {
+                assert!(root.is_none(), "a bare scan walks the platform")
+            }
+            other => panic!("a bare scan must resolve to the scan subcommand: {other:?}"),
+        }
+    }
+
+    /// The root's help must name no hidden alias.
+    ///
+    /// D1 and D3 both lacked a guard: the root's prose claimed that a bare
+    /// `scan` was the machine reconciliation, and a diagnostic told the
+    /// operator to run `scan --full`. A hidden alias spelling in the root's
+    /// help advertises a spelling the root's own option list does not carry,
+    /// so the regression guard has to assert the absence.
+    ///
+    /// *Fails if:* a hidden alias spelling reappears in the root's help, or
+    /// the root's help stops naming the canonical spellings.
+    #[test]
+    fn the_root_help_names_no_hidden_alias() {
+        let root = Cli::command().render_long_help().to_string();
+        for alias in ["--dryrun", "--yes", "scan --full", "clean --full"] {
+            assert!(
+                !root.contains(alias),
+                "the root help must not name the hidden alias {alias}: {root}"
+            );
+        }
+        // The canonical spellings stay named.
+        assert!(root.contains("--dry-run"), "{root}");
+        assert!(root.contains("cargo cleanme --full"), "{root}");
     }
 
     #[test]

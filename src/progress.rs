@@ -161,19 +161,9 @@ impl ProgressObserver for TestObserver {
 
 /// Whether transient progress may be shown.
 pub fn should_show_progress(no_progress: bool) -> bool {
-    if no_progress {
-        return false;
-    }
-    if term_is_dumb() {
-        return false;
-    }
     // Hidden when stderr is not an attended terminal; tests force hidden via
     // `--no-progress` or `TERM=dumb` so no control sequences leak to pipes.
-    #[allow(clippy::needless_bool)]
-    if !stderr_is_terminal() {
-        return false;
-    }
-    true
+    !no_progress && !term_is_dumb() && stderr_is_terminal()
 }
 
 /// Whether the terminal itself refuses progress output.
