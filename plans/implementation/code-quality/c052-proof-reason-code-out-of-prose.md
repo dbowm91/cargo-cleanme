@@ -1,6 +1,7 @@
 # C052 — Keep the proof-failure reason code out of the prose
 
-Status: **ready** (owner-directed 2026-12-08; implementation not started)
+Status: **closing** (implemented 2026-12-08; closure record at
+`plans/closure/code-quality/c052-status.md`; not yet published)
 Date: 2026-12-08
 Repository baseline: `main` at `9d324b86f4b004cbd1aa2a13bb04116a4783d95a`
 (published v0.2.15)

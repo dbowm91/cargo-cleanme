@@ -966,7 +966,7 @@ each. As of this pass `plans/` contains:
 | Numbered milestone plans | 29 | `001`…`013` across the two subsystems |
 | `M`-prefixed milestone plans | 9 | M014–M022 |
 | Corrective plans | 51 | C001–C052, less **C035 — which is absent on purpose**: it is superseded and must not be merged; it stays as the record of the rejected mechanism. |
-| Closure records | 89 | one `*-status.md` per plan in `plans/closure/`, plus the eleven `r0NN` release receipts; ten plans have no record yet (C010, C033, C034, C036, C041, C048, C049, C050, C051, C052) |
+| Closure records | 91 | one `*-status.md` per plan in `plans/closure/`, plus the eleven `r0NN` release receipts; eight plans have no record yet (C010, C033, C034, C036, C041, C048, C050, C051) |
 
 The load-bearing decisions are:
 
