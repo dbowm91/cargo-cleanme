@@ -2,7 +2,7 @@
 
 > Component deep dive · part of the [architecture overview](overview.md)
 
-`src/progress.rs` — 1020 lines, 560 production (`progress.rs:560` opens the test
+`src/progress.rs` — 1020 lines, 560 production (`progress.rs:550` opens the test
 module), 16 `#[test]` functions.
 
 ## 1. Responsibility
@@ -13,26 +13,26 @@ one-line `indicatif` composition.
 
 Does **not** own:
 
-- **The final report** — that is stdout, via `report::render` (`main.rs:1661`) or
-  `output::scan` (`main.rs:1648`) or `output::log::scan` (`main.rs:1715`).
-  `Reporting` (`progress.rs:21`) is announced (`main.rs:1690`) then immediately
-  followed by `finish_and_clear()` (`main.rs:1633`); the phase is written into the
+- **The final report** — that is stdout, via `report::render` (`main.rs:1647`) or
+  `output::scan` (`main.rs:1634`) or `output::log::scan` (`main.rs:1701`).
+  `Reporting` (`progress.rs:21`) is announced (`main.rs:1676`) then immediately
+  followed by `finish_and_clear()` (`main.rs:1619`); the phase is written into the
   message and a draw is requested, but the clear lands before any `Reporting`
   frame can survive on screen, so no `Reporting` frame is ever seen.
 - **Any domain truth.** Every number the renderer shows is a side effect of an
   observer call; the report's numbers come from `ScanCounters`, carried in from
-  discovery at `main.rs:1426` and written into the report at `main.rs:1629`.
+  discovery at `main.rs:1731` and written into the report at `main.rs:1758`.
   Independent counter sets — see §8.
-- **Phase sequencing.** `cleanup.rs:1535-1539` maps `CleanMode` → `ScanPhase`; the
+- **Phase sequencing.** `cleanup.rs:1509-1513` maps `CleanMode` → `ScanPhase`; the
   renderer reacts to whatever phase a caller names.
 
 **The stdout/stderr separation is a contract, verified on three axes:**
 
 | Axis | Evidence |
 |---|---|
-| Draw target is fd 2 | `ProgressDrawTarget::stderr_with_hz(10)` (`progress.rs:269`) |
-| Report is fd 1 | `println!` for human (`main.rs:1661`), JSON (`main.rs:1660`), log (`main.rs:1660`), and both cleanup renderers (`main.rs:1239`, `main.rs:1210`) |
-| Clear precedes report | `finish_and_clear()` at `main.rs:1633` (scan), `main.rs:558` (cleanup) |
+| Draw target is fd 2 | `ProgressDrawTarget::stderr_with_hz(10)` (`progress.rs:259`) |
+| Report is fd 1 | `println!` for human (`main.rs:1647`), JSON (`main.rs:1646`), log (`main.rs:1646`), and both cleanup renderers (`main.rs:1217`, `main.rs:1188`) |
+| Clear precedes report | `finish_and_clear()` at `main.rs:1981` (scan), `main.rs:519` (cleanup) |
 
 The user-facing consequence: `cargo cleanme scan | jq` shows progress on the
 terminal and keeps stdout pipeable. §5 shows the TTY check is on **stderr only**,
@@ -43,14 +43,14 @@ which is exactly the axis that preserves this.
 used for the five candidate-row sizes — went away with the candidate rows M020
 retired. Everything the production half needs is `std` (`progress.rs:7-14`) or
 `indicatif`. The two `crate::` references that remain are test-only:
-`crate::report::format_bytes` (`progress.rs:826`) and `crate::error::AppError`
-(`progress.rs:910`).
+`crate::report::format_bytes` (`progress.rs:816`) and `crate::error::AppError`
+(`progress.rs:900`).
 
 > **Correction to the layer map.** The layer map (`architecture/overview.md` §5)
 > has drawn an edge from `progress` down to `traverse (measurement)`. There is
 > **no** `crate::traverse` reference anywhere in `progress.rs`, production or test.
 > The `progress → report` edge the same diagram omits was real until M020 and is
-> now **test-only** (`progress.rs:826`), so `progress` has no production crate
+> now **test-only** (`progress.rs:816`), so `progress` has no production crate
 > edge left at all. The overview's test-only back-edge table (§5) lists
 > `progress → error` only and needs `report` added to that row.
 
@@ -60,13 +60,13 @@ retired. Everything the production half needs is `std` (`progress.rs:7-14`) or
 
 | Variant | Work it represents | Entered from | Total known in advance? |
 |---|---|---|---|
-| `Discovery` | Filesystem walk for `Cargo.toml` | `main.rs:1400` | No — indeterminate |
-| `Resolution` | `cargo metadata` per manifest | `main.rs:1505` | No — no `units_total` ever |
-| `Analysis` | Parallel sizing + activity classification | `main.rs:1584-1585`, total at `workspace.rs:1619` | Yes — determinate |
-| `Reporting` | About to write the stdout report | `main.rs:1690` | No — never drawn |
-| `CleanupPreview` | Cargo's own `clean --dry-run` preview | `cleanup.rs:1536` | Yes — `cleanup.rs:1722` |
-| `CleanupSimulate` | Application simulation, no Cargo spawned | `cleanup.rs:1537` | Yes — `cleanup.rs:1722` |
-| `CleanupExecute` | Real cleanup through Cargo | `cleanup.rs:1538` | Yes — `cleanup.rs:1722` |
+| `Discovery` | Filesystem walk for `Cargo.toml` | `main.rs:1705` | No — indeterminate |
+| `Resolution` | `cargo metadata` per manifest | `main.rs:1494` | No — no `units_total` ever |
+| `Analysis` | Parallel sizing + activity classification | `main.rs:1573-1574`, total at `workspace.rs:1654` | Yes — determinate |
+| `Reporting` | About to write the stdout report | `main.rs:1676` | No — never drawn |
+| `CleanupPreview` | Cargo's own `clean --dry-run` preview | `cleanup.rs:1510` | Yes — `cleanup.rs:1701` |
+| `CleanupSimulate` | Application simulation, no Cargo spawned | `cleanup.rs:1511` | Yes — `cleanup.rs:1701` |
+| `CleanupExecute` | Real cleanup through Cargo | `cleanup.rs:1512` | Yes — `cleanup.rs:1701` |
 
 `ProgressObserver` — `progress.rs:39-53`. `Send + Sync`. All thirteen methods take
 `&self` and **all thirteen have default empty bodies**, so an implementor overrides
@@ -76,21 +76,21 @@ is a complete, allocation-free implementation.
 | Method | Argument | Meaning | Phases that use it |
 |---|---|---|---|
 | `phase(ScanPhase)` | new phase | Announce a transition; re-scopes the determinate scope | All four scan + all three cleanup phases |
-| `dirs_visited(u64)` | batch delta | Entries walked, batched at 512 (`discovery.rs:799-801`) | `Discovery` |
-| `dirs_pruned(u64)` | batch delta | Entries cut by prune rules, batched at 64 (`discovery.rs:864-866`) | `Discovery` |
-| `manifests_found(u64)` | batch delta | Validated `Cargo.toml` files (`discovery.rs:861`) | `Discovery` |
-| `discovery_issues(u64)` | final count | Discovery-stage diagnostics, kept separate from Cargo resolution failures (`main.rs:1419`) | `Discovery` → `Resolution` |
-| `workspaces_resolved(u64)` | batch delta | Successful `cargo metadata` runs (`workspace.rs:971`) | `Resolution` |
-| `cargo_failure()` | — | One Cargo workspace-resolution command failed, at either locate or metadata (`workspace.rs:850`, `:865`, `:880`, `:892`, `:949`, `:1106`, `:1128`, `:1152`) | `Resolution` |
-| `empty_skipped()` | — | Group skipped: no eligible bytes (`workspace.rs:2144`, `2428`) | `Analysis` |
-| `active_skipped()` | — | Group or workspace skipped: protected by source activity (`workspace.rs:2210`, `2447`) | `Analysis` |
-| `group_measured(u64)` | bytes | A group finished sizing (`workspace.rs:2459`) | `Analysis` |
-| `reportable_group(&Path, u64)` | path, bytes | A group qualifies for the report (`workspace.rs:2488`, `cleanup.rs:3855`) | `Analysis`, cleanup |
-| `units_total(ScanPhase, u64)` | phase, total | Announce the unit count for a phase | `Analysis` (`workspace.rs:2513`), cleanup (`cleanup.rs:2483`) |
-| `unit_completed(ScanPhase)` | phase | One unit finished | `Analysis` (`workspace.rs:2344-2460`), cleanup (21 sites, `cleanup.rs:2818-3493`) |
+| `dirs_visited(u64)` | batch delta | Entries walked, batched at 512 (`discovery.rs:803-805`) | `Discovery` |
+| `dirs_pruned(u64)` | batch delta | Entries cut by prune rules, batched at 64 (`discovery.rs:868-870`) | `Discovery` |
+| `manifests_found(u64)` | batch delta | Validated `Cargo.toml` files (`discovery.rs:865`) | `Discovery` |
+| `discovery_issues(u64)` | final count | Discovery-stage diagnostics, kept separate from Cargo resolution failures (`main.rs:1408`) | `Discovery` → `Resolution` |
+| `workspaces_resolved(u64)` | batch delta | Successful `cargo metadata` runs (`workspace.rs:1006`) | `Resolution` |
+| `cargo_failure()` | — | One Cargo workspace-resolution command failed, at either locate or metadata (`workspace.rs:885`, `:1067`, `:1080`, `:1095`, `:1178`, `:1341`, `:1363`, `:1387`) | `Resolution` |
+| `empty_skipped()` | — | Group skipped: no eligible bytes (`workspace.rs:2179`, `2428`) | `Analysis` |
+| `active_skipped()` | — | Group or workspace skipped: protected by source activity (`workspace.rs:2245`, `2447`) | `Analysis` |
+| `group_measured(u64)` | bytes | A group finished sizing (`workspace.rs:2494`) | `Analysis` |
+| `reportable_group(&Path, u64)` | path, bytes | A group qualifies for the report (`workspace.rs:2523`, `cleanup.rs:3833`) | `Analysis`, cleanup |
+| `units_total(ScanPhase, u64)` | phase, total | Announce the unit count for a phase | `Analysis` (`workspace.rs:2548`), cleanup (`cleanup.rs:2461`) |
+| `unit_completed(ScanPhase)` | phase | One unit finished | `Analysis` (`workspace.rs:2379-2495`), cleanup (21 sites, `cleanup.rs:2796-3471`) |
 
-`active_skipped` reports one active **workspace** (`workspace.rs:2210`) and one
-**group** (`workspace.rs:2447`); the source comment at `workspace.rs:2205-2209`
+`active_skipped` reports one active **workspace** (`workspace.rs:2245`) and one
+**group** (`workspace.rs:2482`); the source comment at `workspace.rs:2240-2244`
 records why the workspace count must not be added to the group counter.
 
 Everything else:
@@ -98,23 +98,23 @@ Everything else:
 | Item | Signature | Contract |
 |---|---|---|
 | `NoopObserver` | `pub struct NoopObserver` (`:57`) | Zero-cost observer; the crate's default in unit tests (152 `NoopObserver` references against 15 `TestObserver` ones across `src/` and `tests/`) |
-| `TestObserver::new` | `-> Self` (`:83`) | `Default` constructor |
+| `TestObserver::new` | `-> Self` (`:83-85`) | `Default` constructor |
 | `TestObserver::total_for` | `(phase: ScanPhase) -> Option<u64>` (`:87`) | **Last** total announced for a phase, or `None` |
 | `TestObserver::completed_count` | `(phase: ScanPhase) -> usize` (`:97`) | Count of `unit_completed` events for a phase |
-| `should_show_progress` | `(no_progress: bool) -> bool` (`:177`) | Gate; see §5 |
-| `IndicatifRenderer::new` | `(hidden: bool, verbose: bool) -> Self` (`:279`) | **Inverted** flag: `true` means *hidden*; `verbose` adds the counters to the line |
-| `…::new_in_memory_for_test` | `(verbose: bool) -> (Self, InMemoryTerm)` (`:300`) | Same composition, vt100-backed screen |
-| `…::is_hidden` | `-> bool` (`:313`) | Construction flag, not terminal capability |
-| `…::coordinated_bar_count` | `-> usize` (`:321`) | 1 visible / 0 hidden |
-| `…::has_shared_draw_target` | `-> bool` (`:328`) | `multi.is_some()` |
-| `…::set_determinate_total` | `(&self, total: u64)` (`:340`) | **No callers anywhere** — §6 |
-| `…::finish_and_clear` | `(&self)` (`:477`) | Wipes the transient region; returns `()` |
-| `…::refresh_count` | `-> u64` (`:431`) | Draws that passed the 100 ms gate |
-| `…::top_groups` | `-> Vec<(PathBuf, u64)>` (`:500`) | Clone of the ≤5-entry candidate list |
-| `…::determinate_total_value` | `-> u64` (`:504`) | Current scope's total |
-| `…::determinate_done_value` | `-> u64` (`:508`) | Current scope's completed count |
+| `should_show_progress` | `(no_progress: bool) -> bool` (`:167`) | Gate; see §5 |
+| `IndicatifRenderer::new` | `(hidden: bool, verbose: bool) -> Self` (`:258-277`) | **Inverted** flag: `true` means *hidden*; `verbose` adds the counters to the line |
+| `…::new_in_memory_for_test` | `(verbose: bool) -> (Self, InMemoryTerm)` (`:290`) | Same composition, vt100-backed screen |
+| `…::is_hidden` | `-> bool` (`:298-300`) | Construction flag, not terminal capability |
+| `…::coordinated_bar_count` | `-> usize` (`:311`) | 1 visible / 0 hidden |
+| `…::has_shared_draw_target` | `-> bool` (`:318`) | `multi.is_some()` |
+| `…::set_determinate_total` | `(&self, total: u64)` (`:330`) | **No callers anywhere** — §6 |
+| `…::finish_and_clear` | `(&self)` (`:467`) | Wipes the transient region; returns `()` |
+| `…::refresh_count` | `-> u64` (`:444-446`) | Draws that passed the 100 ms gate |
+| `…::top_groups` | `-> Vec<(PathBuf, u64)>` (`:448-450`) | Clone of the ≤5-entry candidate list |
+| `…::determinate_total_value` | `-> u64` (`:452-454`) | Current scope's total |
+| `…::determinate_done_value` | `-> u64` (`:456-458`) | Current scope's completed count |
 
-`IndicatifRenderer::refreshes` is the one public *field* (`progress.rs:220`); the
+`IndicatifRenderer::refreshes` is the one public *field* (`progress.rs:217`); the
 rest of the state is private.
 
 ## 3. The observer trait
@@ -136,48 +136,48 @@ total has no denominator.
 
 The renderer enforces the split strictly. `group_measured` is a **pure redraw
 trigger** — the renderer discards its `bytes` argument entirely
-(`progress.rs:491-493`) and never touches `determinate_done`; `active_skipped` is
-likewise draw-only (`progress.rs:486-490`). Asserted at `progress.rs:778-779`:
+(`progress.rs:504-506`) and never touches `determinate_done`; `active_skipped` is
+likewise draw-only (`progress.rs:499-503`). Asserted at `progress.rs:840-841`:
 after `group_measured(100)`, `determinate_done_value()` is still `0`; only
-`unit_completed` moves it (`progress.rs:829-830`).
+`unit_completed` moves it (`progress.rs:842-843`).
 
 **`Send + Sync` (`progress.rs:39`) is a contract, and today no call site
 exercises it across a thread.** The observer is threaded as a
-`&dyn ProgressObserver` (`main.rs:1399`, `discovery.rs:331`, `workspace.rs:464`),
+`&dyn ProgressObserver` (`main.rs:1704`, `discovery.rs:335`, `workspace.rs:499`),
 but every observer call in the crate happens on the calling thread. The
-`dua_core::walk_roots` pool (`discovery.rs:685`) is handed the *descend filter*
-closure (`discovery.rs:715`), not the observer; the observer is called from the
-consumer loop at `discovery.rs:762`. The bounded-parallel Cargo resolution
-(`workspace.rs:488-503`) likewise keeps the observer out of its workers. So
+`dua_core::walk_roots` pool (`discovery.rs:689`) is handed the *descend filter*
+closure (`discovery.rs:719`), not the observer; the observer is called from the
+consumer loop at `discovery.rs:766`. The bounded-parallel Cargo resolution
+(`workspace.rs:523-538`) likewise keeps the observer out of its workers. So
 `Send + Sync` is forward-looking permission, not a bound the current code needs —
 and it is exactly why the trait is also the reason every method takes `&self`:
 shared counters under `&self` require interior mutability, `AtomicU64` for the
 counters, `Mutex` for the candidate list, the phase, and the draw timestamp
-(`progress.rs:218-230`).
+(`progress.rs:208-220`).
 
 **Why a trait and not a direct `indicatif` call.** Two independent reasons.
 **Testability:** `discovery`, `workspace` and `cleanup` are tested with
 `NoopObserver` (152 references across `src/` and `tests/`; `cleanup.rs` alone
 names it 81 times) and with
-`TestObserver` for event assertions (`cleanup.rs:8741`, `:8002`, `:8566`;
-`workspace.rs:5426`, `:5838`); without a trait every one of those tests would need
+`TestObserver` for event assertions (`cleanup.rs:11243`, `:11277`, `:11942`;
+`workspace.rs:6209`, `:6745`); without a trait every one of those tests would need
 a real terminal or a global renderer hook. **Multiple independent producers, one
 renderer:** the scan and cleanup paths each build a single `IndicatifRenderer`
-(`main.rs:489`, `main.rs:1715`) and never learn about one another — none of
+(`main.rs:500`, `main.rs:1701`) and never learn about one another — none of
 `discovery`, `workspace`, `cleanup` imports `indicatif` (the only `indicatif` use
 in `src/` is in this file), and none knows whether the renderer is a spinner, a TTY
 bar, a test double, or absent. A third producer exists since M014: the
 interactive candidate listing runs on its own **hidden** renderer
-(`main.rs:502`), because a live bar would fight the repainting selection list.
+(`main.rs:513`), because a live bar would fight the repainting selection list.
 
 **"The observer must never be able to fail a scan" — honoured.** Enforced at four
-levels, and `main.rs:1397-1398` is accurate. **No fallible signature exists:**
+levels, and `main.rs:1704-1705` is accurate. **No fallible signature exists:**
 every method returns `()` (`progress.rs:40-52`), so there is nothing to propagate
 and no `?` is ever written against an observer. **Construction is infallible:**
-`new` returns `Self`, not `Result` (`progress.rs:261`) — a terminal that cannot be
-drawn to is the `hidden` branch, not an error (`progress.rs:262-264`).
+`new` returns `Self`, not `Result` (`progress.rs:258`) — a terminal that cannot be
+drawn to is the `hidden` branch, not an error (`progress.rs:252-254`).
 **The one fallible indicatif call is discarded:** `finish_and_clear` does
-`let _ = multi.clear();` (`progress.rs:424`). **Throttling bounds the cost**, so
+`let _ = multi.clear();` (`progress.rs:427`). **Throttling bounds the cost**, so
 progress cannot dominate a fast scan.
 
 The comment does *not* claim a runtime recovery path, because there is none to
@@ -187,37 +187,37 @@ need: degradation happens once, at construction, via the caller's boolean.
 
 **Indeterminate: `Discovery`, `Resolution`, `Reporting`.** No `units_total` is ever
 emitted for these. `Discovery` cannot have one without a pre-scan
-(`progress.rs:814-818` asserts the total must be `0`, with the reason in the assert
+(`progress.rs:827-831` asserts the total must be `0`, with the reason in the assert
 message). `Resolution` has no cheap cardinality — one subprocess per manifest,
 failures unknown until run. `Reporting` is never left on screen.
 
 **Determinate: `Analysis` and the three cleanup phases.** `Analysis` gets its
-total from `workspace::analyze_groups` at `workspace.rs:2513` (and redundantly from
-`main.rs:1947`). Cleanup gets its total at `cleanup.rs:2483`, gated on complete
-ownership coverage — the comment at `cleanup.rs:2481-2482` is explicit that a
+total from `workspace::analyze_groups` at `workspace.rs:2573` (and redundantly from
+`main.rs:1933`). Cleanup gets its total at `cleanup.rs:2461`, gated on complete
+ownership coverage — the comment at `cleanup.rs:2459-2460` is explicit that a
 partial total would be a lie.
 
-**Re-scoping semantics.** `main.rs:1640` says *"Phase first (re-scopes totals),
+**Re-scoping semantics.** `main.rs:1626` says *"Phase first (re-scopes totals),
 then total (starts fresh scope)"*. Verified against the renderer; the two steps
 are distinct operations:
 
-- `phase(p)` → `reset_totals_for_phase(p)` (`progress.rs:450`, `:326-333`): if `p`
+- `phase(p)` → `reset_totals_for_phase(p)` (`progress.rs:440`, `:316-323`): if `p`
   differs from `current_phase`, zero both determinate counters. The bar itself
   carries no length to re-scope — it is a spinner — so the visible effect is that
   the *message* loses its fraction, because the total is zero again.
-- `units_total(p, n)` → `reset_totals_for_phase(p)` **again** (`progress.rs:508`),
-  then `apply_total(n)` (`progress.rs:509`, `:335-341`): store `n`, zero
+- `units_total(p, n)` → `reset_totals_for_phase(p)` **again** (`progress.rs:498`),
+  then `apply_total(n)` (`progress.rs:499`, `:325-331`): store `n`, zero
   `determinate_done`. The bar's position is re-applied on the next draw
-  (`progress.rs:410-414`).
+  (`progress.rs:400-404`).
 
-The second reset is idempotent (same phase, so the `if` at `progress.rs:328` does
+The second reset is idempotent (same phase, so the `if` at `progress.rs:318` does
 not fire) and exists as defence in depth: `units_total` re-scopes on the phase
 carried *by the event itself*, not only on an explicit `phase()` call. That is the
-M8 fix named at `progress.rs:505-507`, tested at `progress.rs:833-850`.
+M8 fix named at `progress.rs:495-497`, tested at `progress.rs:823-840`.
 
 **User-visible meaning:** a phase change makes the fraction vanish from the line
 rather than carrying a partial count into unrelated work. Asserted at
-`progress.rs:858-861` (`Analysis` at 1/5, then `CleanupSimulate` → total `0`,
+`progress.rs:848-851` (`Analysis` at 1/5, then `CleanupSimulate` → total `0`,
 done `0`).
 
 ## 5. Deciding whether to show progress
@@ -225,25 +225,28 @@ done `0`).
 **Two gates, and they are different kinds of thing.** A call site must satisfy
 both before a renderer exists at all.
 
-1. **Format gate** — `main.rs:1394-1395` (scan) and `main.rs:465-466` (cleanup),
+1. **Format gate** — `main.rs:1388-1389` (scan) and `main.rs:476-477` (cleanup),
    both `options.format == OutputFormat::Human && progress::should_show_progress(no_progress)`.
 2. **Construction gate** — `IndicatifRenderer::new(!show, options.verbose)` at
-   `main.rs:1715` and `main.rs:489`. The renderer's `hidden` flag is the
+   `main.rs:1701` and `main.rs:500`. The renderer's `hidden` flag is the
    *negation* of the gate, so `show` being false produces a renderer whose every
    draw path short-circuits.
 
 A third condition sits behind the format gate, inside
-`should_show_progress(no_progress: bool) -> bool` — `progress.rs:163-177`. Three
-conditions, evaluated in order, each an early `return false`:
+`should_show_progress(no_progress: bool) -> bool` — `progress.rs:163-167`. It is
+**one boolean expression**, not three early returns (`progress.rs:166`):
+`!no_progress && !term_is_dumb() && stderr_is_terminal()`. The three conditions
+are its conjuncts, evaluated left to right and short-circuiting on the first
+false one:
 
 | # | Condition | Line | Effect |
 |---|---|---|---|
-| 1 | `no_progress == true` | `progress.rs:164-166` | `--no-progress` wins outright |
-| 2 | `TERM == "dumb"` | `progress.rs:167-169`, via `term_is_dumb` (`:185-187`) | Dumb terminal |
-| 3 | `!stderr_is_terminal()` | `progress.rs:173-175` | stderr is not a TTY |
+| 1 | `no_progress == true` | `progress.rs:166` | `--no-progress` wins outright |
+| 2 | `TERM == "dumb"` | `progress.rs:166`, via `term_is_dumb` (`:175-177`) | Dumb terminal |
+| 3 | `!stderr_is_terminal()` | `progress.rs:179-182` | stderr is not a TTY |
 
 **TTY detection is on stderr, and only stderr.** `stderr_is_terminal`
-(`progress.rs:189-192`) is `std::io::stderr().is_terminal()` via
+(`progress.rs:179-182`) is `std::io::stderr().is_terminal()` via
 `std::io::IsTerminal`. **stdout is never inspected.**
 
 The table below therefore describes `--format human` only. Under the default
@@ -262,8 +265,8 @@ The row-3 asymmetry is real but is conventional Unix behaviour (a tool writes to
 the terminal it is attached to); the crate is *more* permissive here than an
 `is_stdout_terminal` check would be.
 
-**Both non-Human formats suppress progress on a TTY** (`main.rs:1394-1395`,
-`main.rs:465-466`). JSON is a deliberate choice: a machine-readable consumer should get
+**Both non-Human formats suppress progress on a TTY** (`main.rs:1388-1389`,
+`main.rs:476-477`). JSON is a deliberate choice: a machine-readable consumer should get
 no ANSI noise in any captured stream. But the *scope* is too wide, because
 progress goes to stderr and JSON to stdout. A user running `--format json` on a
 TTY loses all feedback about a scan that can take minutes, for no correctness
@@ -275,7 +278,7 @@ it.
 `--format log` exists to be *read by a program* line by line. A spinner
 interleaving control sequences with `LogLine` records would corrupt that stream,
 so the format gate is load-bearing there in a way it is not for JSON. Log mode
-also drops the scan's per-diagnostic stderr fan-out (`main.rs:1666`, gated on
+also drops the scan's per-diagnostic stderr fan-out (`main.rs:1652`, gated on
 `options.format != OutputFormat::Log`) so its stderr carries
 only `--stats`; the diagnostics instead ride along as the log line's
 `diagnostics=N` count (`output.rs:344`). Progress suppression and diagnostic
@@ -283,26 +286,26 @@ suppression are separate decisions that happen to agree, and each was made for
 its own reason.
 
 **Testability of the gate.** The `TERM` branch is now asserted on
-`term_is_dumb` (`progress.rs:185-187`) rather than on `should_show_progress`.
+`term_is_dumb` (`progress.rs:175-177`) rather than on `should_show_progress`.
 It used to assert `!should_show_progress(false)` under `TERM=dumb`, which holds
 in CI because stderr is not a TTY there: the assertion passed with condition 2
 deleted. The negation is checked too, under `TERM=xterm-256color`, so the test
 now fails if the branch is removed rather than passing for the wrong reason. The
-restore of the process-global `TERM` is an RAII guard (`progress.rs:730-743`), so
+restore of the process-global `TERM` is an RAII guard (`progress.rs:720-733`), so
 a panic mid-test cannot leave `TERM=dumb` behind for every later test in the
 binary.
 `should_show_progress_respects_flag_and_dumb_term`
-(`progress.rs:711-728`) covers conditions 1 and 2. Condition 3 — the TTY branch —
+(`progress.rs:776-783`) covers conditions 1 and 2. Condition 3 — the TTY branch —
 is **never exercised by any test in the crate**: every integration case that runs
 a scan or cleanup passes `--no-progress` (46 occurrences, `tests/cli_contract.rs:178`
-through `:4457`) and `tests/end_to_end.rs:132` uses `NoopObserver` directly. The
+through `:5189`) and `tests/end_to_end.rs:132` uses `NoopObserver` directly. The
 format gate itself has no unit test at all — it is a bare `&&` at two sites in
 `main.rs`, and none of `main.rs`'s four inline tests reaches it. The most
 consequential branch is the only untested one.
 
 ## 6. The indicatif renderer
 
-**Internal state** (`progress.rs:213-231`):
+**Internal state** (`progress.rs:203-221`):
 
 | Field | Purpose |
 |---|---|
@@ -312,7 +315,7 @@ consequential branch is the only untested one.
 | `main: Option<ProgressBar>` | The one drawn line: phase, fraction, counters — all in its message |
 | `top: Mutex<Vec<(PathBuf, u64)>>` | ≤5 largest reportable groups, sorted. **Not drawn** — `top_groups` is the only accessor |
 | `last_draw: Mutex<Option<Instant>>` | The throttle's previous-draw timestamp |
-| `refreshes: AtomicU64` | Draws that passed the gate; `pub` (`progress.rs:220`) |
+| `refreshes: AtomicU64` | Draws that passed the gate; `pub` (`progress.rs:217`) |
 | `visited/pruned/manifests/workspaces/discovery-errors/cargo-failures/eligible` | Display-only counters. Discovery-stage diagnostics and Cargo resolution failures remain separate totals. |
 | `determinate_total/determinate_done` | The current scope's progress pair |
 | `current_phase: Mutex<Option<ScanPhase>>` | Re-scoping detector |
@@ -321,78 +324,78 @@ consequential branch is the only untested one.
 M020 retired them. See §7.
 
 **The one line is composed, not templated.** `compose_message`
-(`progress.rs:365-388`) builds a `String`: the phase label from `phase_label`
-(`progress.rs:348-358`), then ` {done}/{total}` once a total is known
-(`progress.rs:370-374`), then the counters when the renderer is verbose
-(`progress.rs:378-387`). The result is handed to `main.set_message`
-(`progress.rs:406`). Nothing else is written to the terminal.
+(`progress.rs:368-391`) builds a `String`: the phase label from `phase_label`
+(`progress.rs:351-361`), then ` {done}/{total}` once a total is known
+(`progress.rs:360-364`), then the counters when the renderer is verbose
+(`progress.rs:368-377`). The result is handed to `main.set_message`
+(`progress.rs:396`). Nothing else is written to the terminal.
 
 **Throttling is three independent mechanisms, not one:** (1) `maybe_draw`'s own
-100 ms wall-clock gate (`progress.rs:394-401`), the one `refreshes` counts; (2)
+100 ms wall-clock gate (`progress.rs:393-424`), the one `refreshes` counts; (2)
 indicatif's `RateLimiter` built by `stderr_with_hz(10)`, 100 ms interval, burst
-capacity 20 (indicatif `draw_target.rs:445-459`, `MAX_BURST = 20` at `:503`); (3)
-`enable_steady_tick(100 ms)` (`progress.rs:272`), indicatif's ticker thread, which
+capacity 20 (indicatif `draw_target.rs:445-459`, `MAX_BURST = 20` at `:493`); (3)
+`enable_steady_tick(100 ms)` (`progress.rs:274`), indicatif's ticker thread, which
 advances the spinner independently of any event. Effective ceiling: 10 Hz with
 bursts to 20. The doc comment's "Refresh capped at 10 Hz; never redrawn per
-filesystem entry" (`progress.rs:210`) is accurate but understates that the
+filesystem entry" (`progress.rs:200`) is accurate but understates that the
 crate's own gate sits in front of indicatif's.
 
-**`maybe_draw` ticks in both modes** (`progress.rs:409`). Before M020 the spinner
+**`maybe_draw` ticks in both modes** (`progress.rs:399`). Before M020 the spinner
 froze the moment a total became known, because the tick was in the indeterminate
 branch only. `main.set_position(..)` is now applied only when a total is known
-(`progress.rs:410-414`).
+(`progress.rs:418-421`).
 
-**`set_determinate_total` (`progress.rs:322-324`) is dead code.** It stores
+**`set_determinate_total` (`progress.rs:325-327`) is dead code.** It stores
 `determinate_total` and does nothing else: M020 removed its `main.set_length(..)`
 call, so it no longer touches the bar at all. It still does **not** zero
-`determinate_done`, unlike `apply_total` (`progress.rs:335-341`). Grep across
+`determinate_done`, unlike `apply_total` (`progress.rs:338-344`). Grep across
 `src/` and `tests/` returns exactly one hit: its own definition. Its doc comment
-claims "this concrete helper remains for direct callers" (`progress.rs:317-321`);
+claims "this concrete helper remains for direct callers" (`progress.rs:307-311`);
 there are none. Because the drawn fraction is composed from those same two
-atomics (`progress.rs:368-374`), it is still the one entry point that can leave
+atomics (`progress.rs:358-364`), it is still the one entry point that can leave
 the *message* inconsistent — a total set with a done-count left over from a
 previous scope. The canonical inventory of deliberately-kept dead public API is
 `architecture/overview.md` §10.1; this method belongs in it.
 
 **Over-100% is guarded on the bar, but not in the message.** `maybe_draw` clamps
-at `progress.rs:413`: `main.set_position(done.min(total))`. A caller emitting more
+at `progress.rs:403`: `main.set_position(done.min(total))`. A caller emitting more
 `unit_completed` than announced units stops the *bar* at 100%. The atomic
 `determinate_done` is *not* clamped, so `determinate_done_value()` can exceed
 `determinate_total_value()` — visible only through the test accessor. The drawn
 *message* is not clamped either: `compose_message` formats `done/total` from the
-raw atomics (`progress.rs:370-374`), so an over-announced completion count
+raw atomics (`progress.rs:368-377`), so an over-announced completion count
 renders as `130/100` in the text while the bar's own position stops at 100%.
 
 **`refresh_count`, `determinate_total_value`, `determinate_done_value`,
 `top_groups`, `is_hidden`, `coordinated_bar_count`, `has_shared_draw_target` all
 have no production caller** — they are consumed only by the module's own tests
-(`progress.rs:576-584`, `:552-554`, `:687-690`, `:755`, `:766-781`, `:841`,
-`:926-938`). Grep across `src/` and `tests/` finds no use of any of them outside
+(`progress.rs:582-599`, `:542-544`, `:677-680`, `:745`, `:756-771`, `:831`,
+`:916-928`). Grep across `src/` and `tests/` finds no use of any of them outside
 `src/progress.rs`. They are `pub` rather than `#[cfg(test)]` so an out-of-crate
 consumer could assert on them.
 
-**`finish_and_clear` (`progress.rs:419-429`)** calls `multi.clear()` then
+**`finish_and_clear` (`progress.rs:427-443`)** calls `multi.clear()` then
 `finish_and_clear()` on the main bar. Clearing matters because the
-report is written with `println!` (`main.rs:1661`, `main.rs:1210`), which emits `\n` and
+report is written with `println!` (`main.rs:1647`, `main.rs:1188`), which emits `\n` and
 nothing else — any residual frame would remain interleaved above the report in
-terminal history. Idempotent (`progress.rs:828-829` calls it twice) and safe when
-hidden (`progress.rs:420-422`).
+terminal history. Idempotent (`progress.rs:818-819` calls it twice) and safe when
+hidden (`progress.rs:427-430`).
 
 **`top_groups` is an observation, not a display.** "Top" means: sorted descending by
 bytes with a path-ascending tiebreak, **truncated to 5**
-(`progress.rs:497-500`). The sort is stable and total, so the same input yields the
+(`progress.rs:487-490`). The sort is stable and total, so the same input yields the
 same five entries in the same order. Since M020 nothing is drawn from it —
 `maybe_draw` writes no rows at all — so it is purely the accessor for the largest
 candidates the renderer observed, and the only thing keeping the `PathBuf` clone
 and the sort alive.
 
-**Hidden short-circuit.** `maybe_draw` returns at `progress.rs:391-393` *before*
+**Hidden short-circuit.** `maybe_draw` returns at `progress.rs:393-396` *before*
 touching the mutex or calling `Instant::now()`; `finish_and_clear` at
-`progress.rs:420-422`; `coordinated_bar_count` / `has_shared_draw_target` return
-`0`/`false` at `progress.rs:304-306`/`progress.rs:311-313`. `set_determinate_total`
+`progress.rs:427-430`; `coordinated_bar_count` / `has_shared_draw_target` return
+`0`/`false` at `progress.rs:306-311`/`progress.rs:313-318`. `set_determinate_total`
 has **no** hidden branch any more — it is a bare atomic store
-(`progress.rs:322-324`), which is harmless because a hidden renderer never
-composes a message. Test at `progress.rs:535-537` fires 1000 events and asserts
+(`progress.rs:325-327`), which is harmless because a hidden renderer never
+composes a message. Test at `progress.rs:525-527` fires 1000 events and asserts
 `refresh_count() == 0`.
 
 **The `in_memory` feature.** `Cargo.toml:70` declares
@@ -403,41 +406,41 @@ backed by an in-process `Screen` whose frames are read back as a `String` via
 `contents()` (indicatif `in_memory.rs:19`, `:32`).
 
 Why a **production** dependency, not a dev-dependency: the affordance is compiled
-into the shipped library API. `new_in_memory_for_test` (`progress.rs:282`) is a
+into the shipped library API. `new_in_memory_for_test` (`progress.rs:284`) is a
 `pub fn` on a `pub struct` in `src/` returning `(Self, indicatif::InMemoryTerm)` —
 it names the type in its signature, and a dev-dependency is not linked into the
 library, so a `pub fn` there could not mention `InMemoryTerm` at all.
 `#[cfg(test)]`-gating would mean the composition is only ever compiled under
 `cargo test`, so production and test paths could silently diverge. As written,
-`progress.rs:284-289` builds the *same* one-`MultiProgress` + one-bar
-composition as `new` (`progress.rs:268-271`), differing only in the draw target:
+`progress.rs:285-291` builds the *same* one-`MultiProgress` + one-bar
+composition as `new` (`progress.rs:258-282`), differing only in the draw target:
 the test exercises production wiring, not a parallel one.
 
 ## 7. Coordinated single-bar rendering
 
 **The coordination mechanism is `MultiProgress::add` interception.** `new()`
 creates one `MultiProgress` over a single `stderr_with_hz(10)` target
-(`progress.rs:268-270`), then adds **one** bar via `multi.add(...)`
-(`progress.rs:271`). Per indicatif's contract, a bar inserted with `add`
+(`progress.rs:265-267`), then adds **one** bar via `multi.add(...)`
+(`progress.rs:268`). Per indicatif's contract, a bar inserted with `add`
 has *"the draw target changed to a remote draw target that is intercepted by the
 multi progress object overriding custom `ProgressDrawTarget` settings"* (indicatif
 `multi.rs:211-212`). Consequence: **no bar owns the terminal** — it reports state
 to the `MultiProgress`, which is the only thing that moves the cursor. This is
 what prevents the classic multi-bar failure where each bar independently rewrites
-the same region. The comment at `progress.rs:265-267` states this correctly.
+the same region. The comment at `progress.rs:255-257` states this correctly.
 
 **The `MultiProgress` is retained even though it holds one bar** — deliberately,
 so that there is exactly one owner of terminal state. `has_shared_draw_target`
-(`progress.rs:310-315`) is the accessor for that fact and is still true for the
-visible renderer. `coordinated_bar_count` (`progress.rs:303-308`) returns **1**
-visible / 0 hidden. **Both are consumed only by the test at `progress.rs:553-554`.**
+(`progress.rs:313-318`) is the accessor for that fact and is still true for the
+visible renderer. `coordinated_bar_count` (`progress.rs:306-311`) returns **1**
+visible / 0 hidden. **Both are consumed only by the test at `progress.rs:543-544`.**
 No production code reads them, so they cannot influence behaviour — the test that
 uses them is the only evidence the one-bar composition is intact.
 
 **The five candidate rows are gone.** M005A §7.4 specified them; M020 retired
 them because on a real run they were empty (a spinner glyph and nothing else) for
 almost the whole traversal, so the "progress" occupied six terminal lines and said
-nothing. `rows: Vec<ProgressBar>` is no longer a field (`progress.rs:213-231`),
+nothing. `rows: Vec<ProgressBar>` is no longer a field (`progress.rs:210-228`),
 `maybe_draw` writes no rows, and `finish_and_clear` clears one bar, not six.
 
 **The phase is the message, and that was a defect fix.** The old renderer wrote
@@ -445,39 +448,39 @@ the phase into the bar's *prefix* via `set_prefix`. indicatif's default spinner
 template is `{spinner} {msg}` (indicatif `style.rs:41-42`, `default_spinner`) — it
 does not render the prefix at all. The phase transitions were therefore
 **invisible on the terminal**: the bar spun, but nothing said what work was
-running. M020 moved the phase into the message (`progress.rs:449-458`,
-`progress.rs:365-388`), and the label comes from the exhaustive `phase_label`
-match (`progress.rs:348-358`).
+running. M020 moved the phase into the message (`progress.rs:462-471`,
+`progress.rs:368-391`), and the label comes from the exhaustive `phase_label`
+match (`progress.rs:350-361`).
 
 **A phase transition does not retire the bar.** The single bar is created once in
-`new()` (`progress.rs:271`) and lives for the whole process. A phase change
-rewrites the *message* (`progress.rs:406`) and resets the determinate counters
-(`progress.rs:326-333`); the bar object is the same throughout, so artefacts are a
+`new()` (`progress.rs:268`) and lives for the whole process. A phase change
+rewrites the *message* (`progress.rs:408-409`) and resets the determinate counters
+(`progress.rs:329-336`); the bar object is the same throughout, so artefacts are a
 non-issue *within* a run; the single lifecycle event is `finish_and_clear`.
 
 **Terminal resize is not handled by this module.** No `SIGWINCH` handling, no
 cached width, no reflow logic — nothing in `progress.rs` reads a terminal size.
 Re-measurement is indicatif's job per draw. The one fixed size is the test
-constant `InMemoryTerm::new(24, 120)` (`progress.rs:283`), which gives the vt100
+constant `InMemoryTerm::new(24, 120)` (`progress.rs:285`), which gives the vt100
 screen a defined frame and has no production counterpart.
 
 **Determinate and indeterminate never actually coexist.** The bar is created as
-`ProgressBar::new_spinner()` (`progress.rs:271`) and never becomes a length bar:
+`ProgressBar::new_spinner()` (`progress.rs:268`) and never becomes a length bar:
 `maybe_draw` sets a *position* only when a total is known
-(`progress.rs:410-414`), and the determinate fraction is carried by the
-**message** (`progress.rs:390-394`), not by the bar's own template. So the bar
+(`progress.rs:418-422`), and the determinate fraction is carried by the
+**message** (`progress.rs:371-377`), not by the bar's own template. So the bar
 spins in both modes and the numbers live in the text — which is exactly why the
 fraction is visible at all under `{spinner} {msg}`.
 
 **Capability degradation is two-layer, and only the first is visible here.** Layer
-1 is the crate's own: `TERM=dumb` (`progress.rs:167`) and stderr-is-a-TTY
-(`progress.rs:173`) — no `CI` check, no `NO_COLOR` check, no "is `TERM` unset"
+1 is the crate's own: `TERM=dumb` (`progress.rs:175`) and stderr-is-a-TTY
+(`progress.rs:179`) — no `CI` check, no `NO_COLOR` check, no "is `TERM` unset"
 check; grepping `src/` for `NO_COLOR` / `CI` finds nothing progress-related. Layer
 2 is indicatif's own: `stderr_with_hz` returns `Self::hidden()` when
 `!term.is_term() || is_dumb()` (indicatif `draw_target.rs:80-81`, `is_dumb` from
 `console` at `draw_target.rs:12`).
 
-> **Divergence worth naming.** `IndicatifRenderer::is_hidden()` (`progress.rs:295-297`)
+> **Divergence worth naming.** `IndicatifRenderer::is_hidden()` (`progress.rs:298-300`)
 > returns the *construction flag*, not the effective terminal capability;
 > `MultiProgress::is_hidden()` (indicatif `multi.rs:321-323`) is the capability.
 > They differ whenever the crate's gate and indicatif's gate disagree, and
@@ -493,80 +496,80 @@ exit code? No — definitively.** Traced end to end:
 
 1. No trait method returns a `Result` (`progress.rs:40-52`); nothing to propagate.
 2. No caller in `src/` writes `?` against an observer call. All are bare
-   statements: `discovery.rs:792`, `workspace.rs:2513`, `cleanup.rs:2483`,
-   `main.rs:1947`.
-3. `new` is infallible (`progress.rs:261`); the only fallible indicatif call,
-   `multi.clear()`, has its `io::Result` dropped at `progress.rs:424`.
+   statements: `discovery.rs:796`, `workspace.rs:2548`, `cleanup.rs:2461`,
+   `main.rs:1933`.
+3. `new` is infallible (`progress.rs:258`); the only fallible indicatif call,
+   `multi.clear()`, has its `io::Result` dropped at `progress.rs:438`.
 4. The exit code comes from scan truth only: `Ok(1)` iff `full_incomplete`
-   (`main.rs:1781-1787`), else `Ok(0)` (`main.rs:1788-1792`). No progress value
+   (`main.rs:2127-2128`), else `Ok(0)` (`main.rs:2130`). No progress value
    participates, and a failed state publish does not participate either.
 
-`main.rs:1397-1398` is accurate, and the mechanism is exactly infallible
+`main.rs:1704-1705` is accurate, and the mechanism is exactly infallible
 construction plus refresh throttling.
 
 **Is progress output guaranteed to go to stderr and never stdout? Yes.** The only
-production draw target is `stderr_with_hz` (`progress.rs:269`); the in-memory
+production draw target is `stderr_with_hz` (`progress.rs:266`); the in-memory
 constructor never touches fd 2. Every stdout write in the pipeline is a report
-`println!` — scan at `main.rs:1660` (JSON), `:1484` (log), `:1490` (human);
-cleanup at `main.rs:1239` (JSON), `:1036` (log), `:1041` (the empty-scope note),
-`:1047` ("Nothing to clean."), and `:1053` / `:1063` (human). The `--stats` case
-holds too: stats go to stderr (`main.rs:590`, `:1585`), as `main.rs:497-510` and
-`main.rs:1756-1773` require.
-Cleanup's state-generation line (`main.rs:494`) is likewise stdout, so it is
+`println!` — scan at `main.rs:1994` (JSON), `:2003` (log), `:2009` (human);
+cleanup at `main.rs:1446` (JSON), `:1448` (log), `:1453` (the empty-scope note),
+`:1459` ("Nothing to clean."), and `:1465` / `:1475` (human). The `--stats` case
+holds too: stats go to stderr — cleanup at `main.rs:698-699`, scan at
+`main.rs:2104-2105` — and never to stdout.
+Cleanup's state-generation line (`main.rs:691`) is likewise stdout, so it is
 behind the same Human-only gate as the human report — and, since M020, behind a
-`--verbose` gate as well (`main.rs:488-490`), because which state generation a
+`--verbose` gate as well (`main.rs:685-688`), because which state generation a
 run used is debugging information rather than a result.
 
 **Are the observer calls cheap enough for a hot loop? Mostly yes, one exception.**
 The trait doc requires *"Implementations MUST NOT allocate per visited entry;
 directory counters are aggregated in batches"* (`progress.rs:30-31`), and producers
-honour it: `discovery.rs:778-780` batches `dirs_visited` at 512 entries,
-`discovery.rs:843-845` batches `dirs_pruned` at 64. Per-call cost is one relaxed
-`fetch_add` (`progress.rs:460`, `:464`).
+honour it: `discovery.rs:782-784` batches `dirs_visited` at 512 entries,
+`discovery.rs:847-849` batches `dirs_pruned` at 64. Per-call cost is one relaxed
+`fetch_add` (`progress.rs:477`, `:473`).
 
 The exception: **`unit_completed` takes a `Mutex` on every call** —
-`reset_totals_for_phase` locks `current_phase` (`progress.rs:327`) before checking
+`reset_totals_for_phase` locks `current_phase` (`progress.rs:329`) before checking
 whether the phase changed. That lock is taken by every `unit_completed` (21 sites
-in `cleanup.rs:2818-3493`, 6 in `workspace.rs:2344-2460`) and every `units_total`.
+in `cleanup.rs:2796-3471`, 6 in `workspace.rs:2379-2495`) and every `units_total`.
 Bounded by group and unit count, not entry count, so not a hot-loop problem — but
 an uncontended lock per progress unit that a `load`/`store` on an `AtomicU8` phase
 tag would avoid.
 
 **Does a hidden renderer still pay observer cost? Yes, on two paths.** Counters are
 never gated on `hidden` — each of the counter methods is one relaxed
-`fetch_add` (`progress.rs:459-482`). Negligible, but the module doc's "the no-op
+`fetch_add` (`progress.rs:449-472`). Negligible, but the module doc's "the no-op
 observer is effectively free" (`progress.rs:4`) describes `NoopObserver`, **not**
-`IndicatifRenderer::new(true, false)`. And `reportable_group` (`progress.rs:494-503`)
+`IndicatifRenderer::new(true, false)`. And `reportable_group` (`progress.rs:507-516`)
 increments `eligible`, takes the `top` mutex, **clones the `PathBuf`**, pushes,
 sorts and truncates — *then* calls `maybe_draw`, which returns immediately. Test
-`progress.rs:538-539` confirms the hidden renderer still builds its top-5
+`progress.rs:582-599` confirms the hidden renderer still builds its top-5
 (`assert_eq!(hidden.top_groups().len(), 1)`). `cargo_failure`, `empty_skipped`,
 `active_skipped` and `group_measured` are pure `maybe_draw` calls, one `hidden`
 check each.
 
 **Can the bar's counts disagree with the report? Yes, by construction.** The
-renderer's counters (`progress.rs:221-227`) and `ScanCounters` (`main.rs:1629`)
+renderer's counters (`progress.rs:211-217`) and `ScanCounters` (`main.rs:1615`)
 are independent values fed by independent increments. The bar's `visited` counts
 **every entry** — `dirs_visited` receives `batch_visited += 1` per entry including
-files (`discovery.rs:793`) — while `ScanCounters.directories_visited` counts
+files (`discovery.rs:797`) — while `ScanCounters.directories_visited` counts
 **directories only**: *"`directories_visited` counts directories only; `visited`
 keeps counting every entry (files included) as the traversal total (L6)"*
-(`discovery.rs:774-775`). So one run shows "visited N" on the bar and a different,
-smaller visited-entries number in the report (`main.rs:1628`), and neither labels
+(`discovery.rs:778-779`). So one run shows "visited N" on the bar and a different,
+smaller visited-entries number in the report (`main.rs:1614`), and neither labels
 the other. The hardcoded `analyzing` label that used to compound this is gone:
-`phase_label` (`progress.rs:348-358`) names the real phase, so a `CleanupExecute`
+`phase_label` (`progress.rs:351-361`) names the real phase, so a `CleanupExecute`
 run reads `cleaning 3/12 …` rather than `analyzing 3/12 …`. The duplication is the
 root cause; sharing one counter set removes both symptoms.
 
 **Is `ScanPhase` exhaustively handled, so a new phase cannot be silently ignored?
 Yes.** The single `match` over `ScanPhase` in the entire crate is at
-`progress.rs:348-358`, exhaustive over all seven variants with **no `_` catch-all
+`progress.rs:338-348`, exhaustive over all seven variants with **no `_` catch-all
 arm**. Adding a variant is a compile error there. This is the correct choice: a
 `_` arm would let a new phase render with no label and no re-scoping — exactly the
 silent-ignore failure the question is about.
 
 **Can the in-memory test renderer corrupt a real terminal? No.**
-`new_in_memory_for_test` (`progress.rs:282-293`) builds
+`new_in_memory_for_test` (`progress.rs:284-296`) builds
 `ProgressDrawTarget::term_like_with_hz(Box::new(term.clone()), 10)` over a
 vt100-backed `InMemoryTerm`. It never constructs a `console::Term` for fd 2, so it
 cannot emit escape sequences to a real display even if a test leaked the renderer.
@@ -575,10 +578,10 @@ cannot emit escape sequences to a real display even if a test leaked the rendere
 — and the property is only half pinned.** The C023 work changed the shape of this
 question. `finish_and_clear()` is now called on the failure paths, not only on
 success: the scan path clears the renderer before returning the discovery error
-(`main.rs:1415`) and before returning the recency-window error (`main.rs:1415`),
+(`main.rs:1404`) and before returning the recency-window error (`main.rs:1404`),
 and the cleanup path clears **before** the fallible cleanup call
-(`main.rs:558` before `main.rs:559`) rather than after it. The reason is
-recorded twice, at `main.rs:469-472` (cleanup) and `main.rs:1402-1406` (scan): a
+(`main.rs:519` before `main.rs:520`) rather than after it. The reason is
+recorded twice, at `main.rs:519` (cleanup) and `main.rs:1720` (scan): a
 `?` escaping with the bar still live lets indicatif's `impl Drop for BarState`
 (indicatif `state.rs:219-232`) *finish* the bar rather than clear it, so the
 retained line stayed on screen above the `cargo-cleanme: …` message.
@@ -591,32 +594,32 @@ harness and a new dev-dependency. This is recorded as an open coverage gap in
 `plans/closure/distribution-release-update/c023-status.md` §11.4. What
 `src/progress.rs` does now test is the renderer half it relies on: that a
 `finish_and_clear` leaves **no live bar** for a later error or a drop
-(`progress.rs:890-947`). A panic is still uncovered — indicatif leaves partial
+(`progress.rs:953-1009`). A panic is still uncovered — indicatif leaves partial
 frames and the prompt resumes mid-frame with no newline — and a `Drop` impl on
 `IndicatifRenderer` would close that deterministically.
 
 ## 9. Testing
 
 **Real numbers:** 15 `#[test]` functions, confirmed by grep. The test module opens
-at `progress.rs:509-510`. The table cites each test's `fn` line.
+at `progress.rs:499-500`. The `#` column cites each test's `fn` line; the `Line` column cites its `#[test]` attribute line.
 
 | # | Test | Line | Protects |
 |---|---|---|---|
-| 574 | `noop_observer_is_free_and_hidden_renderer_emits_nothing` | `:574` | Hidden short-circuit; `NoopObserver` total no-op |
-| 600 | `coordinated_renderer_owns_exactly_one_bar_on_one_draw_target` | `:600` | One bar + shared draw target |
-| 617 | `in_memory_frame_contains_exactly_one_progress_line_naming_the_phase` | `:617` | One-line frame; the phase is on it; the fraction is on it |
-| 667 | `the_verbose_surface_adds_counters_to_the_same_single_line` | `:667` | Verbose counters ride the same line |
-| 707 | `the_quiet_surface_carries_no_counters` | `:707` | Quiet surface carries no counters |
-| 732 | `renderer_caps_the_observed_candidates_at_five_largest_first` | `:732` | Top-5 truncation + descending sort of the *observed* candidates |
-| 744 | `test_observer_records_semantic_events` | `:744` | `TestObserver` bookkeeping |
-| 768 | `should_show_progress_respects_flag_and_dumb_term` | `:768` | Gate conditions 1 and 2 |
-| 800 | `renderer_refresh_bounded_independently_of_entry_count` | `:800` | Zero refreshes when hidden |
-| 813 | `discovery_begins_indeterminate_then_analysis_determinate` | `:813` | Indeterminate→determinate switch; `group_measured` does not advance |
-| 839 | `unit_events_rescope_totals_on_a_phase_change_without_an_explicit_phase_call` | `:839` | M8: event-carried phase re-scopes |
-| 858 | `phase_total_resets_so_cleanup_cannot_reuse_analysis_counts` | `:858` | Phase change zeroes total and done |
-| 874 | `sizes_render_in_top_rows_and_clear_before_report` | `:874` | Candidate list; `format_bytes`; idempotent clear |
-| 887 | `renderer_error_falls_back_without_failing_scan` | `:887` | Hidden fallback is a no-op |
-| 945 | `finish_and_clear_leaves_no_live_bar_for_a_later_error_or_drop` | `:945` | The clear leaves no live bar and no redraw for a later error |
+| 582 | `noop_observer_is_free_and_hidden_renderer_emits_nothing` | `:581` | Hidden short-circuit; `NoopObserver` total no-op |
+| 608 | `coordinated_renderer_owns_exactly_one_bar_on_one_draw_target` | `:607` | One bar + shared draw target |
+| 625 | `in_memory_frame_contains_exactly_one_progress_line_naming_the_phase` | `:624` | One-line frame; the phase is on it; the fraction is on it |
+| 675 | `the_verbose_surface_adds_counters_to_the_same_single_line` | `:674` | Verbose counters ride the same line |
+| 715 | `the_quiet_surface_carries_no_counters` | `:714` | Quiet surface carries no counters |
+| 740 | `renderer_caps_the_observed_candidates_at_five_largest_first` | `:739` | Top-5 truncation + descending sort of the *observed* candidates |
+| 752 | `test_observer_records_semantic_events` | `:751` | `TestObserver` bookkeeping |
+| 776 | `should_show_progress_respects_flag_and_dumb_term` | `:775` | Gate conditions 1 and 2 |
+| 808 | `renderer_refresh_bounded_independently_of_entry_count` | `:807` | Zero refreshes when hidden |
+| 821 | `discovery_begins_indeterminate_then_analysis_determinate` | `:820` | Indeterminate→determinate switch; `group_measured` does not advance |
+| 847 | `unit_events_rescope_totals_on_a_phase_change_without_an_explicit_phase_call` | `:846` | M8: event-carried phase re-scopes |
+| 866 | `phase_total_resets_so_cleanup_cannot_reuse_analysis_counts` | `:865` | Phase change zeroes total and done |
+| 882 | `sizes_render_in_top_rows_and_clear_before_report` | `:881` | Candidate list; `format_bytes`; idempotent clear |
+| 895 | `renderer_error_falls_back_without_failing_scan` | `:894` | Hidden fallback is a no-op |
+| 953 | `finish_and_clear_leaves_no_live_bar_for_a_later_error_or_drop` | `:952` | The clear leaves no live bar and no redraw for a later error |
 
 `TestObserver` (`progress.rs:64-80`) records semantic events: phase sequence and
 totals in `Mutex<Vec<_>>`, counters in `AtomicU64`, the full reportable list in
@@ -635,27 +638,27 @@ this records semantic events only"* (`progress.rs:63`). Tests 10, 11 and 12
 protect the *contract*; only tests 2, 3, 4, 5 and 15 touch the *renderer*.
 
 **Do the tests assert on rendered output or only observer state? Both, and
-rendering is covered by four tests.** Test 3 (`progress.rs:566-609`) reads
+rendering is covered by four tests.** Test 3 (`progress.rs:556-599`) reads
 `term.contents()` and asserts that the composed frame carries at most one
-non-empty line (`progress.rs:582-587`), that it names the phase
-(`progress.rs:588-591`), that it carries the done fraction once the total is
-known (`progress.rs:592-595`), and that twenty further refreshes do not scroll the
-buffer (`progress.rs:596-607`). Tests 4 and 5 (`progress.rs:617-650`,
-`:657-674`) pin the verbose/quiet split on that same one-line frame: the verbose
+non-empty line (`progress.rs:572-577`), that it names the phase
+(`progress.rs:578-581`), that it carries the done fraction once the total is
+known (`progress.rs:582-585`), and that twenty further refreshes do not scroll the
+buffer (`progress.rs:586-597`). Tests 4 and 5 (`progress.rs:607-640`,
+`:647-664`) pin the verbose/quiet split on that same one-line frame: the verbose
 line carries `discovery-errors 7` and `cargo-failures 2`, the quiet line carries
-neither. Test 15 (`progress.rs:890-947`) asserts that the bar really drew and
-was live before the clear (`progress.rs:898-906`), that the clear empties the
-frame (`progress.rs:914-918`), and that an error raised after the clear neither
-resurrects a live bar nor redraws (`progress.rs:925-938`). Every other test
+neither. Test 15 (`progress.rs:880-937`) asserts that the bar really drew and
+was live before the clear (`progress.rs:888-896`), that the clear empties the
+frame (`progress.rs:904-908`), and that an error raised after the clear neither
+resurrects a live bar nor redraws (`progress.rs:915-928`). Every other test
 inspects accessors or
 `TestObserver` state. So: **rendering is observable via the `in_memory` feature,
 but only as message substrings, a line count, and frame emptiness.**
 
 The gap is narrower than it was, and it is concrete. M020 closed the worst of it:
-the phase label is now asserted (`progress.rs:588-591`) and the done fraction
-rides the same assertion (`progress.rs:592-595`). What is still unasserted is
+the phase label is now asserted (`progress.rs:578-581`) and the done fraction
+rides the same assertion (`progress.rs:582-585`). What is still unasserted is
 indicatif's own **position** — `main.set_position(done.min(total))`
-(`progress.rs:413`) is never compared against the drawn frame, so a renderer that
+(`progress.rs:403`) is never compared against the drawn frame, so a renderer that
 painted the right message with a wrong bar position would pass every current
 test. And only one of the seven labels (`analyzing output`) is exercised; the
 other six are unasserted. `format_bytes` no longer appears in any rendered output
@@ -663,26 +666,26 @@ at all — the renderer never renders a size — so the shared-formatter propert
 lives in `interactive.rs` and in the report, not here.
 
 **Three tests are misnamed relative to what they assert.**
-`sizes_render_in_top_rows_and_clear_before_report` (`progress.rs:820`) is the
+`sizes_render_in_top_rows_and_clear_before_report` (`progress.rs:882`) is the
 first: there are no rows any more. The test still checks that the observed
 candidates are kept, that the shared byte formatter is the one in use, and that
 the clear is idempotent — but "in top rows" names a surface M020 deleted, and the
 name should follow what the test now protects.
-And `renderer_error_falls_back_without_failing_scan` (`progress.rs:833`) injects no
+And `renderer_error_falls_back_without_failing_scan` (`progress.rs:895`) injects no
 error — there is no error channel to inject one into. It drives a hidden renderer
 and asserts `refresh_count() == 0`, so it cannot fail if error handling
 regressed, because error handling has no runtime surface; its comment
-(`progress.rs:834-835`) concedes as much. And
-`renderer_refresh_bounded_independently_of_entry_count` (`progress.rs:746`) has a
-comment (`progress.rs:747-750`) claiming it asserts "that visible construction does
-not allocate per entry", but the body (`progress.rs:800-804`) only ever constructs
+(`progress.rs:896-897`) concedes as much. And
+`renderer_refresh_bounded_independently_of_entry_count` (`progress.rs:808`) has a
+comment (`progress.rs:809-812`) claiming it asserts "that visible construction does
+not allocate per entry", but the body (`progress.rs:790-794`) only ever constructs
 a **hidden** renderer: the visible 10 Hz throttle is never measured, and the test
 proves `0 == 0`.
 
 **Platform risk.** The only environment-sensitive test is
-`should_show_progress_respects_flag_and_dumb_term` (`progress.rs:711-728`), which
+`should_show_progress_respects_flag_and_dumb_term` (`progress.rs:776-783`), which
 mutates the process-global `TERM` via `unsafe { std::env::set_var }`
-(`progress.rs:721`, `:790`) — correctly wrapped, which edition 2024 /
+(`progress.rs:711`, `:780`) — correctly wrapped, which edition 2024 /
 `rust-version = "1.89"` requires (`Cargo.toml:4-5`). It asserts only the flag and
 `TERM=dumb` branches, so it is **not** TTY-dependent and is safe on CI and
 Windows. But `TERM` is process-global and `cargo test` runs tests in parallel
@@ -700,16 +703,16 @@ directly). Not covered by `tests/cli_contract.rs` either, which always passes
 ## 10. Review checklist
 
 1. **Stdout/stderr separation intact.** The only production draw target is
-   `stderr_with_hz` (`progress.rs:269`); every report write is a `println!`
-   (`main.rs:1660`, `:1484`, `:1490`, `:1034`, `:1063`). A new code path passing
+   `stderr_with_hz` (`progress.rs:266`); every report write is a `println!`
+   (`main.rs:1646`, `:1465-1473`, `:1475`, `:1446`, `:2009`). A new code path passing
    `MultiProgress::new()` or any other target breaks pipeability silently.
 2. **The TTY check is stderr-only and must stay that way.**
-   `stderr_is_terminal` (`progress.rs:189-192`) inspects fd 2 and never fd 1.
+   `stderr_is_terminal` (`progress.rs:179-182`) inspects fd 2 and never fd 1.
    Adding a stdout check would suppress progress for `cleanme scan | jq` — the
    case the separation exists to support.
-3. **The format gate at `main.rs:1847-1848` and `main.rs:465-466` is duplicated,
+3. **The format gate at `main.rs:1699-1700` and `main.rs:498-499` is duplicated,
    not shared.** Both must be edited together or `scan` and `clean` will disagree;
-   the `!show` inversion at `main.rs:1715` / `main.rs:489` is easy to drop, and
+   the `!show` inversion at `main.rs:1701` / `main.rs:500` is easy to drop, and
    so is the second argument — `options.verbose` must be threaded to both, or the
    two paths render different surfaces. Adding a fourth `OutputFormat` variant
    means touching both, and a variant added without them would silently inherit
@@ -717,34 +720,34 @@ directly). Not covered by `tests/cli_contract.rs` either, which always passes
 4. **No trait method may gain a `Result`, and no observer call may take a `?`.**
    The "progress can never fail a scan" guarantee is currently *type-level*
    (`progress.rs:40-52`); it becomes a convention the moment one signature
-   changes. Preserve the `let _ =` at `progress.rs:424`.
-5. **`ScanPhase` is exhaustively matched at `progress.rs:348-358` with no
+   changes. Preserve the `let _ =` at `progress.rs:437`.
+5. **`ScanPhase` is exhaustively matched at `progress.rs:350-361` with no
    catch-all — keep it that way.** A `_` arm would let a new phase render unlabelled
    and un-rescoped with no compiler complaint.
-6. **The >100% guard is `done.min(total)` at `progress.rs:413`, not the atomic.**
+6. **The >100% guard is `done.min(total)` at `progress.rs:421`, not the atomic.**
    `determinate_done` is intentionally unclamped; any refactor letting the atomic
    drive `set_position` directly pushes the bar's position past the end of the
-   scale. Note that the *message* is not clamped either (`progress.rs:370-374`),
+   scale. Note that the *message* is not clamped either (`progress.rs:371-377`),
    so it will still read `130/100` — the guard covers the bar, not the text.
 7. **The bar's counters and the report's already disagree.** Bar `visited` counts
-   all entries (`discovery.rs:772`); `ScanCounters.directories_visited` counts
-   directories only (`discovery.rs:795-796`). The `analyzing` literal is gone —
-   the label comes from `phase_label` (`progress.rs:348-358`) — but the duplicated
+   all entries (`discovery.rs:789`); `ScanCounters.directories_visited` counts
+   directories only (`discovery.rs:790-794`). The `analyzing` literal is gone —
+   the label comes from `phase_label` (`progress.rs:350-361`) — but the duplicated
    counter set is not. Fixing that means sharing one counter set, not patching
    the label.
 8. **The error paths now clear the bar — and the ordering is still unpinned.**
-   `main.rs:1415` and `main.rs:1415` clear before the scan error returns, and
-   `main.rs:558` clears before the fallible cleanup call at `main.rs:559`. Reverting
+   `main.rs:1720` and `main.rs:1940` clear before the scan error returns, and
+   `main.rs:519` clears before the fallible cleanup call at `main.rs:520`. Reverting
    that ordering leaves every test green (C023 §11.4). A `Drop` impl on
    `IndicatifRenderer` would make the failure path deterministic without a pty
    harness.
-9. **`set_determinate_total` (`progress.rs:322`) has zero callers and is
+9. **`set_determinate_total` (`progress.rs:325`) has zero callers and is
    inconsistent with `apply_total`** (it does not zero `determinate_done`). Delete
    it or route it through `apply_total`; do not leave a second way to set a total.
-10. **The observability gap is the frame *content*.** Tests 3, 4, 5 and 15
-    (`progress.rs:566-609`, `:617-650`, `:657-674`, `:890-947`) read
+10. **The observability gap is the frame *content*.** Tests 3, 4, 5 and 16
+    (`progress.rs:625-674`, `:675-714`, `:715-739`, `:953-1009`) read
     `term.contents()` and assert message substrings, a line count, and frame
-    emptiness — but nothing asserts on the bar's *position* (`progress.rs:413`) or
+    emptiness — but nothing asserts on the bar's *position* (`progress.rs:421`) or
     on any phase label other than `analyzing output`. Asserting those is nearly
     free and would catch position and label regressions that all fifteen current
     tests miss.

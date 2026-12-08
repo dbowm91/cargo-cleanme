@@ -14,7 +14,7 @@
 > `scan` demands an explicit scope selector, and `-i` opens a selection
 > session. **M017 / ADR 007.** Scoped proof is the default; M016's
 > `--partitioned` flag was removed before publication and has no alias
-> (`src/cli.rs:1633`).
+> (`src/cli.rs:1646`).
 >
 > **The root `long_about` was rewritten by C040.** It used to say that
 > *"`cargo cleanme scan` with no ROOT is the full read-only machine
@@ -26,7 +26,7 @@
 > so the help output and the manpage can no longer disagree. See §2.1.
 
 `src/cli.rs` is 2885 lines: 991 production, 1893 inside an inline
-`#[cfg(test)]` module beginning at `src/cli.rs:993`. It is the entire
+`#[cfg(test)]` module beginning at `src/cli.rs:1006`. It is the entire
 user-facing contract of the binary — the clap command model, the
 resolved-invocation model, the shim that makes `cargo cleanme …` parse at all,
 and the lexical path helper that lets a relative `ROOT` reach the cleanup
@@ -40,10 +40,10 @@ safety boundary.
 `ConfigCommand`, `OutputFormat`); the **resolved-invocation model**
 (`CleanupScope`, `ScanIntent`, `CleanupOverrides`, `CleanupRequest`,
 `Invocation`, `Cli::invocation`, `clean_mode`, `merged_clean_mode`); **argv
-normalization** (`normalize_cargo_argv`, `src/cli.rs:709`), which undoes Cargo's
+normalization** (`normalize_cargo_argv`, `src/cli.rs:887`), which undoes Cargo's
 external-subcommand argv injection; and **scan-root absolutization**
-(`absolutize_root` `src/cli.rs:728`, `absolutize_root_for_test`
-`src/cli.rs:744`, shared worker `absolutize_relative` `src/cli.rs:751`).
+(`absolutize_root` `src/cli.rs:928`, `absolutize_root_for_test`
+`src/cli.rs:944`, shared worker `absolutize_relative` `src/cli.rs:951`).
 
 The resolved-invocation model exists so that "no subcommand" is an *explicit*
 Routine cleanup intent rather than a fallthrough. Before M012A, `main.rs`
@@ -58,12 +58,12 @@ What it deliberately does **not** do:
 
 - **No policy interpretation.** `clean` carries `known`/`full`/
   `min_reclaimable_bytes`/… as raw fields; the Routine-vs-Full decision lives in
-  `policy::resolve`, called from `main.rs:1011` (maintenance scope) and
-  `main.rs:1390` (scan scope).
+  `policy::resolve`, called from `main.rs:1019` (maintenance scope) and
+  `main.rs:1384` (scan scope).
 - **No filesystem discovery.** The only filesystem call is
-  `std::env::current_dir()` (`src/cli.rs:732`); there is no `exists`, `is_dir`,
+  `std::env::current_dir()` (`src/cli.rs:738`); there is no `exists`, `is_dir`,
   or `read_dir`. Root existence/directory/symlink checks are later layers' job
-  — e.g. `src/discovery.rs:506` refuses a symlinked scan root.
+  — e.g. `src/discovery.rs:510` refuses a symlinked scan root.
 - **No config loading.** `Cli` holds `config: Option<PathBuf>`
   (`src/cli.rs:42`) and resolves a *path reference*, not a policy:
   `main.rs:73` hands it to `config::ConfigPathResolver::new(cli.config.clone())
@@ -118,34 +118,34 @@ subcommand must not be handed a Cargo invocation instead. It is resolved *before
 does reject conflicting mode flags *on the subcommand*.
 
 **The root's cleanup flags are not global.** M019 moved the cleanup surface to
-the root: `--full` (`src/cli.rs:89-94`), the ROOT positional
-(`src/cli.rs:95-102`), and the seven policy overrides
-(`src/cli.rs:103-124`) are all declared on `Cli` **without** `global = true`.
+the root: `--full` (`src/cli.rs:47-52`), the ROOT positional
+(`src/cli.rs:53-60`), and the seven policy overrides
+(`src/cli.rs:61-90`) are all declared on `Cli` **without** `global = true`.
 They are therefore accepted only *before* a subcommand name, which is exactly
 what "the root is the front door" means: `cargo cleanme --full` and
 `cargo cleanme --include 'glob' ROOT` are root spellings, and the hidden
 `clean` alias carries its own copies as hidden flags
-(`src/cli.rs:162-213`).
+(`src/cli.rs:274-285`).
 
 | Flag | Short | Type | Default | Maps to |
 |---|---|---|---|---|
 | `--config <CONFIG>` | — | `Option<PathBuf>` | `None` | `ConfigPathResolver::new` → `main.rs:73` |
-| `--no-progress` | — | `bool` | `false` | `progress::should_show_progress(..)` → `main.rs:1479`, `main.rs:466` |
-| `--stats` | — | `bool` | `false` | `discover_manifests_with_attribution(.., options.stats)` `main.rs:1434`; the `eprintln!` blocks at `main.rs:1782`, `main.rs:592` |
-| `--format <FORMAT>` | — | `OutputFormat` (value enum) | `human` | selects `output::scan` / `output::cleanup` / `report::render` → `main.rs:1718`, `main.rs:1605`, `main.rs:1686-1687`; the bounded `output::log::*` line → `main.rs:1683`, `main.rs:1185` |
-| `--verbose` | — | `bool` | `false` | the detailed human surface → `report::HumanOptions::verbose()` at `main.rs:1252`, chosen by `human_options` (`main.rs:1247-1257`); the JSON document and the log line are identical with and without it (`src/cli.rs:55-61`) |
+| `--no-progress` | — | `bool` | `false` | `progress::should_show_progress(..)` → `main.rs:1700`, `main.rs:499` |
+| `--stats` | — | `bool` | `false` | `discover_manifests_with_attribution(.., options.stats)` `main.rs:1713-1717`; the `eprintln!` blocks at `main.rs:2104`, `main.rs:698` |
+| `--format <FORMAT>` | — | `OutputFormat` (value enum) | `human` | selects `output::scan` / `output::cleanup` / `report::render` → `main.rs:1996`, `main.rs:1440`, `main.rs:2009`; the bounded `output::log::*` line → `main.rs:2005`, `main.rs:1450` |
+| `--verbose` | — | `bool` | `false` | the detailed human surface → `report::HumanOptions::verbose()` at `main.rs:1491`, chosen by `human_options` (`main.rs:1486-1495`); the JSON document and the log line are identical with and without it (`src/cli.rs:147-155`) |
 | `--dry-run` | — | `bool` | `false` | `CleanMode::Simulate` for a bare invocation *and* for `clean` / `update`, whichever side of the subcommand it was given on |
 | `--dryrun` (hidden) | — | `bool` | `false` | same, as a compatibility alias |
-| `-i`, `--interactive` | `-i` | `bool` | `false` | `CleanupRequest::interactive` (`src/cli.rs:317`, set at `src/cli.rs:487` and `src/cli.rs:538`) → read at `main.rs:383`; the session itself is `interactive::run_interactive` (`main.rs:779`) |
-| `--full` | — | `bool` | `false` | `CleanupScope::Full` (`src/cli.rs:473-474`); conflicts with the ROOT positional (`src/cli.rs:93`) |
-| `ROOT` (positional) | — | `Option<PathBuf>` | `None` | `CleanupScope::Root(root)` (`src/cli.rs:506-507`); conflicts with `--full` (`src/cli.rs:506`) |
-| `--min-reclaimable-bytes <N>` | — | `Option<u64>` | `None` | `CleanupOverrides::min_reclaimable_bytes` (`src/cli.rs:545`) |
+| `-i`, `--interactive` | `-i` | `bool` | `false` | `CleanupRequest::interactive` (`src/cli.rs:394`, set at `src/cli.rs:608`) → read at `main.rs:394`; the session itself is `interactive::run_interactive` (`main.rs:808`) |
+| `--full` | — | `bool` | `false` | `CleanupScope::Full` (`src/cli.rs:570`); conflicts with the ROOT positional (`src/cli.rs:51`) |
+| `ROOT` (positional) | — | `Option<PathBuf>` | `None` | `CleanupScope::Root(root)` (`src/cli.rs:586`); conflicts with `--full` (`src/cli.rs:59`) |
+| `--min-reclaimable-bytes <N>` | — | `Option<u64>` | `None` | `CleanupOverrides::min_reclaimable_bytes` (`src/cli.rs:358`) |
 | `--older-than <SECONDS>` | — | `Option<u64>` | `None` | `CleanupOverrides::older_than` (`src/cli.rs:546`) |
 | `--include <GLOB>` | — | `Vec<String>` | empty | `CleanupOverrides::include` (`src/cli.rs:547`) — repeatable |
 | `--exclude <GLOB>` | — | `Vec<String>` | empty | `CleanupOverrides::exclude` (`src/cli.rs:548`) — repeatable |
 | `--profile <NAME>` | — | `Option<String>` | `None` | `CleanupOverrides::profile` (`src/cli.rs:549`) |
 | `--package <SPEC>` | — | `Option<String>` | `None` | `CleanupOverrides::package` (`src/cli.rs:550`) |
-| `--cargo-preview` | — | `bool` | `false` | `CleanMode::CargoPreview` (`src/cli.rs:1271-1272`); conflicts with the root's own `--dry-run` / `--dryrun` (`src/cli.rs:1271`) |
+| `--cargo-preview` | — | `bool` | `false` | `CleanMode::CargoPreview` (`src/cli.rs:1284-1285`); conflicts with the root's own `--dry-run` / `--dryrun` (`src/cli.rs:1284`) |
 | `--help` / `-h` | `-h` | clap built-in | — | clap help path |
 | `--version` / `-V` | `-V` | clap built-in (from `version`, `src/cli.rs:102`) | — | `cargo-cleanme 0.2.15` |
 
@@ -159,12 +159,12 @@ what the run acted on.
 
 **It changes the *human* format only.** The flag is lifted into `RunOptions`
 (`main.rs:78`) and consumed at the human render call sites
-(`main.rs:1473`, `main.rs:2036`) and by the progress renderer
-(`main.rs:489`, `main.rs:750`, `main.rs:1715`); it never reaches
+(`main.rs:1462`, `main.rs:2022`) and by the progress renderer
+(`main.rs:500`, `main.rs:783`, `main.rs:1701`); it never reaches
 `output::scan`, `output::cleanup`, or `output::log::*`. The JSON document and
 the log line are byte-identical with and without it — pinned by
 `the_machine_contract_is_identical_with_and_without_verbose`
-(`tests/cli_contract.rs:4630`), which drives both formats with and without the
+(`tests/cli_contract.rs:4979`), which drives both formats with and without the
 flag and compares stdout and the exit code.
 
 **Two short forms exist, and only one of them is global.** `-i` is the global
@@ -180,9 +180,9 @@ stdout"* (`src/cli.rs:132`).
 `command: Option<Command>` (`src/cli.rs:170`) is **optional**, and that is
 load-bearing: a bare invocation parses successfully and produces
 `Invocation::Cleanup(CleanupRequest { scope: CleanupScope::Maintenance, mode:
-Execute, .. })` (`src/cli.rs:471-489`), pinned by
+Execute, .. })` (`src/cli.rs:451-462`), pinned by
 `bare_invocation_is_routine_execute_maintenance_not_scan`
-(`src/cli.rs:1138`). That test's doc comment names the exact production code it
+(`src/cli.rs:1956`). That test's doc comment names the exact production code it
 guards: before M012A, `Cli::command` being `None` sent `main.rs` to
 `run_scan(None, false, …)`.
 
@@ -192,7 +192,7 @@ guards: before M012A, `Cli::command` being `None` sent `main.rs` to
 > error, and `scan --all` (`src/cli.rs:152`) is the canonical Full spelling.
 > The text now says that `scan` **needs a scope** (`cli.rs:392-395`), so the
 > help output, the manpage, and the parser agree. This discharges C036's D1;
-> the behaviour, the group, and the test that pins it (`cli.rs:1277`) were
+> the behaviour, the group, and the test that pins it (`cli.rs:1290`) were
 > always correct. M019 extended the same text to name the canonical cleanup
 > spellings (`cli.rs:21-33`).
 
@@ -206,7 +206,7 @@ guards: before M012A, `Cli::command` being `None` sent `main.rs` to
 
 | Token | Kind | Notes |
 |---|---|---|
-| `[ROOT]` | optional positional `Option<PathBuf>` | Doc-commented and rendered in the manpage. Passed **raw** (not absolutized) to `policy::resolve` as `ScanRequest.cli_root` → `main.rs:1390-1394` |
+| `[ROOT]` | optional positional `Option<PathBuf>` | Doc-commented and rendered in the manpage. Passed **raw** (not absolutized) to `policy::resolve` as `ScanRequest.cli_root` → `main.rs:1384-1388` |
 | `--known` | `bool` | Routine read-only inventory |
 | `-a`, `--all` | `bool` | Full machine reconciliation. The canonical Full selector |
 | `--full` (hidden) | `bool` | Historical spelling of `--all`; retained as a hidden alias |
@@ -228,7 +228,7 @@ all rejected by one declaration.
 `cli.rs` cannot consult `scan.root`, so it cannot narrow the canonical
 reconciliation command by accident — `policy::resolve` returns
 `ScanScope::Global` before it ever looks at configuration
-(`full_resolution_ignores_a_configured_root`, `src/policy.rs:961`). `Cli::invocation`
+(`full_resolution_ignores_a_configured_root`, `src/policy.rs:953`). `Cli::invocation`
 turns the three shapes into `ScanIntent::Full` / `Explicit(root)` /
 `Maintenance` at `src/cli.rs:252-263`.
 
@@ -238,15 +238,15 @@ A container with no options of its own, only a required nested subcommand.
 
 | Sub-subcommand | Handler | Notes |
 |---|---|---|
-| `config path` | `println!("{}", path.display())` → `main.rs:253` | prints the *resolved* path, so `config path` and `--config X config path` can differ |
-| `config show` | `config::show(&config::load_or_create(path)?)` → `main.rs:257` | creates the file if absent |
-| `config edit` | `editor::resolve_editor()`, spawn, re-validate → `main.rs:264-300` | two fail-closed checks live here, not in `cli.rs` |
+| `config path` | `println!("{}", sanitize_path(path))` → `main.rs:254` | prints the *resolved* path, so `config path` and `--config X config path` can differ |
+| `config show` | `config::show(&config::load_or_create(path)?)` → `main.rs:258` | creates the file if absent |
+| `config edit` | `editor::resolve_editor()`, spawn, re-validate → `main.rs:265-296` | two fail-closed checks live here, not in `cli.rs` |
 
-`ConfigCommand` is `Copy` (`src/cli.rs:229`), so `Cli::invocation` hands it over
-by value (`src/cli.rs:412`) and `main.rs:85` matches on it directly.
+`ConfigCommand` is `Copy` (`src/cli.rs:300`), so `Cli::invocation` hands it over
+by value (`src/cli.rs:451`) and `main.rs:85` matches on it directly.
 
 There is no `config init`: the variant does not exist. Asserted twice —
-`src/cli.rs:1686` and `src/cli.rs:1891`.
+`src/cli.rs:2477` and `src/cli.rs:2744`.
 
 ### 2.4 `clean` — now a hidden alias (`src/cli.rs:648-699`)
 
@@ -262,16 +262,16 @@ modes are disjoint sets by construction.
 
 | Token | Kind | Default | Conflicts with | Maps to |
 |---|---|---|---|---|
-| `[ROOT]` | optional positional (hidden) | `None` | `--known`, `--full` | `CleanupScope::Root` → `cli::absolutize_root` → `main.rs:876` |
-| `--known` | `bool` (visible) | `false` | ROOT, `--full` | `CleanupScope::Maintenance` → `policy::resolve` → `main.rs:1011` |
-| `--full` | `bool` (hidden) | `false` | ROOT, `--known` | `CleanupScope::Full` → Full scan first (`main.rs:905-911`), then the coverage verdict (`main.rs:925-946`) |
+| `[ROOT]` | optional positional (hidden) | `None` | `--known`, `--full` | `CleanupScope::Root` → `cli::absolutize_root` → `main.rs:1132` |
+| `--known` | `bool` (visible) | `false` | ROOT, `--full` | `CleanupScope::Maintenance` → `policy::resolve` → `main.rs:1019` |
+| `--full` | `bool` (hidden) | `false` | ROOT, `--known` | `CleanupScope::Full` → Full scan first (`main.rs:916-922`), then the coverage verdict (`main.rs:936-957`) |
 | *(no selector)* | — | — | — | `CleanupScope::Maintenance`, identical to bare invocation (`src/cli.rs:528-532`) |
-| `--min-reclaimable-bytes <N>` | `Option<u64>` (hidden) | `None` → `config.cleanup.policy.min_reclaimable_bytes` | — | `CleanupOverrides.min_reclaimable_bytes` → `CleanupPolicy.min_reclaimable_bytes` via `.unwrap_or(configured…)` → `main.rs:356-358` |
-| `--older-than <SECONDS>` | `Option<u64>` (hidden) | `None` → `config.cleanup.policy.min_inactive_seconds` | — | `CleanupPolicy.min_inactive_seconds` via `.or(configured…)` → `main.rs:359` |
-| `--include <GLOB>` | `Vec<String>`, repeatable (hidden) | empty → `config.cleanup.policy.include` | — | `CleanupPolicy.include` → `main.rs:360-364` |
-| `--exclude <GLOB>` | `Vec<String>`, repeatable (hidden) | empty → `config.cleanup.policy.exclude` | — | `CleanupPolicy.exclude` → `main.rs:365-369` |
-| `--profile <NAME>` | `Option<String>`, `NonEmptyStringValueParser` (hidden) | `None` | `--package` | `CleanupSelector::Profile` → `main.rs:458-467` |
-| `--package <SPEC>` | `Option<String>`, `NonEmptyStringValueParser` (hidden) | `None` | `--profile` | `CleanupSelector::Package` → `main.rs:458-467` |
+| `--min-reclaimable-bytes <N>` | `Option<u64>` (hidden) | `None` → `config.cleanup.policy.min_reclaimable_bytes` | — | `CleanupOverrides.min_reclaimable_bytes` → `CleanupPolicy.min_reclaimable_bytes` via `.unwrap_or(configured…)` → `main.rs:346-348` |
+| `--older-than <SECONDS>` | `Option<u64>` (hidden) | `None` → `config.cleanup.policy.min_inactive_seconds` | — | `CleanupPolicy.min_inactive_seconds` via `.or(configured…)` → `main.rs:349` |
+| `--include <GLOB>` | `Vec<String>`, repeatable (hidden) | empty → `config.cleanup.policy.include` | — | `CleanupPolicy.include` → `main.rs:350-354` |
+| `--exclude <GLOB>` | `Vec<String>`, repeatable (hidden) | empty → `config.cleanup.policy.exclude` | — | `CleanupPolicy.exclude` → `main.rs:376-380` |
+| `--profile <NAME>` | `Option<String>`, `NonEmptyStringValueParser` (hidden) | `None` | `--package` | `CleanupSelector::Profile` → `main.rs:469-478` |
+| `--package <SPEC>` | `Option<String>`, `NonEmptyStringValueParser` (hidden) | `None` | `--profile` | `CleanupSelector::Package` → `main.rs:469-478` |
 | *(no mode flag)* | — | — | — | `CleanMode::Execute` |
 | `--dry-run` | `bool` (visible) | `false` | `--cargo-preview`, `--yes`, `--dryrun` | `CleanMode::Simulate` |
 | `--cargo-preview` | `bool` (hidden) | `false` | `--dry-run`, `--yes`, `--dryrun` | `CleanMode::CargoPreview` |
@@ -285,11 +285,11 @@ modes are disjoint sets by construction.
   spelling rather than a `clean` spelling. The advanced flags are *not*
   `global = true`, so they are accepted only before a subcommand name; a
   `scan`/`config`/`update` invocation that carries one is a **usage error**
-  (`reject_cleanup_flags_for`, `src/cli.rs:561-563`), never a silently
+  (`reject_cleanup_flags_for`, `src/cli.rs:623-625`), never a silently
   discarded flag.
 - **`--include`/`--exclude` replace, they do not merge.** An empty CLI vector
   selects the config value wholesale; a non-empty one *replaces* it
-  (`main.rs:360-369` are `if … is_empty() { configured.clone() } else { cli }`,
+  (`main.rs:539-548` are `if … is_empty() { configured.clone() } else { cli }`,
   not an append). Adding one `--include` silently drops every configured one.
 - **The numeric/glob flags fall through to config, not to a hardcoded
   default.** `cli.rs` declares no `default_value` for them, so a change to a
@@ -303,16 +303,16 @@ modes are disjoint sets by construction.
 `CleanupRequest`:
 
 - **A value given at the root wins**; a value given on `clean` is used when the
-  root did not supply one (`merge_one`, `src/cli.rs:665-676`; `merge_many`,
-  `src/cli.rs:675-682`).
+  root did not supply one (`merge_one`, `src/cli.rs:830-837`; `merge_many`,
+  `src/cli.rs:840-847`).
 - **The same override at both levels is a usage error**
-  (`duplicate_override`, `src/cli.rs:634-754`). Silently preferring one of two
+  (`duplicate_override`, `src/cli.rs:708-716`). Silently preferring one of two
   values is the discarded-flag failure mode ADR 008 §3 exists to prevent.
 - **The scope selectors are exclusive too**: `--full` at both levels, ROOT at
   both levels, and `--cargo-preview` at both levels are each a duplicate
   (`src/cli.rs:502-510`).
 - **A simulation at either level wins over a Cargo preview at either level**
-  (`merged_clean_mode`, `src/cli.rs:621-642`): `--dry-run` says "invoke no
+  (`merged_clean_mode`, `src/cli.rs:690-700`): `--dry-run` says "invoke no
   `cargo clean` at all"; a Cargo preview does invoke one.
 - **`clean --known` and `--full` are mutually exclusive** (`src/cli.rs:516-518`,
   `src/cli.rs:521-523`) — a Full scope and `--known` select different scopes.
@@ -354,7 +354,7 @@ mode. It is used where clap has already rejected the conflicting pair, so the
 `debug_assert!` premise holds.
 
 M019 added a second mapping, `merged_clean_mode`
-(`src/cli.rs:621-631`), because the root and the `clean` alias each carry
+(`src/cli.rs:690-700`), because the root and the `clean` alias each carry
 their own mode flags and a combination across the two levels is reachable:
 
 ```rust
@@ -377,10 +377,10 @@ one. The single-level `clean_mode` keeps its stricter contract, because there
 clap has already rejected the combination.
 
 `Cli::invocation` calls `merged_clean_mode` for the bare front door
-(`src/cli.rs:482-485`) and for the `clean` alias (`src/cli.rs:648-651`).
+(`src/cli.rs:595-606`) and for the `clean` alias (`src/cli.rs:595-606`).
 `cleanup.rs`'s inline test asserts the mapping against the stable labels rather
 than against a `Default` (`cli_modes_map_to_preview_simulate_execute`,
-`src/cleanup.rs:4632`).
+`src/cleanup.rs:6426`).
 
 Three properties are load-bearing:
 
@@ -397,11 +397,11 @@ Three properties are load-bearing:
 3. **The conflicting pairs are rejected by clap, not by precedence.** All six
    mode-flag pairs are `conflicts_with_all` declarations, asserted in
    `cleanup_modes_default_to_execute_and_expose_cargo_preview`
-   (`src/cli.rs:1535`). The *cross-level* combinations are not a clap concern,
+   (`src/cli.rs:2330`). The *cross-level* combinations are not a clap concern,
    which is why `merged_clean_mode` has no `debug_assert!`.
 
 `CleanMode` has **no `Default`** (`src/cleanup.rs:30-47`), and `CleanReport` does
-not derive one either (`src/cleanup.rs:511-516`). That is the structural guard
+not derive one either (`src/cleanup.rs:503-508`). That is the structural guard
 against a future call site inheriting the weaker mode by accident: every report
 states its mode in full.
 
@@ -409,7 +409,7 @@ states its mode in full.
 
 Exactly one option: `--dry-run` (`bool`) → `update::update(dry_run)` at
 `main.rs:102`, which also selects between the `update_json` document and the
-human lines at `main.rs:205-218`. Its long doc comment (`src/cli.rs:214-221`)
+human lines at `main.rs:195-208`. Its long doc comment (`src/cli.rs:214-221`)
 is the provenance/safety contract — registry is the version authority, the tag
 is constructed not scraped, `.sha256` must verify, the binary must self-identify
 as the target version, and a Cargo-managed install is refused. That comment is
@@ -438,28 +438,28 @@ read-only; discarding the flag would look exactly like it was honoured.
 
 | Variant | Spelling | Downstream effect |
 |---|---|---|
-| `Human` (default) | `human` | `report::render` / `CleanReport::render` on stdout (`main.rs:1686-1687`, `main.rs:1222-1238`); inline progress also permitted (`main.rs:544`, `main.rs:1479`); the `state generation last_full_at=…` line prints **only** under `--verbose` (`main.rs:494-501`) |
-| `Json` | `json` | exactly one line of `output::scan` / `output::cleanup`, or the hand-built `update_json` object (`main.rs:200`) |
-| `Log` | `log` | one bounded ASCII `key=value` line per report (`output::log::*`, `main.rs:1683`, `main.rs:1211`); **not** a machine contract — the doc comment says so at `src/cli.rs:1376-1378` |
+| `Human` (default) | `human` | `report::render` / `CleanReport::render` on stdout (`main.rs:1672-1673`, `main.rs:1200-1216`); inline progress also permitted (`main.rs:590`, `main.rs:1468`); the `state generation last_full_at=…` line prints **only** under `--verbose` (`main.rs:505-512`) |
+| `Json` | `json` | exactly one line of `output::scan` / `output::cleanup`, or the hand-built `update_json` object (`main.rs:190`) |
+| `Log` | `log` | one bounded ASCII `key=value` line per report (`output::log::*`, `main.rs:1669`, `main.rs:1189`); **not** a machine contract — the doc comment says so at `src/cli.rs:1389-1391` |
 
 `--format` is orthogonal to `--stats`: `--stats` always writes to stderr
-(`main.rs:1782`, `main.rs:592`) and never changes stdout. Pinned end to end by
+(`main.rs:698-699`, `main.rs:2104-2105`) and never changes stdout. Pinned end to end by
 `json_scan_is_one_versioned_document_and_stats_stay_on_stderr`
-(`tests/cli_contract.rs:172`), which asserts `plain.stdout == with_stats.stdout`.
+(`tests/cli_contract.rs:482`), which asserts `plain.stdout == with_stats.stdout`.
 
 `--format` is orthogonal to `--verbose` in the same way: the flag changes the
 *human* projection only. The `Json` and `Log` rows above are unaffected by it —
 the JSON document and the log line are byte-identical with and without
 `--verbose`. Within the human row the flag selects between two shapes, and
 the difference is visible on the surface: the `combined roots …` preamble
-(`main.rs:1226-1234`) and the `state generation last_full_at=…` line
-(`main.rs:494-501`) belong to the verbose shape only, and the quiet shape
-prints the report alone (`main.rs:1294`).
+(`main.rs:1204-1212`) and the `state generation last_full_at=…` line
+(`main.rs:505-512`) belong to the verbose shape only, and the quiet shape
+prints the report alone (`main.rs:1272`).
 
 `log` is opt-in and never inferred: a non-TTY stdout does not select it
-(`format_log_parses_globally`, `src/cli.rs:1656`). The `config` subcommand
+(`format_log_parses_globally`, `src/cli.rs:2451`). The `config` subcommand
 **rejects** `--format json` outright rather than emitting non-JSON on stdout
-(`main.rs:238-242`).
+(`main.rs:228-232`).
 
 ### 2.8 M012A: what moved, and what stayed
 
@@ -477,7 +477,7 @@ What is **not** an alias: the `scan` front door. `scan` now requires an
 explicit selector; `scan --known` is the Routine inventory and `scan --all` is
 the Full reconciliation. `scan --full` survives as a hidden alias for `--all`,
 and `hidden_full_alias_is_not_advertised_in_scan_help`
-(`src/cli.rs:1454`) asserts the alias does not appear in `scan --help`, so a
+(`src/cli.rs:1467`) asserts the alias does not appear in `scan --help`, so a
 reader of the help text is never offered two spellings for one operation.
 
 Since M014 the bare front door also *changed meaning*: it is no longer "the
@@ -487,7 +487,7 @@ Since ADR 009 the scope itself has grown to include the operator's position:
 the working directory joins the maintenance scope when the Routine scope does
 not already reach it, so a bare run cleans what is under it. The CLI's own
 contribution is still only the `CleanupScope::Maintenance` variant — the scope
-rule lives in `main.rs`, not here (`src/main.rs:1027-1038`).
+rule lives in `main.rs`, not here (`src/main.rs:1035-1046`).
 
 ---
 
@@ -508,7 +508,7 @@ argv[3] = "/x"
 
 clap's first positional is the subcommand name, so it would try to match
 `cleanme` against `scan`/`config`/`clean`/`update` and fail. The doc comment at
-`src/cli.rs:698-708` gives the full argument: `cleanme` is *not* a
+`src/cli.rs:870-886` gives the full argument: `cleanme` is *not* a
 `cargo-cleanme` subcommand, so the only valid first arguments after
 normalization are `scan`/`config`/`clean`/`update`/help/version flags or no
 argument at all — which is what makes stripping position 1 safe.
@@ -522,7 +522,7 @@ pub fn normalize_cargo_argv(args: impl IntoIterator<Item = OsString>) -> Vec<OsS
         argv.remove(1);
     }
     argv
-}                                                       // src/cli.rs:709-715
+}                                                       // src/cli.rs:715-721
 ```
 
 1. **Collect** the whole iterator into a `Vec<OsString>`. It must own the
@@ -539,7 +539,7 @@ pub fn normalize_cargo_argv(args: impl IntoIterator<Item = OsString>) -> Vec<OsS
 
 Everything after index 1 is left byte-for-byte alone, so `scan cleanme` keeps
 its root and `clean ./cleanme --yes` keeps its path
-(`later_literal_cleanme_values_are_preserved`, `src/cli.rs:1821`).
+(`later_literal_cleanme_values_are_preserved`, `src/cli.rs:2612`).
 
 **Accepted trade-off.** Because the strip is unconditional on position, a
 *direct* invocation of `cargo-cleanme cleanme` also loses the token and parses
@@ -571,7 +571,7 @@ pub fn try_parse_normalized_from(                        // src/cli.rs:370
 It differs from `Cli::parse` in exactly one respect: `std::env::args_os()` is
 piped through `normalize_cargo_argv` first. Everything else —
 `#[command(name = "cargo-cleanme", version, about = …)]` at
-`src/cli.rs:17-39` — is unchanged, which is why `cargo cleanme --help` and
+`src/cli.rs:108-130` — is unchanged, which is why `cargo cleanme --help` and
 `cargo-cleanme --help` print byte-identical text (`tests/cli_contract.rs:115`).
 
 `try_parse_normalized_from` is the fallible, argv-injecting twin. It exists so a
@@ -579,7 +579,7 @@ caller can assert the *real* production path — normalize-then-parse — over a
 synthetic argv, instead of reaching past the parser and calling
 `try_parse_from` on a hand-normalized vector. It is `pub` and not
 `#[cfg(test)]`, so it is public surface even though only inline tests and one
-integration test consume it (`src/cli.rs:1772`, `tests/cli_contract.rs:2444`).
+integration test consume it (`src/cli.rs:1785`, `tests/cli_contract.rs:2444`).
 
 ---
 
@@ -597,7 +597,7 @@ pub fn absolutize_root(root: &Path) -> Result<PathBuf, crate::error::AppError> {
         reason: format!("cannot resolve current directory: {e}"),
     })?;
     Ok(absolutize_relative(&base, root))
-}                                                       // src/cli.rs:728-737
+}                                                       // src/cli.rs:734-743
 ```
 
 - An **absolute** input is returned **completely untouched** — not normalized,
@@ -606,12 +606,12 @@ pub fn absolutize_root(root: &Path) -> Result<PathBuf, crate::error::AppError> {
   `current_dir()` fails (deleted cwd, permission), the function now returns
   `AppError::InvalidRoot` — a usage error, exit 2. It **used to** degrade
   silently to `/`, which rewrote `clean ./p` into `clean /p`; the doc comment at
-  `src/cli.rs:725-727` records that the fallback was the defect.
+  `src/cli.rs:731-733` records that the fallback was the defect.
 - The function is **purely lexical**. Beyond that `current_dir` lookup it makes
   no syscall, so it never fails on a non-existent target and can never follow a
   symlink.
 
-`absolutize_root_for_test(base, root)` (`src/cli.rs:744`) is the same function
+`absolutize_root_for_test(base, root)` (`src/cli.rs:754`) is the same function
 with the base injected. Its doc comment gives the reason: production uses the
 current directory, tests use the helper *"to avoid mutating the process-global
 current directory"* — correct, because `set_current_dir` is process-global and
@@ -622,7 +622,7 @@ races any parallel test. It is `#[doc(hidden)]` and, in the current tree, has
 ### 4.2 `absolutize_relative` — the lexical algorithm
 
 ```rust
-pub(crate) fn absolutize_relative(base: &Path, relative: &Path) -> PathBuf {   // src/cli.rs:751
+pub(crate) fn absolutize_relative(base: &Path, relative: &Path) -> PathBuf {   // src/cli.rs:761
     let mut out = if base.is_absolute() {
         base.to_path_buf()
     } else {
@@ -655,7 +655,7 @@ pub(crate) fn absolutize_relative(base: &Path, relative: &Path) -> PathBuf {   /
   regardless of what it is handed. That is the invariant which makes it safe
   for the cleanup boundary.
 - `CurDir` is a no-op — how `./project` becomes `<base>/project`, asserted by
-  `relative_root_becomes_absolute` (`src/cli.rs:1907`).
+  `relative_root_becomes_absolute` (`src/cli.rs:2759`).
 - `ParentDir` is `PathBuf::pop` with its failure discarded via `let _ =`, so a
   `..` that would rise above the root **saturates at the root** rather than
   escaping: `absolutize_relative("/a", "../../x") == "/x"`. Intermediate `..`
@@ -667,31 +667,31 @@ pub(crate) fn absolutize_relative(base: &Path, relative: &Path) -> PathBuf {   /
 ### 4.3 Why absolutize at all
 
 `clean` accepts a relative `ROOT` for ergonomics, but the cleanup layer's
-authorization and ownership proof assume an absolute root. `main.rs:872-891` is
+authorization and ownership proof assume an absolute root. `main.rs:1128-1138` is
 the whole bridge:
 
 ```rust
-CleanupScope::Root(root) => {                                // main.rs:872
+CleanupScope::Root(root) => {                                // main.rs:1128
     // Explicit roots stay authoritative: no omission, no fallback to
     // a smaller implicit set. The engine's strict validation reports
     // the defect as a fatal usage error.
-    let absolute = cli::absolutize_root(root)?;              // main.rs:876
+    let absolute = cli::absolutize_root(root)?;              // main.rs:1132
     let classified = cargo_cleanme::policy::classify_cleanup_roots(vec![(
         absolute,
         cargo_cleanme::policy::RootProvenance::Explicit,
     )])?;
     Ok(ResolvedCleanup {
-        roots: collapse_roots(classified.admitted),           // main.rs:940
+        roots: collapse_roots(classified.admitted),           // main.rs:1137
         …
     })
 }
 ```
 
-(The call site is `main.rs:876`; the roots it produces are then classified and
+(The call site is `main.rs:1128`; the roots it produces are then classified and
 collapsed, so the `roots:` field in the real code is
-`collapse_roots(classified.admitted)` at `main.rs:940`.)
+`collapse_roots(classified.admitted)` at `main.rs:1137`.)
 
-The asymmetry is real: **`scan ROOT` is not absolutized.** `main.rs:1390-1394`
+The asymmetry is real: **`scan ROOT` is not absolutized.** `main.rs:1384-1388`
 passes the parsed `PathBuf` straight into
 `policy::resolve(ScanRequest { cli_root: root, full })`. Only the cleanup path
 calls `absolutize_root`. That is defensible — scan is read-only and
@@ -701,21 +701,23 @@ must be reasoned about on the cleanup side only.
 
 ### 4.4 Absolutize vs canonicalize, and `collapse_roots`
 
-`absolutize_root` is applied at `main.rs:876`, and `collapse_roots` then
-canonicalizes. Its first act is a *different* operation:
-`.map(|p| std::fs::canonicalize(&p).unwrap_or(p))` (`main.rs:1316`).
+`absolutize_root` is applied at `main.rs:1132`, and `collapse_roots` then
+canonicalizes. The canonicalisation itself is no longer in `main.rs`: it is the
+shared `traverse::resolve_root` (`traverse.rs:157-172`), and `main.rs`'s
+`collapse_roots` (`main.rs:1561-1570`) keeps only the
+spelling the shared collapse resolved.
 
-| | `absolutize_root` (`src/cli.rs:728`) | `canonicalize` (`main.rs:1316`) |
+| | `absolutize_root` (`src/cli.rs:928`) | `canonicalize` (`src/traverse.rs:157-172`) |
 |---|---|---|
 | Symlinks in the path | left intact | resolved to their targets |
 | `..` | folded lexically | folded *after* symlink resolution, so it means something different |
-| Non-existent path | succeeds (string work) | fails → `.unwrap_or(p)` keeps the absolutized form |
-| Failure mode | only `current_dir()` can fail, and it is an error | silently falls back |
+| Non-existent path | succeeds (string work) | fails → the spelling is kept and the error is recorded on the resolved root |
+| Failure mode | only `current_dir()` can fail, and it is an error | falls back to the spelling, but records the failure |
 
 - **A symlinked relative root** is absolutized to a path still containing the
   symlink; `collapse_roots` then canonicalizes it to the target, and the two
   values genuinely differ. Downstream a symlinked *root* is refused outright by
-  discovery (`src/discovery.rs:522-529`), so the divergence is caught — by a
+  discovery (`src/discovery.rs:526-533`), so the divergence is caught — by a
   later layer, not by `cli.rs`.
 - **A non-existent relative root** survives `absolutize_root`, then survives
   `collapse_roots` via `.unwrap_or(p)`, reaching cleanup as an absolute path
@@ -726,19 +728,19 @@ canonicalizes. Its first act is a *different* operation:
   test covers the disagreement.
 
 **Where `collapse_roots` runs.** It is **not** a `run_cleanup` step any more.
-`collapse_roots` is defined at `main.rs:1326-1340` and is called *inside*
+`collapse_roots` is defined at `main.rs:1561-1570` and is called *inside*
 `resolve_cleanup_roots`, on the admitted root set of each scope: the explicit
-arm at `main.rs:940`, the configured-root arm at `main.rs:970`, the
-explicit-roots arm at `main.rs:993`, and the automatic (Routine/Full) arm at
-`main.rs:1233` inside `admit_automatic`. `run_cleanup` consumes the already
-collapsed `resolved.roots` (`main.rs:426` for the empty-scope check,
-`main.rs:1226-1232` for the `combined roots …` preamble, which the verbose
+arm at `main.rs:1137`, the configured-root arm at `main.rs:1161-1162`, the
+explicit-roots arm at `main.rs:1177`, and the automatic (Routine/Full) arm at
+`main.rs:1413` inside `admit_automatic`. `run_cleanup` consumes the already
+collapsed `resolved.roots` (`main.rs:646` for the empty-scope check,
+`main.rs:1462-1473` for the `combined roots …` preamble, which the verbose
 surface prints and the quiet one does not).
 
 That placement is deliberate and is stated in the code: C028 classifies the
 **raw** candidates and collapses only the *admitted* paths, because collapsing
 the canonicalized `policy.scope` set first would have resolved a symlinked root
-into its target and hidden the invalid identity (`main.rs:1005-1008`).
+into its target and hidden the invalid identity (`main.rs:1013-1016`).
 
 ---
 
@@ -835,9 +837,9 @@ clap uses for a usage error.
    drift gate ever saw it — and why C040's rewrite of the `long_about` had to
    regenerate the manpage with it.*
 2. **Direct and external forms must parse identically.** Unit guard:
-   `direct_and_external_forms_parse_equivalently` (`src/cli.rs:1853`), comparing
+   `direct_and_external_forms_parse_equivalently` (`src/cli.rs:2705`), comparing
    `Invocation` equality on the parsed value. Process guard:
-   `tests/cli_contract.rs:115` and `:1254`, diffing real stdout. A `PathBuf` or
+   `tests/cli_contract.rs:115` and `:1267`, diffing real stdout. A `PathBuf` or
    ordering-sensitive `Vec` value is where a normalization bug would hide. Since
    M012A the unit guard compares `invocation()`, not `Debug` output, so an
    `Override` value that parsed differently but rendered identically would now
@@ -860,14 +862,14 @@ clap uses for a usage error.
    `--partitioned` is the worked example: it was removed before publication, so
    it is a plain unknown argument today
    (`partitioned_flag_is_gone_scoped_proof_is_the_only_behavior`,
-   `src/cli.rs:1633`).
+   `src/cli.rs:2428`).
 6. **Path-like values are unvalidated here.** `ROOT`, `--config`, the
    `--include`/`--exclude` globs and the `--package` spec are taken as typed. A
    value starting with `-` needs `--` or `=` (`--package=--weird`).
    `--profile`/`--package` additionally reject the empty string at parse time
    (`src/cli.rs:193`, `src/cli.rs:196`); nothing else does.
 7. **Platform behaviour.** `absolutize_relative`'s `Prefix`/`RootDir` arms are
-   the Windows path logic; `relative_root_becomes_absolute` (`src/cli.rs:1907`)
+   the Windows path logic; `relative_root_becomes_absolute` (`src/cli.rs:2759`)
    mixes POSIX-only expectations (`/a/b`) with one `cfg!(windows)`-conditional
    assertion.
    Fifty-six `#[cfg(unix)]` attributes gate code in `tests/cli_contract.rs`,
@@ -883,15 +885,15 @@ clap uses for a usage error.
    (`src/cli.rs:430-462` enumerates every `Clean` field explicitly, so a new
    field is a compile error until handled) → `CleanupOverrides`
    (`src/cli.rs:280-288`) → `CleanupPolicy` / `CleanupSelector` construction at
-   `main.rs:355-380`, which is also where the config fallback is decided →
+   `main.rs:524-550`, which is also where the config fallback is decided →
    `output.rs` if it changes the machine contract, since
    `output::cleanup`/`output::scan` are the versioned `schema_version: 1`
    boundary and the overview's invariant 6 forbids letting an internal change
    reach the JSON shape implicitly.
 9. **One mode, one definition site.** Adding a fourth cleanup mode must touch
    `cleanup::CleanMode` (`src/cleanup.rs:30-47`) and **both** mapping functions:
-   `cli::clean_mode` (`src/cli.rs:432-444`) for the single-level case and
-   `cli::merged_clean_mode` (`src/cli.rs:621-631`) for the root-plus-alias case.
+   `cli::clean_mode` (`src/cli.rs:423-435`) for the single-level case and
+   `cli::merged_clean_mode` (`src/cli.rs:690-700`) for the root-plus-alias case.
    A new mode that is reachable from `clean` but not from the bare front door —
    or vice versa — is a safety bug, because those two functions are the only
    places the mapping exists.
@@ -904,10 +906,10 @@ clap uses for a usage error.
 11. **The working-directory anchor belongs to the maintenance spellings only.**
     Bare invocation and `clean --known` (and `clean` with no selector) resolve
     to `CleanupSelection::WorkingDirectory`; `clean ROOT` and `clean --full`
-    resolve to `CleanupSelection::All` (`src/cli.rs:1419-1424`). The anchor is
+    resolve to `CleanupSelection::All` (`src/cli.rs:1432-1437`). The anchor is
     emitted **unresolved** — `cli.rs` must not do IO — and
     `CleanupSelection::admits` is fail-closed until `main.rs` resolves it
-    (`src/cli.rs:1426`).
+    (`src/cli.rs:1439`).
 
 ---
 
@@ -916,8 +918,8 @@ clap uses for a usage error.
 ### 7.1 Inline module: 61 `#[test]` functions
 
 `src/cli.rs` has **61** `#[test]` functions (plus two helper constructors and one
-`argv` helper). `#[cfg(test)]` is at `src/cli.rs:992`, `mod tests {` opens at
-`src/cli.rs:993`, and the module runs to end of file (1893 of 2885 lines,
+`argv` helper). `#[cfg(test)]` is at `src/cli.rs:978`, `mod tests {` opens at
+`src/cli.rs:979`, and the module runs to end of file (1893 of 2885 lines,
 including helpers).
 
 | Test | Line | What it pins |
@@ -981,7 +983,7 @@ failure grouping, and the interactive TTY.
 
 | Test | Line | Contract asserted |
 |---|---|---|
-| `the_staged_binary_is_the_external_subcommand_cargo_will_run` | 75 | **The premise of the external-form cases, as its own test.** Copies the built binary into a temp dir, prepends it to `PATH`, isolates `CARGO_HOME`, asserts via `assert_staged_is_resolved` (`tests/cli_contract.rs:58`) that the staged file is the first `cargo-cleanme<EXE_SUFFIX>` Cargo would resolve, *then* asserts `cargo cleanme --version` stdout == direct `--version` stdout |
+| `the_staged_binary_is_the_external_subcommand_cargo_will_run` | 75 | **The premise of the external-form cases, as its own test.** Copies the built binary into a temp dir, prepends it to `PATH`, isolates `CARGO_HOME`, asserts via `assert_staged_is_resolved` (`tests/cli_contract.rs:72`) that the staged file is the first `cargo-cleanme<EXE_SUFFIX>` Cargo would resolve, *then* asserts `cargo cleanme --version` stdout == direct `--version` stdout |
 | `cargo_external_subcommand_help_matches_direct_help` | 115 | `direct_stdout == external_stdout` for `--help`, and the output contains `cargo-cleanme` |
 | `cargo_external_config_edit_help_matches_direct` | 149 | same equality for `config edit --help`, plus the text contains `edit` |
 | `json_scan_is_one_versioned_document_and_stats_stay_on_stderr` | 468 | drives `--config <path> --no-progress [--stats] --format json scan <root>`; asserts `schema_version == 1`, `operation == "scan"`, `scope == "explicit"`, `--stats` leaves stdout byte-identical, stderr contains `scan stats:`, and stdout is exactly **one** newline |
@@ -1027,7 +1029,7 @@ failure grouping, and the interactive TTY.
   `trailing_var_arg`/`allow_hyphen_values`, not on a test.
 - **No test for invalid numeric values**: a non-numeric, negative, or
   overflowing `--min-reclaimable-bytes` or `--older-than`. An invalid
-  `--format` value *is* covered now, at both levels (`src/cli.rs:1682` for
+  `--format` value *is* covered now, at both levels (`src/cli.rs:1695` for
   `yaml`, `tests/cli_contract.rs:3081` for `jsonl`).
   `NonEmptyStringValueParser` is exercised for the `--profile`/`--package`
   *conflict*, not for an actually-empty value.
@@ -1039,11 +1041,11 @@ failure grouping, and the interactive TTY.
 - **No hosted integration case runs a Full scan.** `scan --all` walks the whole
   platform; the suite keeps every case bounded on purpose. The invariant it
   would prove is instead asserted where it is decided:
-  `full_resolution_ignores_a_configured_root` (`src/policy.rs:961`) plus
-  `scan_scope_selection_is_full_explicit_or_maintenance` (`src/cli.rs:1277`).
+  `full_resolution_ignores_a_configured_root` (`src/policy.rs:953`) plus
+  `scan_scope_selection_is_full_explicit_or_maintenance` (`src/cli.rs:1290`).
   That pair is an argument, not an observation — a reader should weigh it as
   such. (`scan_emits_exactly_one_json_document`,
-  `tests/cli_contract.rs:3116`, records the same limitation for the
+  `tests/cli_contract.rs:3508`, records the same limitation for the
   `clean --full` one-document invariant.)
 - **No test for `absolutize_root` under symlinks or a non-existent relative
   root**, and none for the absolutize-vs-`collapse_roots` disagreement in §4.4.
@@ -1066,26 +1068,26 @@ failure grouping, and the interactive TTY.
    model comes from `cargo_cleanme::cli::Cli::command()` at
    `xtask/src/main.rs:98`.
 2. **Does the flag work in both invocation forms?** Add it to
-   `direct_and_external_forms_parse_equivalently` (`src/cli.rs:1853`), or use
-   the production `try_parse_normalized_from` path as `src/cli.rs:370` does. A
+   `direct_and_external_forms_parse_equivalently` (`src/cli.rs:2705`), or use
+   the production `try_parse_normalized_from` path as `src/cli.rs:444` does. A
    `Vec` or `PathBuf` value is where an order-sensitive mismatch appears.
 3. **Is `normalize_cargo_argv` still correct after your change?** Its whole
    safety argument is that no valid command can have `cleanme` at argv[1]
-   (`src/cli.rs:2136-2146`). If a new subcommand or positional could produce that
+   (`src/cli.rs:2149-2159`). If a new subcommand or positional could produce that
    shape, the shim must change with it;
-   `later_literal_cleanme_values_are_preserved` (`src/cli.rs:1821`) encodes the
+   `later_literal_cleanme_values_are_preserved` (`src/cli.rs:2612`) encodes the
    current position rule.
 4. **Did you handle the field in `Cli::invocation`?** The `Clean` arm
    (`src/cli.rs:430-462`) destructures every field explicitly, so a new field is
-   a compile error — verify you added the *semantics* at `main.rs:355-380`, not
+   a compile error — verify you added the *semantics* at `main.rs:524-550`, not
    just the binding. Decide whether the new flag **replaces** or **merges**
-   with the config value: `--include`/`--exclude` replace (`main.rs:360-369`)
+   with the config value: `--include`/`--exclude` replace (`main.rs:539-548`)
    while `--min-reclaimable-bytes`/`--older-than` fall back
-   (`main.rs:455-458`). A field added to `Command::Clean` must also appear in
+   (`main.rs:466-469`). A field added to `Command::Clean` must also appear in
    `CleanupOverrides` (`src/cli.rs:281-315`) or it will not reach the engine.
 5. **Are you adding a mode or a spelling?** A *new spelling* belongs in
-   `clean_mode` (`src/cli.rs:349-446`) and `merged_clean_mode`
-   (`src/cli.rs:621-631`) with a hidden flag and a test proving it maps to an
+   `clean_mode` (`src/cli.rs:423-435`) and `merged_clean_mode`
+   (`src/cli.rs:690-700`) with a hidden flag and a test proving it maps to an
    existing mode. A *new mode* is a different thing: it needs a
    `CleanMode` variant, a reason about what the cleanup engine may do, and a
    decision about whether the bare front door may reach it. Never let a new
@@ -1102,15 +1104,15 @@ failure grouping, and the interactive TTY.
    Anything that must read `cargo-cleanme: …` with exit 2 has to be raised from
    `main.rs`, not from a `value_parser` or a `conflicts_with`.
 8. **Have you checked the root path arithmetic?** If you touch
-   `absolutize_relative` (`src/cli.rs:751-1047`), re-assert the three
+   `absolutize_relative` (`src/cli.rs:951-977`), re-assert the three
    properties: output is always absolute even for a relative `base`; `..`
    saturates at the root (`let _ = out.pop()`); symlinks are never followed.
    And remember `absolutize_root` leaves an already-absolute input entirely
-   alone (`src/cli.rs:729-731`), `..` components included.
+   alone (`src/cli.rs:928-930`), `..` components included.
 9. **Does your change alter the machine contract?** If it changes what
    `output::scan`/`output::cleanup`/`update_json` emit, it needs a
    `schema_version` decision in `output.rs`; the single-newline,
-   one-document assertions at `tests/cli_contract.rs:696` and `:831` are the
+   one-document assertions at `tests/cli_contract.rs:696` and `:844` are the
    guard. A *value* correction inside v1 (like cleanup `scope == "routine"`
    replacing `"known"`) is a documentation change in
    `plans/output-schema-v1.md`, not a version bump — a *meaning* change is.
@@ -1130,11 +1132,11 @@ failure grouping, and the interactive TTY.
     `clean` alias their own copies of every cleanup flag. A new cleanup flag
     needs a root declaration (`src/cli.rs:89-124`), a hidden alias copy
     (`src/cli.rs:170-212`), a slot in `CleanupOverrides`
-    (`src/cli.rs:281-288`), a merge rule in `merge_overrides`
-    (`src/cli.rs:646-662`), and — if it can be given at both levels — a
+    (`src/cli.rs:357-364`), a merge rule in `merge_overrides`
+    (`src/cli.rs:803-827`), and — if it can be given at both levels — a
     `duplicate_override` rejection. A flag that is declared at one level and
     silently dropped at the other is the discarded-flag failure mode ADR 008 §3
     exists to prevent; `the_same_override_at_both_levels_is_a_usage_error`
-    (`src/cli.rs:1078`) and
+    (`src/cli.rs:1695`) and
     `a_cleanup_flag_on_a_read_only_subcommand_is_a_usage_error`
-    (`src/cli.rs:1052`) pin the two rejections.
+    (`src/cli.rs:1669`) pin the two rejections.

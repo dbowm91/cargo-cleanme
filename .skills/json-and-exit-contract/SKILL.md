@@ -42,17 +42,17 @@ in `architecture/10-reporting.md`.
 
 ## The exception you must know about
 
-`update_json` (`src/output.rs:966`) is **not** an envelope. It bypasses
+`update_json` (`src/output.rs:963`) is **not** an envelope. It bypasses
 `EnvelopeV1` and hand-rolls a `serde_json::Map` with its own `schema_version`
 literal, no `scope`, no `mode`, and a differently shaped `result` object.
 
 It used to be the only output mode in the CLI that was **untested**. It is no
 longer: C022 pinned the machine contract with tests, in the `update_tests`
-module at `src/output.rs:1009` —
+module at `src/output.rs:1006` —
 `the_dry_run_document_pins_the_schema_and_the_identity_fields` and
 `the_mutating_document_is_the_same_shape_with_changed_true` both assert the
 document's shape field by field, and `update_json_stream`
-(`src/output.rs:1004`) makes the document-plus-newline stream contract a value
+(`src/output.rs:1001`) makes the document-plus-newline stream contract a value
 tests hold byte for byte.
 
 Migrating it to `EnvelopeV1` is still a **contract change**: it needs a plan
@@ -64,10 +64,10 @@ obvious next step, because the obvious next step has been taken.
 The JSON contract **drops** two fields the domain carries. Both are open
 findings in `architecture/overview.md` §10, not deliberate omissions:
 
-- `capability` — present on the domain type (`src/domain.rs:198`), absent from
+- `capability` — present on the domain type (`src/domain.rs:182`), absent from
   the serialized participant (`src/output.rs:68-72`).
 - `out_of_scope_unresolved` — present on the cleanup report
-  (`src/cleanup.rs:578`), absent from the envelope.
+  (`src/cleanup.rs:976`), absent from the envelope.
 
 A consumer that needs them today has to derive them, which means guessing. If
 you close either gap, it is an additive field — the kind of change that is
@@ -117,7 +117,7 @@ Two things to keep straight:
 ## Reason codes
 
 Cleanup emits typed `reason_code`s. The full, current set is the twenty-three
-variants of `CleanupReasonCode` in `src/cleanup.rs:712-761`, spelled by
+variants of `CleanupReasonCode` in `src/cleanup.rs:704-752`, spelled by
 `CleanupReasonCode::as_str` (`src/cleanup.rs:821-847`):
 
 ```text

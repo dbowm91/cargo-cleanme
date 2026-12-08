@@ -25,15 +25,16 @@ surface uses.
 **One structural fact about `output.rs` deserves stating up front**, because it
 makes the module's size numbers misleading. `output.rs` is the **only** file in
 the crate with a `#[cfg(test)]` module *nested inside* production code: the
-`log` module's test module at `output.rs:309` sits between `log::line` and the
-update document, and a second, small `path_tests` module sits at
-`output.rs:273`. The overview's `prod` column therefore reports **272**, which
-is the line count *before the first* `#[cfg(test)]` marker — not the count of
-production code. 793 lines follow that marker, and only 525 of them are test
-code; the `log` module (`output.rs:309-885`) and the update document
-(`output.rs:887-943`) live in that tail. Any statement of the form "this file
-is N lines of production" read off the first `#[cfg(test)]` is wrong here, and
-the boundary has to be checked by hand.
+`log` module begins at `output.rs:309` (`pub mod log {`), and its test module
+is marked at `output.rs:522` and starts at `output.rs:523`; a second, small
+`path_tests` module is marked at `output.rs:273`. The overview's `prod` column
+therefore reports **553**, the production lines outside every `#[cfg(test)]`
+scope, not the **272** lines before the first marker. 853 lines follow that
+marker, 572 of them test code and 281 production; the `log` module
+(`output.rs:309-945`) and the update document (`output.rs:947-1004`) live in
+that tail. Any statement of the form "this file is N lines of production"
+read off the first `#[cfg(test)]` is wrong here, and the boundary has to be
+checked by hand.
 
 ---
 
@@ -54,17 +55,17 @@ them; its `log` module builds strings by `write!` and also never serialises.
 (The one exception is the update document, §4, which is hand-assembled as a
 `serde_json::Map`.) Encoding and the trailing newline are owned by `main.rs`:
 `serde_json::to_string` plus `println!` for the two envelope surfaces
-(`main.rs:1645-1653` scan, `main.rs:1172-1181` cleanup), and for log mode a single
-`println!` of the returned line (`main.rs:1654-1658`, `main.rs:1182-1186`).
+(`main.rs:1631-1639` scan, `main.rs:1440-1446` cleanup), and for log mode a single
+`println!` of the returned line (`main.rs:1640-1644`, `main.rs:1171-1175`).
 Keeping encoding out of the DTO module means a caller can serialise the same
 envelope to JSON, or anything else, without touching the contract.
 
 The `update` document is the one exception, and it became one deliberately in
 C022 rather than by accident. It is not an envelope (an update resolves no scope
 and runs no cleanup mode), so it is assembled as a literal object map and
-encoded inside the module at `output.rs:903`, returning the document alone;
-`update_json_stream` (`output.rs:988`) appends the single newline, and `main.rs`
-prints exactly that (`main.rs:209-212`) with `print!`. The reason it lives in the
+encoded inside the module at `output.rs:963`, returning the document alone;
+`update_json_stream` (`output.rs:1001`) appends the single newline, and `main.rs`
+prints exactly that (`main.rs:199-202`) with `print!`. The reason it lives in the
 library at all is testability: `update_json` used to be a private function of the
 binary, which meant the only way to assert anything about this surface was to run
 a live update against crates.io. The seam lets the contract tests hold the exact
@@ -94,13 +95,13 @@ narrowly (`output.rs:310-311`): it needs `CleanMode`, `CleanOutcome`,
 share no code; `output.rs` never calls `report::format_bytes`.
 
 The dependency arrow that does exist points the opposite way from the obvious:
-`cleanup.rs:738,713,722,822,830,835,847,854,861-863` all call
+`cleanup.rs:730,713,722,822,830,835,847,854,861-863` all call
 `crate::report::format_bytes`. The byte formatter is a shared library function, so
 `report.rs` sits *below* `cleanup.rs` and `output.rs` in the layer map — which is why
 it needs no cleanup types at all. (`progress.rs` used to sit on that arrow too,
 through a one-line local wrapper; M020 retired the renderer's candidate rows and
 with them the last production call, so its only remaining reference to the shared
-formatter is the test at `progress.rs:829`.)
+formatter is the test at `progress.rs:819`.)
 
 ---
 
@@ -116,13 +117,13 @@ field of every `*V1` struct is assigned by hand at the projection site
 (`output.rs:106-121`, `122-140`, `142-158`, `167-195`, `211-247`). `Serialize` is
 derived on the *DTOs*; it is never derived on `domain` or `cleanup` types. (The
 one `Serialize` derive in that layer is on `PolicyDisposition`
-`cleanup.rs:411-412`, which the DTO layer does not use — `output.rs:249-260`
+`cleanup.rs:403-404`, which the DTO layer does not use — `output.rs:249-260`
 converts it by hand instead.)
 
 **Why this matters.** `ScanReport` (`domain.rs:87-93`) and `CleanReport`
-(`cleanup.rs:517-543`) are internal, freely refactorable, and full of fields that
+(`cleanup.rs:509-535`) are internal, freely refactorable, and full of fields that
 are not part of the contract. `ScanReport` alone carries `visited_entries` and a
-34-field `ScanCounters` (`domain.rs:307-346`) of prune tallies, Cargo subprocess
+34-field `ScanCounters` (`domain.rs:320-359`) of prune tallies, Cargo subprocess
 counts, and nanosecond timings. Deriving `Serialize` on the domain type would dump all
 of it into the public API, and the next person to add a timing counter would
 silently break every consumer. It would also make the wire format a function of
@@ -184,13 +185,13 @@ Two constructors:
   every path stays absolute. That is deliberate: the verbose surface is the
   debugging surface, and an absolute path is unambiguous.
 
-The binary builds the value in exactly one place, `main.rs:1221-1230`: `--verbose`
+The binary builds the value in exactly one place, `main.rs:1199-1208`: `--verbose`
 selects `HumanOptions::verbose()`, everything else selects
 `HumanOptions::quiet(roots)`. The roots are a property of the **scope**, not of the
-verbosity — `main.rs:1236-1242` for a cleanup (a Full cleanup is the platform, so it
-has no single root and its list is empty) and `main.rs:1245-1260` for a scan (the
+verbosity — `main.rs:1214-1220` for a cleanup (a Full cleanup is the platform, so it
+has no single root and its list is empty) and `main.rs:1223-1238` for a scan (the
 Full scope is the platform root, so its list is empty too). A scope root is spelled
-absolutely before it is used as a base (`main.rs:1267-1269`), because the report's
+absolutely before it is used as a base (`main.rs:1245-1247`), because the report's
 own paths are absolute and a relative base would never match them.
 
 ### The relative-path rule — `report.rs:65-85`
@@ -285,7 +286,7 @@ for the *other* consumer in a way that is easy to miss:
 `tests/end_to_end.rs:193` calls `report::render(&mut report, &HumanOptions::default())`
 and then serialises **the same report** at `tests/end_to_end.rs:202`, so the human
 renderer's sort determines the JSON group order in that test. In the binary the
-two paths are mutually exclusive (`main.rs:1661`, `main.rs:1645-1653`), so shipped
+two paths are mutually exclusive (`main.rs:1647`, `main.rs:1631-1639`), so shipped
 output is unaffected. A `&[EligibleOutputGroup]` parameter plus a local sorted index
 would fix it at zero cost.
 
@@ -294,7 +295,7 @@ list plus one summary line:
 
 1. One line per group: the path (spelled per the relative-path rule above),
    two spaces, `format_bytes` (width 6), two spaces, `[ownership-label]`
-   (`report.rs:271-278`). The path column is width-aligned across the whole table
+   (`report.rs:123-123`). The path column is width-aligned across the whole table
    (`report.rs:265-270`), so the sizes line up.
 2. Blank line, then `"{total} inventory estimate across {n} inactive Cargo
 output groups\n"` (`report.rs:162-166`).
@@ -314,22 +315,22 @@ before `bytes` was measured. That is the "deduplicated total" checked at
 `report.rs:281-291`.
 
 **Diagnostics are not rendered at all** — `render` uses only `report.groups`.
-Diagnostics reach the user from `main.rs:1757-1845` on **stderr**. The shape of
+Diagnostics reach the user from `main.rs:1743-1831` on **stderr**. The shape of
 that fan-out has changed twice and is no longer "a count, the first 10, and
 `… N more`": Cargo-resolution failures are now grouped by cause (at most eight
-distinct causes — `main.rs:1719` — each with up to three example paths —
-`main.rs:1684` — then a `… N additional Cargo failure cause(s)` line at
-`main.rs:1789`), and *non-Cargo* diagnostics are capped separately at ten
-(`main.rs:1735`) with a `… N more non-Cargo diagnostic(s)` line
-(`main.rs:1743`). So JSON carries the complete diagnostic list while the
+distinct causes — `main.rs:1705` — each with up to three example paths —
+`main.rs:1670` — then a `… N additional Cargo failure cause(s)` line at
+`main.rs:1775`), and *non-Cargo* diagnostics are capped separately at ten
+(`main.rs:1721`) with a `… N more non-Cargo diagnostic(s)` line
+(`main.rs:1729`). So JSON carries the complete diagnostic list while the
 human stream truncates on two independent axes. The human `stdout` document is
 not the whole human-visible story. That fan-out block is gated on
-`options.format != OutputFormat::Log` (`main.rs:1666`), because log mode carries
+`options.format != OutputFormat::Log` (`main.rs:1652`), because log mode carries
 `diagnostics=N` in its one line instead; see §7. M020 added a second gate: the
 *count* line stays on the default surface, but the diagnostic **detail** is now
-verbose-only (`main.rs:1718`).
+verbose-only (`main.rs:1704`).
 
-**Ownership labels** come from `OutputOwnershipClass::label` (`domain.rs:263-270`):
+**Ownership labels** come from `OutputOwnershipClass::label` (`domain.rs:276-283`):
 `private`, `external-unproven`, `shared`, `uncertain`; pinned at `report.rs:273-275`.
 
 **Activity state is not rendered per group.** There is no `inactive`/`active`/
@@ -351,15 +352,15 @@ The summary wording is itself a safety property, asserted twice
 for the empty and non-empty cases alike, and neither ever says "reclaimed" or
 "recoverable". These are observed bytes, not bytes freed.
 
-### The cleanup report: two shapes — `cleanup.rs:640-991`
+### The cleanup report: two shapes — `cleanup.rs:632-983`
 
 `CleanReport::render` takes the options and dispatches on `options.verbose`
-(`cleanup.rs:640-646`):
+(`cleanup.rs:632-638`):
 
 | Shape | Renderer | Selected by |
 |---|---|---|
-| **Quiet — the default** | `render_quiet` (`cleanup.rs:691-764`) | `HumanOptions::quiet(roots)` |
-| Verbose | `render_verbose` (`cleanup.rs:854-991`) | `HumanOptions::verbose()` |
+| **Quiet — the default** | `render_quiet` (`cleanup.rs:1147-1147`) | `HumanOptions::quiet(roots)` |
+| Verbose | `render_verbose` (`cleanup.rs:1322-1322`) | `HumanOptions::verbose()` |
 
 #### The quiet surface
 
@@ -371,18 +372,18 @@ passengers are the same: named only with `--verbose`, except when the scope
 is blocked, where the listing is the reason nothing ran.
 
 **Skipped units are not listed.** Their count appears in the tally as
-`(N skipped)` (`cleanup.rs:811-813`). This is the point of the quiet surface: a
+`(N skipped)` (`cleanup.rs:803-805`). This is the point of the quiet surface: a
 machine with a thousand Cargo workspaces would otherwise print a thousand lines
 saying "skipped" (`report.rs:9-11`).
 
 **The row shows the physical output root** — the directory Cargo emptied — not the
-workspace it belongs to (`cleanup.rs:723-731`), spelled per the relative-path rule
+workspace it belongs to (`cleanup.rs:715-723`), spelled per the relative-path rule
 above. When a unit has several output roots they are joined with `, `; when it has
 none, the workspace path is shown instead. **The size** is the observed decrease
-for a `Cleaned` row and the before-size otherwise (`cleanup.rs:732-739`), rendered
-as `—` when neither is known. The columns are aligned (`cleanup.rs:781-794`).
+for a `Cleaned` row and the before-size otherwise (`cleanup.rs:724-731`), rendered
+as `—` when neither is known. The columns are aligned (`cleanup.rs:773-786`).
 
-**The tally** (`cleanup.rs:771-851`) is one line:
+**The tally** (`cleanup.rs:763-843`) is one line:
 
 | Mode | Tally |
 |---|---|
@@ -392,26 +393,26 @@ as `—` when neither is known. The columns are aligned (`cleanup.rs:781-794`).
 
 The tally also carries the mode note: Simulate adds
 ``(simulation only — no `cargo clean` command was invoked)``, CargoPreview adds
-`(preview only — no cleanup executed)` (`cleanup.rs:795-807`), and the counts
-`(N failed)` and `(N skipped)` follow (`cleanup.rs:808-813`). The word choice is
+`(preview only — no cleanup executed)` (`cleanup.rs:787-799`), and the counts
+`(N failed)` and `(N skipped)` follow (`cleanup.rs:800-805`). The word choice is
 the safety property: a simulation's bytes are *not* reclaimed bytes, and the
 execute tally is pinned never to borrow the simulation's wording
-(`cleanup.rs:7033`).
+(`cleanup.rs:13892`).
 
 **With a selector** (`--profile` / `--package`) in Simulate or CargoPreview mode,
 the byte figure is the **output union**, not the selector's share — the selector's
-own reclaimable size is not measured (`cleanup.rs:826-837`). So the tally says
+own reclaimable size is not measured (`cleanup.rs:818-829`). So the tally says
 `"{n} selected; the selector's reclaimable size is not measured (output union
 {bytes})"` rather than claiming "would be reclaimed". The JSON projection says
 the same thing (§6, D1); the human surface must not over-claim by the whole union.
 
 #### The verbose surface
 
-The old surface, unchanged in shape (`cleanup.rs:854-991`): the `combined scope: …`
-census line (`cleanup.rs:856-866`), one row per unit **including the skipped
-ones** (`cleanup.rs:887-964`), the ownership class, the output roots, the
+The old surface, unchanged in shape (`cleanup.rs:846-983`): the `combined scope: …`
+census line (`cleanup.rs:848-858`), one row per unit **including the skipped
+ones** (`cleanup.rs:879-956`), the ownership class, the output roots, the
 before/after figures, the `observed decrease` phrase, the per-unit detail, and the
-per-mode summary lines (`cleanup.rs:965-989`) — `cleanup: …`, `simulation: …`,
+per-mode summary lines (`cleanup.rs:957-981`) — `cleanup: …`, `simulation: …`,
 `cargo preview: …`.
 
 It is selected by `--verbose`, and its paths are **absolute**
@@ -419,12 +420,12 @@ It is selected by `--verbose`, and its paths are **absolute**
 
 #### Both shapes keep the ADR 007 safety disclosures
 
-`append_disclosures` (`cleanup.rs:652-688`) is called by both renderers, and it
+`append_disclosures` (`cleanup.rs:1109-1109`) is called by both renderers, and it
 carries the scope-block message, the unresolved-participant listing, and the
 out-of-scope unprovable count. The source says why, and the reason is the right
 one: those disclosures say *what the report means*, not how long it is, and
 dropping them because the report got shorter would turn "boundary clean" into
-"system clean" (`cleanup.rs:636-639`).
+"system clean" (`cleanup.rs:628-631`).
 
 ### Escaping
 
@@ -501,27 +502,27 @@ changed what those literals are: the `scope` value now names the scope that was
 
 | Call site | Value |
 |---|---|
-| `main.rs:1648-1651` (scan, via `scope_label`) | `"full"`, `"explicit"`, or `"routine"` |
-| `main.rs:1233-1238` (cleanup, empty-roots and blocked paths alike) | whatever `resolve_cleanup_roots` resolved — `"routine"`, `"explicit"`, or `"full"` |
-| `main.rs:1182-1186` (cleanup, log mode) | the same `resolved.scope_label` |
+| `main.rs:1623-1623` (scan, via `scope_label`) | `"full"`, `"explicit"`, or `"routine"` |
+| `main.rs:1120-1120` (cleanup, empty-roots and blocked paths alike) | whatever `resolve_cleanup_roots` resolved — `"routine"`, `"explicit"`, or `"full"` |
+| `main.rs:1171-1175` (cleanup, log mode) | the same `resolved.scope_label` |
 
 The set is **uniform between the two commands** — `full`, `explicit`,
 `routine` — which it was not before M012A, when cleanup emitted a `known` label
 that scan could never produce. Bare `cargo-cleanme` and `clean --known` both
 resolve to the maintenance scope and both report `scope: "routine"`, unless a
 configured legacy `scan.root` wins as an Explicit override and the label is
-`"explicit"` (`main.rs:783-802`). `"known"` is no longer emitted on any path.
+`"explicit"` (`main.rs:812-831`). `"known"` is no longer emitted on any path.
 
 **One more envelope that is not an envelope.** `update_json`
-(`output.rs:950-978`) builds a hand-rolled `serde_json::Map` with
-`schema_version: 1` (`output.rs:905`) and `operation: "update"`
-(`output.rs:910`) — but **no `scope`, no `mode`, and a different `result` shape**
-(`output.rs:959-976`). It shares the version number without sharing the envelope
+(`output.rs:963-963`) builds a hand-rolled `serde_json::Map` with
+`schema_version: 1` (`output.rs:965`) and `operation: "update"`
+(`output.rs:907`) — but **no `scope`, no `mode`, and a different `result` shape**
+(`output.rs:956-973`). It shares the version number without sharing the envelope
 (§8, D8). Since C022 it lives in this module rather than in the binary, which
 is what made it testable at all.
 
 **And one command with no envelope at all.** `config` refuses `--format json`
-outright (`main.rs:238-242`, `AppError::Config` → exit 2), because `config
+outright (`main.rs:228-232`, `AppError::Config` → exit 2), because `config
 path` and `config show` are a raw path and TOML text and emitting those on a
 JSON stdout would break the one-document automation contract. So the
 `operation` value `config` — which `plans/output-schema-v1.md:7` lists among the
@@ -569,7 +570,7 @@ indistinguishable to a consumer.
 | Field | Type | Meaning |
 |---|---|---|
 | `severity` | `String` | `info` / `warning` / `error` (`DiagnosticSeverity::as_str`, `domain.rs:59-65`) |
-| `category` | `String` | **Seven**-value snake_case set (`output.rs:37-46`) |
+| `category` | `String` | **Seven**-value snake_case set (`output.rs:127-134`) |
 | `path` | `Option<String>` | Subject of the diagnostic, when path-scoped |
 | `message` | `String` | Human explanation, not a stable token |
 
@@ -615,21 +616,21 @@ is" rule in the **scan** document.
 `scope_blocked: false` with `scope_reason: null` is the normal state. `true`
 implies a non-null `scope_reason`, since both read the same `Option<ScopeBlock>`
 (`output.rs:221-222`). **M012A changed the domain type this splits.**
-`CleanReport.scope_blocked` is `Option<ScopeBlock>` (`cleanup.rs:527`), a struct
-of `{ reason: ScopeBlockReason, message: String }` (`cleanup.rs:452-455`) — no
+`CleanReport.scope_blocked` is `Option<ScopeBlock>` (`cleanup.rs:519`), a struct
+of `{ reason: ScopeBlockReason, message: String }` (`cleanup.rs:444-447`) — no
 longer `Option<String>`. The DTO is unchanged: `output.rs:222` still projects
 `b.message.clone()`, the human prose. **The typed `reason` is dropped from JSON
-entirely.** `output::log::cleanup` does read it (`output.rs:392-394`), which is
+entirely.** `output::log::cleanup` does read it (`output.rs:394-396`), which is
 where a consumer of a retained history line gets `reason=ownership_unproven` or
 `reason=incomplete_discovery`; a JSON consumer must parse prose to recover the
 same information. That asymmetry is worth naming: the machine contract is the
 *less* machine-readable of the two surfaces here.
 
 `effective_policy: None` is reachable only if the policy were omitted from the
-`CleanReport` construction; live paths always set it (`cleanup.rs:1651`).
+`CleanReport` construction; live paths always set it (`cleanup.rs:1630`).
 
 **`out_of_scope_unresolved` has no field here.** `CleanReport` carries it
-(`cleanup.rs:536`) and the human renderer prints it (`cleanup.rs:657-662`), but
+(`cleanup.rs:528`) and the human renderer prints it (`cleanup.rs:649-654`), but
 `CleanupV1` has nowhere to put it. See §8.3.
 
 ### `UnresolvedParticipantV1` — `output.rs:68-72`
@@ -645,7 +646,7 @@ the schema document. I did not trace its producer in `discovery.rs`/`workspace.r
 so the legal value set is **not determined here**.
 
 **The `capability` field is missing.** The domain type carries four fields
-(`domain.rs:194-199`): `manifest`, `stage`, `reason`, and
+(`domain.rs:207-212`): `manifest`, `stage`, `reason`, and
 `capability: UnknownCapability`. The DTO projects three. See §8.3 — this is the
 most consequential gap in the machine contract.
 
@@ -725,11 +726,11 @@ computed by two separate folds over two separate collections (`output.rs:141`,
 
 ### `EligibleOutputGroup` → `ScanGroupV1`
 
-The source type is **`EligibleOutputGroup` (`domain.rs:291-300`)**, not
-`PhysicalOutputGroup`. `PhysicalOutputGroup` (`domain.rs:274-288`) is the
+The source type is **`EligibleOutputGroup` (`domain.rs:304-313`)**, not
+`PhysicalOutputGroup`. `PhysicalOutputGroup` (`domain.rs:287-301`) is the
 *measurement-stage* type and never reaches either output module — it is confined
 to `workspace.rs` (1526, 1826, 1862-1863, 1945) plus one `cleanup.rs` test
-fixture (`cleanup.rs:9375`). `main.rs:1612-1630` and `tests/end_to_end.rs:174-192`
+fixture (`cleanup.rs:9382`). `main.rs:1963-1972` and `tests/end_to_end.rs:174-192`
 both perform the narrowing conversion, dropping `covering_roots`, `owners`, and
 `uncertain`, and lowering `owners: Vec<WorkspaceId>` to
 `workspace_roots: Vec<PathBuf>` by taking `.0` of each id. `report.rs` and
@@ -744,7 +745,7 @@ principle.
 | `bytes: u64` | `bytes: u64` | direct — number, not a formatted string |
 | `metric: SizeMetric` | `size_metric: &'static str` | enum → `"allocated"`/`"apparent"` |
 | `newest_mtime: Option<SystemTime>` | `newest_activity_unix_seconds: Option<u64>` | `SystemTime` → Unix seconds, fallible |
-| `ownership: OutputOwnershipClass` | `ownership: &'static str` | `.label()` (`domain.rs:263-270`) |
+| `ownership: OutputOwnershipClass` | `ownership: &'static str` | `.label()` (`domain.rs:276-283`) |
 | `artifact_entries: u64` | *dropped* | — |
 
 **Type change worth naming:** the human renderer formats bytes into
@@ -817,7 +818,7 @@ the domain value was itself a bare `Option<String>`, so nothing was lost at the
 boundary; now the projection is lossy in a way the DTO cannot express.
 
 **`selector` becomes two keys.** `CleanupSelector` is a two-variant enum
-(`cleanup.rs:546-549`); `kind()` and `value()` (`cleanup.rs:552-562`) are applied
+(`cleanup.rs:538-541`); `kind()` and `value()` (`cleanup.rs:544-554`) are applied
 independently at `output.rs:240-241`, and both are `None` together. The string
 form is not a serde tag, which is why there is no `#[serde(tag = ...)]` here.
 
@@ -827,31 +828,31 @@ form is not a serde tag, which is why there is no `#[serde(tag = ...)]` here.
 |---|---|---|
 | `CleanupPolicy` | `PolicyV1` | all four fields direct; no loss |
 | `CleanupSelector::Profile(s)`/`::Package(s)` | `selector_kind` + `selector_value` | enum split; **lossless** |
-| `CleanupReasonCode` (21 variants) | `reason_code: String` | `.as_str()` (`cleanup.rs:384-405`) |
+| `CleanupReasonCode` (21 variants) | `reason_code: String` | `.as_str()` (`cleanup.rs:376-397`) |
 | `PolicyDisposition` (6 variants) | `policy_disposition: Option<String>` | hand-written `policy_code` (`output.rs:249-260`) |
-| `CleanOutcome` (5 variants) | `outcome: String` | `.as_str()` (`cleanup.rs:376-382`) |
+| `CleanOutcome` (5 variants) | `outcome: String` | `.as_str()` (`cleanup.rs:368-374`) |
 
 Note the inconsistency in how these three enums reach the wire. `CleanOutcome` and
 `CleanupReasonCode` go through `as_str()` methods on the type;
 `PolicyDisposition` — which *has* `#[derive(Serialize)]` with
-`rename_all = "snake_case"` available at `cleanup.rs:411-412` — is converted by a
+`rename_all = "snake_case"` available at `cleanup.rs:403-404` — is converted by a
 private helper instead. The helper produces the same six strings serde would, so
 behaviour matches; the helper is simply where a seventh variant would fail
 visibly in the contract layer, which is arguably the point.
 
 **The reason-code set is twenty-one, not twenty.** `CleanupReasonCode`
-(`cleanup.rs:313-348`) gained `SkippedOutsideSelection` with M014: the unit was
+(`cleanup.rs:704-752`) gained `SkippedOutsideSelection` with M014: the unit was
 discovered, resolved, sized and proven, but the operator's selection removed it
 from the candidate set. It is deliberately *not* an ownership or safety code —
 it exists so that a selection can never produce a silent no-op the way a
 configured `scan.root` once made `clean --known`. Its machine token is
-`skipped_outside_selection` (`cleanup.rs:401`), and it is pinned by
+`skipped_outside_selection` (`cleanup.rs:834`), and it is pinned by
 `tests/cli_contract.rs:1494`. `plans/output-schema-v1.md:48` still lists only
 nineteen values (§8.3, G2).
 
 **M018 added a twenty-first: `SkippedIncompleteCoverage`
-(`cleanup.rs:341`), spelled `skipped_incomplete_coverage`
-(`cleanup.rs:402`).** It says: the unit was under a learned root whose own
+(`cleanup.rs:732-738`), spelled `skipped_incomplete_coverage`
+(`cleanup.rs:394`).** It says: the unit was under a learned root whose own
 traversal did **not** complete, so its ownership could not be proven and it was
 removed from the candidate set by the coverage exclusion
 (`cleanup.rs:232-251`). It is distinct from `SkippedOwnershipUnproven` on
@@ -916,13 +917,13 @@ output-union measurement is known in both modes (matching the human
 | Dropped | Where | Why correct |
 |---|---|---|
 | `ScanReport.visited_entries` | `domain.rs:91` | Internal walk accounting; no consumer decision depends on it |
-| `ScanReport.counters` | `domain.rs:92` | Prune tallies and nanosecond timings are `--stats` stderr material (`main.rs:1758-1775`); the schema keeps them off the contract |
-| `EligibleOutputGroup.artifact_entries` | `domain.rs:286` | Count of walked entries; diagnostic, not a reclaim-decision input |
-| `PhysicalOutputGroup.covering_roots` / `owners` / `uncertain` | `domain.rs:276`, `236`, `242` | Never reach these modules — dropped upstream at `main.rs:1612-1630` |
-| `CleanReport.counters` | `cleanup.rs:522` | Same as `ScanReport.counters`; cleanup `--stats` is stderr (`main.rs:497-510`) |
-| `CleanReport.failed` | `cleanup.rs:520` | Recomputed from results (`output.rs:200-209`); the domain field remains an exit-code input |
+| `ScanReport.counters` | `domain.rs:92` | Prune tallies and nanosecond timings are `--stats` stderr material (`main.rs:1744-1761`); the schema keeps them off the contract |
+| `EligibleOutputGroup.artifact_entries` | `domain.rs:299` | Count of walked entries; diagnostic, not a reclaim-decision input |
+| `PhysicalOutputGroup.covering_roots` / `owners` / `uncertain` | `domain.rs:289`, `236`, `242` | Never reach these modules — dropped upstream at `main.rs:1963-1972` |
+| `CleanReport.counters` | `cleanup.rs:514` | Same as `ScanReport.counters`; cleanup `--stats` is stderr (`main.rs:508-521`) |
+| `CleanReport.failed` | `cleanup.rs:512` | Recomputed from results (`output.rs:200-209`); the domain field remains an exit-code input |
 | `CleanResult.workspace_roots` | `cleanup.rs:291` | Redundant with `workspace_root` + `output_roots` |
-| `ScopeBlock.reason` | `cleanup.rs:453` | Typed block code; JSON carries only `.message`. Read by log mode (`output.rs:387`) |
+| `ScopeBlock.reason` | `cleanup.rs:445` | Typed block code; JSON carries only `.message`. Read by log mode (`output.rs:389`) |
 | `PathBuf` types generally | — | Contract is `String`; identity is deliberately not re-derivable |
 
 All are either `--stats` stderr material or measurement internals. The schema
@@ -931,7 +932,7 @@ bytes describe observed output and are not recovered bytes."*
 
 ---
 
-## 7. The log surface — `output.rs:309-885`
+## 7. The log surface — `output.rs:309-945`
 
 Added in M012B. The module's own doc comment states its status precisely
 (`output.rs:302-308`):
@@ -948,22 +949,22 @@ second measurement, so the two surfaces cannot disagree about a number.
 
 ### The line format
 
-`line()` (`output.rs:470-507`) joins `key=value` pairs under a fixed prefix
+`line()` (`output.rs:467-504`) joins `key=value` pairs under a fixed prefix
 (`output.rs:321`) and splits them into two classes:
 
 - **Structural** fields are emitted unconditionally, in the order given. A
-`debug_assert!` (`output.rs:471-478`) pins them to the fixed set
+`debug_assert!` (`output.rs:468-475`) pins them to the fixed set
 `op | status | scope | mode`, each a single non-empty whitespace-free token.
 - **Optional** fields are appended **while the result fits** `MAX_BYTES`
 (`output.rs:319`, a `pub const` = 384) and **dropped whole** once it does not
-(`output.rs:494-501`). Nothing is ever truncated.
+(`output.rs:491-498`). Nothing is ever truncated.
 
 Dropping whole rather than truncating is the correct trade here, and it is also
 the honest one: a truncated `reason=` would produce a *different, still-parseable*
 token, whereas an absent field is unambiguous. The cost is that a line can be
 structurally valid and materially incomplete — the worst case is an operator
 losing `reclaimed_bytes`, not losing `status=blocked`. The ordering
-(`output.rs:385-404`) is chosen for that failure mode: `reason` first among the
+(`output.rs:387-406`) is chosen for that failure mode: `reason` first among the
 optionals, because a typed code worth alerting on must survive a crowded line
 while a byte count need not.
 
@@ -973,7 +974,7 @@ branch for either, so `--format log config path` printed a raw path on stdout an
 `--format log config show` printed the config text — precisely the "no paths, no
 config text" the format refuses (`docs/AUTOMATION.md:45-48`). Both commands still
 do their job in human form; in log mode they report the action and nothing about
-what it produced (`main.rs:251`, `251`, `288`; `main.rs:206-214`). `config`'s
+what it produced (`main.rs:241`, `251`, `288`; `main.rs:196-204`). `config`'s
 `action` is the one honest resolution: the *content* of `config path` **is** the
 path, so a format that forbids paths cannot also answer that command.
 
@@ -991,21 +992,21 @@ fatal path passes only a typed `error_code` (`main.rs:27-30`) rather than the
 |---|---|---|---|
 | `scan` | `output.rs:105-159` | `op`, `status`, `scope` | `manifests`, `groups`, `bytes`, `diagnostics` |
 | `cleanup` | `output.rs:161-247` | `op`, `status`, `scope`, `mode` | `reason` (only when blocked), `cleaned`, `skipped`, `failed`, `reclaimed_bytes` (Execute only), `diagnostics` |
-| `fatal` | `output.rs:422-427` | `op`, `status` | `reason` |
-| `config` | `output.rs:436-441` | `op`, `status` | `action` (`path` / `show` / `edit`) |
-| `update` | `output.rs:449-462` | `op`, `status` | `from`, `to`, `target`, `mode` (`simulate` / `execute`) |
+| `fatal` | `output.rs:435-435` | `op`, `status` | `reason` |
+| `config` | `output.rs:433-438` | `op`, `status` | `action` (`path` / `show` / `edit`) |
+| `update` | `output.rs:462-462` | `op`, `status` | `from`, `to`, `target`, `mode` (`simulate` / `execute`) |
 
 Three semantics are worth stating because they are *narrower* than the JSON:
 
 1. **`status` is computed, not read** (`output.rs:337`, `371-377`). For a scan
 it is `failed` when the caller says the Full traversal did not complete, and `ok`
 otherwise — the caller computes `full_incomplete` from the typed diagnostic set
-(`main.rs:1610`) and passes it in (`main.rs:1715`), so the line cannot disagree
+(`main.rs:1599`) and passes it in (`main.rs:1701`), so the line cannot disagree
 with the exit code it accompanies. For a cleanup, `blocked` outranks `failed`,
 which outranks `ok`, and cleanup consults both `results[].outcome` and the domain
 `failed` counter. There is no domain field for this; it is derived here, which
 means a third consumer could derive it differently.
-2. **`reclaimed_bytes` is omitted, not zeroed** (`output.rs:399-401`). A Simulate
+2. **`reclaimed_bytes` is omitted, not zeroed** (`output.rs:401-403`). A Simulate
 or Cargo-preview run recovered nothing, and a blocked scope cleaned nothing;
 printing `reclaimed_bytes=0` would present an unmeasured value as a
 measurement. This is the opposite of `CleanupUnitV1`, where the same fact
@@ -1016,7 +1017,7 @@ decrease.
 3. **`diagnostics` is a count** and nothing else (`output.rs:156-159`), summing
 `report.diagnostics` with the unresolved-ownership participants. It is the
 only record of diagnostics on this surface, which is exactly why `main.rs`
-suppresses the human fan-out in log mode (`main.rs:1666`) rather than merely
+suppresses the human fan-out in log mode (`main.rs:1652`) rather than merely
 adding a line.
 
 ### How `main.rs` selects it
@@ -1025,8 +1026,8 @@ Three dispatch points, all `format == OutputFormat::Log` arms:
 
 | Surface | Emission site |
 |---|---|
-| scan | `main.rs:2019` |
-| cleanup, including the empty-roots and blocked short circuits | `main.rs:1461`, reached from `main.rs:606`, `main.rs:644`, and `main.rs:665` |
+| scan | `main.rs:2005` |
+| cleanup, including the empty-roots and blocked short circuits | `main.rs:1450`, reached from `main.rs:643`, `main.rs:672`, and `main.rs:693` |
 | fatal error before any report exists | `main.rs:22-30` |
 
 The fatal path is the reason `main()` parses argv itself rather than leaving it
@@ -1039,9 +1040,9 @@ The cost is that clap's own usage errors still bypass this path entirely and exi
 through clap — unchanged from before.
 
 Progress is disabled in log mode for free: both renderers gate on
-`format == OutputFormat::Human` (`main.rs:465-466`, `main.rs:1394-1395`).
+`format == OutputFormat::Human` (`main.rs:476-477`, `main.rs:1388-1389`).
 `--stats` is the explicit exception — it still writes its detailed line to stderr
-in log mode (`main.rs:497-510`, `main.rs:1758-1775`) because the operator asked
+in log mode (`main.rs:508-521`, `main.rs:1744-1761`) because the operator asked
 for it.
 
 ### Honest limits
@@ -1056,7 +1057,7 @@ JSON (§6) and inconsistent with the human surface, which prints `1.50 MiB`.
 command emits different key sets depending on whether a scope blocked, which
 mode ran, and how long the values are. A consumer doing `line.split()` gets a
 variable-length record. The module's tests pin two exact lines for the common
-shapes (`output.rs:585-588`, `605-608`), which is the right place for that
+shapes (`output.rs:582-585`, `605-608`), which is the right place for that
 promise to live.
 - **`status=ok` on a scan is not a health claim.** A scan whose diagnostics were
 all `PermissionDenied` reports `status=ok` and exits 0 (the `failed` status is
@@ -1108,10 +1109,10 @@ record, and §8.3 lists what is still open.
 | `units[].outcome` value set | yes | now enumerated in the document |
 | `summary` (6 keys) | yes | `failed` source now described |
 | Policy disposition stable values (6 listed) | yes | |
-| "one UTF-8 JSON document + newline" | yes | `println!` `main.rs:1660`, `1034`; asserted `tests/cli_contract.rs:199,731` |
+| "one UTF-8 JSON document + newline" | yes | `println!` `main.rs:1646`, `1034`; asserted `tests/cli_contract.rs:199,731` |
 | Path encoding rule (line 53) | **no** | the document describes the debug form; the code is lossy → **G1** |
-| "`--stats` is stderr-only" | yes | `main.rs:586`, `1585`; asserted `tests/cli_contract.rs:193` |
-| "Progress is disabled for JSON output" | yes | `main.rs:465-466,1246-1247` gate on `Human` — which also disables it for log |
+| "`--stats` is stderr-only" | yes | `main.rs:698-699`, `2105`; asserted `tests/cli_contract.rs:193` |
+| "Progress is disabled for JSON output" | yes | `main.rs:476-477,1246-1247` gate on `Human` — which also disables it for log |
 | Exit codes 0 / 1 / 2 | **partial** | `config edit` → 1 and `clean --full` incomplete scan → 2 are unlisted → **G6** |
 | Success/failure indicator | **absent** | no such field anywhere → **D8** |
 | `out_of_scope_unresolved` | **absent** | in the human report, not in the JSON → **G4** |
@@ -1152,14 +1153,14 @@ read its presence as selector-specific bytes."*
 Line 25 listed five: `selected`, `below_minimum_size`, `too_recent_for_policy`,
 `not_included`, `excluded`. The code emits six — `policy_code`
 (`output.rs:249-260`) also produces `selector_estimate_unavailable`, from
-`PolicyDisposition::SelectorEstimateUnavailable` (`cleanup.rs:419`).
+`PolicyDisposition::SelectorEstimateUnavailable` (`cleanup.rs:411`).
 `tests/cli_contract.rs` pins it (`tests/cli_contract.rs:970-973`).
 
 **Status: closed.** `plans/output-schema-v1.md:53` now lists all six.
 
 **D3 — the `reason_code` enumeration omits a value the code emits.** The old
 document listed 18 values. `CleanupReasonCode` had 19 variants and emitted
-`skipped_ownership_unproven` (`cleanup.rs:399`), documented in the source as
+`skipped_ownership_unproven` (`cleanup.rs:391`), documented in the source as
 *"Ownership could not be re-proven at all … Distinct from a workspace that
 demonstrably changed."* A consumer building a closed enum from the old list had
 no arm for it.
@@ -1198,10 +1199,10 @@ present and is `null` for a scan".
 `1`.** The old line 27 read: *"The process exits 0 for completed requests with
 safe per-unit skips, 1 for incomplete cleanup scope or operational cleanup
 failure, and 2 for fatal invocation/configuration errors."* Cleanup matches:
-`main.rs:486-490` returns 1 when `report.failed > 0 || report.scope_blocked.is_some()`;
+`main.rs:497-501` returns 1 when `report.failed > 0 || report.scope_blocked.is_some()`;
 `main.rs:34` returns 2 for any `AppError`. Two uncovered cases:
 
-- The **scan** path also returns 1, for `full_incomplete` (`main.rs:1783-1788`) —
+- The **scan** path also returns 1, for `full_incomplete` (`main.rs:1769-1774`) —
 a condition unrelated to cleanup scope or unit failure. A `scan` on a machine
 with a `PlatformRoot` error exits 1 with a structurally normal JSON document.
 (An unreconcilable *state* file no longer does this: that exit-code
@@ -1217,8 +1218,8 @@ and the state-persistence decoupling is stated in the same paragraph.
 **M012A added one more divergence, on exit codes.** `clean --full` runs a Full
 scan to refresh learned roots and then refuses to clean against them if that
 scan did not fully complete: `policy::full_cleanup_roots` turns a non-zero
-reconciliation exit into `AppError::Config` (`main.rs:822` →
-`policy.rs:523-528`) → **exit 2**. Under the old line 27's wording that is
+reconciliation exit into `AppError::Config` (`main.rs:851` →
+`policy.rs:568-568`) → **exit 2**. Under the old line 27's wording that is
 arguably "incomplete cleanup scope", which the document assigned to 1. The
 change is a deliberate fail-closed improvement — the old code returned the
 scan's exit code silently, which a caller could not distinguish from the
@@ -1231,7 +1232,7 @@ not mention this case.
 document nor `EnvelopeV1` carries `status`, `success`, or `exit_code`. Failure is
 signalled only by `scope_blocked`/`scope_reason` and `summary.failed` *content*,
 plus the process exit status. Worse, every `Err` return from `run()` — including
-`serde_json::to_string` failures at `main.rs:1648-1652` and `main.rs:1233-1238` —
+`serde_json::to_string` failures at `main.rs:1634-1638` and `main.rs:1211-1216` —
 prints to **stderr** and exits 2 with **stdout empty** (`main.rs:19-35`). A
 consumer reading stdout cannot distinguish "never got that far" from "found
 nothing". Log mode narrows this: `main.rs:22-30` writes one `status=error` line
@@ -1255,12 +1256,12 @@ values.
 **D10 — `summary.failed` is recomputed, not read from the domain field.**
 `output.rs:196-209` builds `CleanupSummaryV1` and tallies all five outcome
 counters by matching `CleanOutcome`, including `failed`. It never reads
-`CleanReport.failed` (`cleanup.rs:520`). Meanwhile `main.rs:486-490` computes the
+`CleanReport.failed` (`cleanup.rs:512`). Meanwhile `main.rs:497-501` computes the
 exit code from `report.failed`. Two independent mechanisms that must agree.
 **They currently do, exactly**: `report.failed` is incremented at
-`cleanup.rs:2151` and `cleanup.rs:2170`, and those are the only two sites, each
-paired with a `CleanOutcome::Failed` push at `cleanup.rs:2157` and
-`cleanup.rs:2176`. But nothing enforces the coupling — a future `Failed` push
+`cleanup.rs:2129` and `cleanup.rs:2148`, and those are the only two sites, each
+paired with a `CleanOutcome::Failed` push at `cleanup.rs:2135` and
+`cleanup.rs:2154`. But nothing enforces the coupling — a future `Failed` push
 that forgets the increment would make `summary.failed: 0` in a document whose
 exit code is 1, with no test catching it.
 
@@ -1286,9 +1287,9 @@ catches the drift.
 
 **G2 — the `reason_code` enumeration is short two values again.**
 `plans/output-schema-v1.md:48` lists nineteen values; the code emits **twenty-one**
-(`cleanup.rs:384-405`). The missing ones are `skipped_outside_selection`
-(`cleanup.rs:401`), added with M014 for a unit the operator's selection removed,
-and `skipped_incomplete_coverage` (`cleanup.rs:402`), added with M018 for a unit
+(`cleanup.rs:376-397`). The missing ones are `skipped_outside_selection`
+(`cleanup.rs:393`), added with M014 for a unit the operator's selection removed,
+and `skipped_incomplete_coverage` (`cleanup.rs:835`), added with M018 for a unit
 under a learned root whose own traversal did not complete. The document's
 preamble ("Current values are …") is non-exhaustive phrasing, but it reads as a
 closed list, and a consumer building an enum from it has no arm for either value
@@ -1300,40 +1301,40 @@ This is the most consequential gap, and it is *not* a doc-rot issue: fixing it
 requires a schema change.
 
 `UnresolvedOwnershipParticipant` carries four fields
-(`domain.rs:194-199`): `manifest`, `stage`, `reason`, and
+(`domain.rs:207-212`): `manifest`, `stage`, `reason`, and
 `capability: UnknownCapability`. `UnknownCapability` is a two-variant enum
-(`domain.rs:181-190`): `RefusedByCargo` (Cargo ran `locate-project` and refused
+(`domain.rs:194-203`): `RefusedByCargo` (Cargo ran `locate-project` and refused
 the manifest, so the manifest owns no bytes) and `Unproven` (byte-capability
 unproven — transport failure, unparseable output, lost worker, metadata,
 identity, or a discovery hole; this merges everything).
 
 The capability is **load-bearing at runtime**.
-`workspace::attribute_unknown` (`workspace.rs:419-438`) reads it at
-`workspace.rs:423` and returns `UnknownDisposition::MergeAll` for anything that
+`workspace::attribute_unknown` (`workspace.rs:498-498`) reads it at
+`workspace.rs:502` and returns `UnknownDisposition::MergeAll` for anything that
 is not `RefusedByCargo` — and `MergeAll` is the case that **blocks the run**.
 A `RefusedByCargo` participant is downgraded to `PassengerOf` (it merges nothing
 and blocks nothing) or `ScopeNote` (a scope-level note), depending on whether
 Cargo named a workspace manifest that resolved in this run
-(`workspace.rs:426-437`).
+(`workspace.rs:461-472`).
 
 `UnresolvedParticipantV1` (`output.rs:68-72`) projects only `manifest` / `stage` /
 `reason` (`output.rs:71-75`). **The `capability` is not in the JSON at all.** A
 JSON consumer therefore cannot tell a Cargo-refused manifest (reported, not
 blocking) from one whose byte-capability is unproven (blocking). It would have to
 re-parse the free-text `reason` — and the domain type explicitly warns against
-exactly that, at `domain.rs:178-179`: the capability is *"re-parsed from message
+exactly that, at `domain.rs:191-192`: the capability is *"re-parsed from message
 text: a copy-edit to a diagnostic must not silently reclassify an unknown from
 merging to non-merging."* The code itself only parses `reason` to recover a
-refused manifest's *named workspace* (`workspace.rs:459`), never its capability.
+refused manifest's *named workspace* (`workspace.rs:494`), never its capability.
 `reason` is also the one field the schema document says a consumer must not
 match on. The human report has the same gap — it names the manifest and the
-reason but not the capability (`cleanup.rs:578-620`).
+reason but not the capability (`cleanup.rs:570-612`).
 
 **G4 — ADR 007's "the system is not clean, the boundary is" signal exists only
-in prose.** `CleanReport.out_of_scope_unresolved` (`cleanup.rs:536`) counts
+in prose.** `CleanReport.out_of_scope_unresolved` (`cleanup.rs:528`) counts
 manifests that did not resolve *outside* the selected scope. Both human shapes
 print it — the quiet one included, because the disclosure is about what the
-report *means*, not how long it is (`cleanup.rs:657-662`):
+report *means*, not how long it is (`cleanup.rs:649-654`):
 
 > `… N out-of-scope unprovable participant(s) reported in diagnostics, not
 > blocking: outside the selected scope`
@@ -1350,7 +1351,7 @@ the one whose absence would let "boundary clean" read as "system clean".
 `plans/output-schema-v1.md:7` says `operation` is `scan`, `clean`, `config`, or
 `update`. `EnvelopeV1.operation` is only ever `"scan"` or `"clean"`
 (`output.rs:145`, `214`). `config` refuses `--format json` outright
-(`main.rs:238-242`, exit 2), and `update` emits the non-envelope document of §4.
+(`main.rs:228-232`, exit 2), and `update` emits the non-envelope document of §4.
 The document's own §8 caveat ("A consumer must not treat `schema_version == 1`
 as implying the envelope described here", `plans/output-schema-v1.md:28`) covers
 `update` but not `config`.
@@ -1359,12 +1360,12 @@ as implying the envelope described here", `plans/output-schema-v1.md:28`) covers
 0 / 1 / 2 but omits these cases (two distinct *exit-code values*, `1` and `2`,
 across three invocations):
 
-- `config edit` maps an editor failure to exit `1` (`main.rs:275-283`); the
+- `config edit` maps an editor failure to exit `1` (`main.rs:265-273`); the
 editor's own status stays in the diagnostic prose, never in our exit code.
 - `clean --full` maps an incomplete Full reconciliation to exit `2`
-  (`main.rs:822` → `policy.rs:523-528`).
+  (`main.rs:851` → `policy.rs:543-548`).
 - `-i` with `--format json` or `--format log` is refused as a configuration
-  error, exit `2` (`main.rs:567-573`) — the interactive TUI is human-only, and
+  error, exit `2` (`main.rs:613-619`) — the interactive TUI is human-only, and
   this is worth stating in the machine contract because it is the one machine
   format that a legitimate invocation cannot use.
 
@@ -1384,13 +1385,13 @@ the candidate set and the exclusion is reported as a `Skipped` row with
 `reason_code: "skipped_incomplete_coverage"` — but only for a root that has a
 workspace under it. A learned root with **no** workspace produces no row at
 all, and its exclusion reaches the operator only as a stderr line
-(`main.rs:389-401`). Neither the JSON document nor the log line carries the
+(`main.rs:400-412`). Neither the JSON document nor the log line carries the
 list of unproven roots: the JSON envelope has no field for it, and the log
-format deliberately suppresses the stderr disclosure (`main.rs:393`). The exit
-code does say something — `cleanup_exit_code` (`main.rs:798-807`) returns 1
+format deliberately suppresses the stderr disclosure (`main.rs:600`). The exit
+code does say something — `cleanup_exit_code` (`main.rs:955-955`) returns 1
 when any root was unproven — so an unattended script learns *that* the boundary
 was incomplete but not *which* roots were skipped. The stderr text
-(`main.rs:395-399`) names them. This is a gap in the machine contract, not a
+(`main.rs:406-410`) names them. This is a gap in the machine contract, not a
 defect in the disclosure: the operator-facing surface says what happened, and
 the machine surface says that something was.
 
@@ -1411,12 +1412,12 @@ doc rot**: a consumer written from the old lines 16 and 25 would implement
 `selector_estimate_bytes` handling and disposition enums that did not match the
 tool. Both are closed in the document now; the code never broke its promise, the
 document had not been kept in step. Second, **`update_json`
-(`output.rs:950-978`) reuses `schema_version: 1` without the envelope** — no
+(`output.rs:963-963`) reuses `schema_version: 1` without the envelope** — no
 `scope`, no `mode`, different `result` shape. The document scopes itself to the
 scan/cleanup surfaces, so this is not a violation as written, but a consumer
 treating `schema_version == 1` as "the envelope in this document" will mis-parse
 the `update` document. C022 added four contract cases for that document
-(`output.rs:969`, `995`, `1009`, `1048`); it did not change its shape, so the
+(`output.rs:1028`, `1054`, `1068`, `1108`); it did not change its shape, so the
 ambiguity is unchanged and is still recorded here rather than fixed.
 
 ### Practical consequence for a consumer
@@ -1446,22 +1447,22 @@ document — it is not in the JSON at all.
 - *Empty scan* — `ScanReport::default()` → `output.rs:106-158` maps empty vecs to
 empty vecs; `group_count: 0`, `inventory_bytes: 0` (fold over nothing). Valid.
 - *Zero groups but diagnostics* — same, plus the full diagnostic list. Valid.
-- *Cleanup that spawned nothing* — `main.rs:426-441` builds a `CleanReport`
+- *Cleanup that spawned nothing* — `main.rs:437-452` builds a `CleanReport`
 naming every field explicitly (no `..Default::default()`; M012A removed the
 spread so a new field is a compile error rather than a silent default).
 `results` is empty, so `units: []` and all five summary counters are `0`
 (`output.rs:200-209` over an empty iteration). `mode` is `Some`, `scope` is the
 resolved scope. Valid, and asserted at `tests/cli_contract.rs:731`.
 - *Scope-blocked cleanup* — the two early returns leave `results` **empty** while
-`units_considered` is set from the live `units` vector at `cleanup.rs:1650`:
-the incomplete-discovery block at `cleanup.rs:1666-1677` and the
-ownership-unproven block at `cleanup.rs:1824-1839` both report the live
+`units_considered` is set from the live `units` vector at `cleanup.rs:1629`:
+the incomplete-discovery block at `cleanup.rs:1645-1656` and the
+ownership-unproven block at `cleanup.rs:1803-1818` both report the live
 counts. A consumer can therefore see `units_considered: N, units: []` with
 `scope_blocked: true` — structurally valid, semantically surprising, and not
 warned about in the document.
 - *Scope-blocked cleanup, third shape* — a **pre-run** whole-scope block (an
 automatic root that is a symlink or indeterminately unreadable) never reaches the
-engine at all: `main.rs:396-419` builds the `CleanReport` itself with
+engine at all: `main.rs:407-430` builds the `CleanReport` itself with
 `results: []`, `units_considered: 0`, `unresolved_ownership: []`, and
 `out_of_scope_unresolved: 0`, then exits 1. So the same `scope_blocked: true`
 signal arrives with `units_considered: 0` here and with the live count from the
@@ -1480,7 +1481,7 @@ the Unix epoch" (`output.rs:118`, `267-271`), and `before_bytes: null` conflates
 **Ordering determinism.**
 
 - *Human*: fully deterministic. `render` sorts bytes-desc then path-asc
-(`report.rs:135-139`), the tie-break makes equal-byte groups stable, and the total
+(`report.rs:149-149`), the tie-break makes equal-byte groups stable, and the total
 is a pure fold. Pinned at `report.rs:227`, `tests/end_to_end.rs:210`.
 - *JSON*: **not self-deterministic.** `output::scan` imposes no ordering at all —
 it maps `report.groups` in place (`output.rs:106-158`) and inherits whatever
@@ -1488,7 +1489,7 @@ order the pipeline produced. The "deterministic" at `plans/output-schema-v1.md:3
 is a promise about `workspace::build_groups`/`analyze_groups`, not about this
 module.
 - *Cleanup is worse*: both human shapes sort only their own local `ordered` vec
-(`cleanup.rs:697-703` for the quiet surface, `cleanup.rs:697-703` for the verbose
+(`cleanup.rs:689-695` for the quiet surface, `cleanup.rs:689-695` for the verbose
 one) and leave `report.results` untouched, so the JSON `units`
 array is in unsorted `results` order while the human rows are size-desc. **The
 two projections genuinely disagree on ordering for cleanup.** I did not read
@@ -1499,7 +1500,7 @@ already-collected `Vec`s. Ordering determinism is inherited, not established, fo
 JSON.
 
 **Can `render` panic?** No. The only indexing is `UNITS[unit]`
-(`report.rs:126`), bounded to `[0, 6]` by the `unit + 1 < UNITS.len()` guards at
+(`report.rs:141`), bounded to `[0, 6]` by the `unit + 1 < UNITS.len()` guards at
 `report.rs:115` and `121`. There is no division by a possibly-zero value — the only
 divisors are the constants `1024` and `100`. No unwrap, no arithmetic overflow
 (`saturating_add`, `report.rs:158`), no slice range. An empty group list yields
@@ -1509,12 +1510,12 @@ at `report.rs:223`. `u128::from(n) * 100` at `report.rs:113` cannot overflow:
 
 **Precision loss in byte totals?** **No, definitively.** `format_bytes` contains
 no float conversion — the ladder is `u128` integer arithmetic
-(`report.rs:113-125`) and the comment at `report.rs:111-112` names the hazard
+(`report.rs:123-123`) and the comment at `report.rs:111-112` names the hazard
 explicitly. `report.rs:249` pins `u64::MAX → "16.00 EiB"`, representable only in
 integer form. In the machine projection bytes stay `u64` and are never formatted;
 log mode sums them with `saturating_add` (`output.rs:332-335`, `378-380`) and
 prints the raw integer. (The `f64` conversions that do exist —
-`domain.rs:386-390` `timings_line`, `main.rs:597` and `main.rs:1764`
+`domain.rs:432-432` `timings_line`, `main.rs:709-712` and `main.rs:2108`
 `as_secs_f64` — are all `--stats` stderr output, and `ScanCounters` never reaches
 JSON.)
 
@@ -1533,7 +1534,7 @@ the ESC byte survives as content. That is correct for a machine contract
 (faithfully reporting the path is the job), and it means a consumer that `cat`s
 a path field to a terminal re-opens the hazard the human path closes. The
 document has no consumer guidance on this.
-- `detail` (`output.rs:93`) is cloned unfiltered; `cleanup.rs:961` strips
+- `detail` (`output.rs:93`) is cloned unfiltered; `cleanup.rs:1429` strips
 newlines for the *human* line only, so the stored value can contain `\n` and
 reaches JSON as an escaped `\n`. Not a hazard. The quiet surface prints no
 `detail` at all — the per-unit detail lives on the verbose shape only. Log mode
@@ -1544,17 +1545,17 @@ never prints `detail` either.
 **Do human and JSON ever disagree about the same fact?** Yes, in four places:
 
 1. **Ordering of cleanup units** — human size-desc with a path tie-break
-(`cleanup.rs:697-703`, `758-764`), JSON raw `results` order.
+(`cleanup.rs:689-695`, `758-764`), JSON raw `results` order.
 2. **Byte representation** — human prints `"  1.50 MiB"`, JSON prints `1572864`.
 One number, two representations; a textual diff will not match them. Log mode
 prints a third representation, the raw `u64` (`output.rs:343`).
 3. **Diagnostic completeness** — JSON has all of them, human stderr groups and
-caps them (`main.rs:1757-1845`); log mode shows neither and carries
+caps them (`main.rs:1743-1831`); log mode shows neither and carries
 `diagnostics=N` only (`output.rs:344`, `401-404`).
 4. **Scope-block identity** — human prints the block's prose message
-(`cleanup.rs:667`), JSON carries that prose in `scope_reason`, and log
+(`cleanup.rs:659`), JSON carries that prose in `scope_reason`, and log
 mode carries the typed code `reason=<code>` and no prose
-(`output.rs:386-388`). Three surfaces, three different levels of
+(`output.rs:388-390`). Three surfaces, three different levels of
 machine-readability for the same event.
 
 The **non-UTF-8 path** entry that used to be on this list is closed: the
@@ -1567,17 +1568,17 @@ membership, same `group_count`, and the human string containing the machine's
 
 **Can `scope` be wrong?** The scan and cleanup branches both pass a value derived
 from the resolved scope rather than the flags: `scope_label(&policy.scope)` for
-scan (`main.rs:1650`, `1486`), whose function maps the resolved `ScanScope` to
-`"full"` / `"explicit"` / `"routine"` (`main.rs:1311-1317`), and
-`resolved.scope_label` for cleanup (`main.rs:342`, `1453`), where the label comes
-out of `resolve_full_from_learned` (`main.rs:1025`) or out of `resolve_cleanup_roots`
-(`main.rs:1131`), and `admit_automatic` (`main.rs:1362`) takes it as an argument. The empty-roots path cannot mislabel
+scan (`main.rs:1636`, `1486`), whose function maps the resolved `ScanScope` to
+`"full"` / `"explicit"` / `"routine"` (`main.rs:1289-1295`), and
+`resolved.scope_label` for cleanup (`main.rs:332`, `1453`), where the label comes
+out of `resolve_full_from_learned` (`main.rs:1033`) or out of `resolve_cleanup_roots`
+(`main.rs:1120`), and `admit_automatic` (`main.rs:1356`) takes it as an argument. The empty-roots path cannot mislabel
 either, because an explicit root always yields a non-empty `roots` vector. Two
 residual observations. `clean --full` that falls back to zero learned roots
 reports `scope: "full"`, which is accurate. And `scope` is a bare
 caller-supplied `String` with no validation — nothing in `output.rs` would reject
 a wrong value, so the guarantee is entirely the caller's. `scan ROOT` reports
-`"explicit"` (`main.rs:1366`, `1167`). The four scan scope selectors — `root`,
+`"explicit"` (`main.rs:1360`, `1167`). The four scan scope selectors — `root`,
 `known`, `all`, `full` — are mutually exclusive and exactly one is required, by
 a single clap `ArgGroup` (`cli.rs:244`); `scan ROOT --full` is therefore rejected
 rather than resolved, and `--full` is a hidden alias (`cli.rs:155-156`) for the
@@ -1644,28 +1645,28 @@ new place.
 document, 2 for `path`.** The file has **three** test modules, and the boundary
 is not where a reader would guess: the first `#[cfg(test)]` marker is at
 `output.rs:273` (`path_tests`), but the bulk of the test code is the module
-*nested inside* `pub mod log` at `output.rs:509-884`. The update document's tests
-are a third module at `output.rs:945-1065`. **No test constructs an
+*nested inside* `pub mod log` at `output.rs:506-881`. The update document's tests
+are a third module at `output.rs:942-1062`. **No test constructs an
 `EnvelopeV1` for the scan side, and no test asserts a scan-side field name**;
 the `selector_estimate_bytes` inversion (D1) has no test of its own — it is only
 visible because `tests/cli_contract.rs` happens to run the selector path end to
 end.
 
 The fifteen log tests are real, and they test the right things: the canonical `ok`
-shapes are asserted as exact strings (`output.rs:588-591`, `605-608`), so field
+shapes are asserted as exact strings (`output.rs:619-622`, `601-608`), so field
 order and field names are pinned rather than merely "contains". Two are
 premise-negative in the sense this repository values — one proves an overlong
 optional value is dropped *whole* and never truncated
-(`output.rs:771-798`), the other proves the structural head fits at the worst
-case with `u64::MAX` in every numeric field (`output.rs:847-861`). The
+(`output.rs:768-795`), the other proves the structural head fits at the worst
+case with `u64::MAX` in every numeric field (`output.rs:844-858`). The
 ASCII/bound/no-quote/no-newline invariants are factored into one helper
-(`output.rs:566-579`) and applied to every line, so a future line that violates
+(`output.rs:563-576`) and applied to every line, so a future line that violates
 them fails loudly. The two premise-negative tests are labelled as such in their
-own doc comments (`output.rs:768-770`, `800-801`), which is the discipline §4 of
+own doc comments (`output.rs:765-767`, `800-801`), which is the discipline §4 of
 [overview](overview.md) asks for.
 
 **One log test is a contract test, not a formatting test.**
-`cleanup_json_result_key_set_is_stable` (`output.rs:710-740`) serialises a real
+`cleanup_json_result_key_set_is_stable` (`output.rs:722-722`) serialises a real
 `EnvelopeV1<CleanupV1>` and asserts the **exact set of fourteen `result` keys**,
 sorted. It is the only place in the crate where the shape of a DTO is pinned
 wholesale, and its doc comment records why it exists: the M015 → M016 → M017
@@ -1677,7 +1678,7 @@ be the model for the other nine DTOs.
 
 **Not covered in `output.rs`:** the interaction between the `MAX_BYTES` cap and a
 *structural* field that would not fit (there are only four, all short tokens,
-and the `debug_assert!` at `output.rs:471-478` assumes that), and the fact that
+and the `debug_assert!` at `output.rs:468-475` assumes that), and the fact that
 log mode suppresses the human diagnostic fan-out and progress renderer — that
 lives in `main.rs` and is only tested through the binary.
 
@@ -1686,9 +1687,9 @@ lives in `main.rs` and is only tested through the binary.
 live here as a private function of the binary, which meant the only way to assert
 anything about this surface was to run a live update against crates.io. C022
 moved it into `output.rs` specifically to give it a testable seam, and it now
-has four contract cases at `output.rs:969`, `995`, `1009`, `1048` (the last of
+has four contract cases at `output.rs:966`, `995`, `1009`, `1048` (the last of
 which asserts the *whole* stream — newline included — parses as exactly one JSON
-document). `main.rs` calls it from one place (`main.rs:198-201`), and
+document). `main.rs` calls it from one place (`main.rs:188-191`), and
 `UpdatePlan` is defined at `update.rs:269` and tested inside `update.rs`'s own
 module.
 
@@ -1771,15 +1772,15 @@ twentieth value, `skipped_outside_selection` (§8.3, G2): it is pinned by
 `tests/cli_contract.rs:1494` while the document still omits it. The
 twenty-first, `skipped_incomplete_coverage` (M018), is pinned only by
 `cleanup.rs`'s own unit tests — `the_coverage_exclusion_removes_candidates_and_names_the_cause`
-(`cleanup.rs:5091`) and `a_unit_under_an_unproven_root_is_reported_as_incomplete_coverage`
-(`cleanup.rs:5035`) — and by **no** integration test, so the JSON projection of
+(`cleanup.rs:7193`) and `a_unit_under_an_unproven_root_is_reported_as_incomplete_coverage`
+(`cleanup.rs:7064`) — and by **no** integration test, so the JSON projection of
 that code is unverified end to end.
 
 **This is the fragile case**: a versioned schema contract checked only by tests
 written against the implementation, with no assertion that the implementation
 still matches the document. The cheapest high-value fix is to extend the
 `cleanup_json_result_key_set_is_stable` pattern
-(`output.rs:709-740`) to the other nine DTOs, and a second one to read the field
+(`output.rs:722-722`) to the other nine DTOs, and a second one to read the field
 names from `plans/output-schema-v1.md` and assert each appears in a real
 document.
 
@@ -1792,7 +1793,7 @@ rule the schema document used to state. **Closed in the document**
 (`plans/output-schema-v1.md:43` now describes the code's rule). Confirm the
 populated case (no selector → `Some`) is intended anyway;
 `tests/cli_contract.rs:879-886` pins only the null case.
-2. **`render`'s `&mut` receiver, `report.rs:135-139`** — the only mutation is
+2. **`render`'s `&mut` receiver, `report.rs:149-149`** — the only mutation is
 `report.groups.sort_by`. Confirm a pure `&ScanReport` plus a local sorted index
 is acceptable; note `tests/end_to_end.rs:193` then `202` currently depends on the
 mutation reaching the JSON projection.
@@ -1803,21 +1804,21 @@ cannot reach JSON) stays structural for fields added to the *DTOs*, where the
 `Default` fill makes it conventional instead.
 4. **JSON ordering is inherited, not established, `output.rs:106-158`** — no sort
 here. Cross-check against the "deterministic" claim at `plans/output-schema-v1.md:33`
-and against `cleanup.rs:697-703` and `cleanup.rs:697-703`, where the two human
+and against `cleanup.rs:689-695` and `cleanup.rs:689-695`, where the two human
 shapes each sort a local vec
 that `output::cleanup` never sees, so cleanup `units` order differs between the
 two surfaces.
-5. **`summary.failed` vs the exit code, `output.rs:200-209` vs `main.rs:558`** —
-two independent mechanisms that agree only because `cleanup.rs:2151/2026` and
-`cleanup.rs:2170/2045` are the sole paired sites. Re-verify that pairing on any
+5. **`summary.failed` vs the exit code, `output.rs:200-209` vs `main.rs:955** —
+two independent mechanisms that agree only because `cleanup.rs:2129/2026` and
+`cleanup.rs:2148/2045` are the sole paired sites. Re-verify that pairing on any
 diff touching failure paths.
-6. **Enum enumerations** — `cleanup.rs:399` (`skipped_ownership_unproven`) and
-`cleanup.rs:401` (`skipped_outside_selection`) are the two codes a consumer must
+6. **Enum enumerations** — `cleanup.rs:391` (`skipped_ownership_unproven`) and
+`cleanup.rs:393` (`skipped_outside_selection`) are the two codes a consumer must
 handle; the first is now in `plans/output-schema-v1.md:48`, the second is **not**
-(G2). `cleanup.rs:419` / `output.rs:257` (`selector_estimate_unavailable`) is
+(G2). `cleanup.rs:411` / `output.rs:257` (`selector_estimate_unavailable`) is
 in the document's six-value list (line 53).
-7. **Empty and blocked states** — `main.rs:426-441` gives
-`units_considered: 0, units: []`; `cleanup.rs:1679-1694` gives
+7. **Empty and blocked states** — `main.rs:437-452` gives
+`units_considered: 0, units: []`; `cleanup.rs:1658-1673` gives
 `units_considered: N, units: []`. Confirm both are intended and that no
 consumer assumes `units.len() == units_considered`.
 8. **`mode` and `detail` are not optional, `output.rs:93` and `output.rs:93`** —
@@ -1826,13 +1827,13 @@ document and `detail` is `""` rather than absent. The document now says so
 (`plans/output-schema-v1.md:3` and `plans/output-schema-v1.md:46`); any consumer
 written from the older wording will mis-branch.
 9. **No success field, and exit 2 emits no JSON, `main.rs:19-35` and
-`main.rs:1648-1652`** — a consumer reading stdout cannot distinguish "never ran"
+`main.rs:1634-1638`** — a consumer reading stdout cannot distinguish "never ran"
 from "ran and found nothing". Log mode narrows it to a greppable stderr line
 (`main.rs:22-30`) but still writes nothing to stdout. Consider whether a status
 field belongs in a future schema version rather than v1.
 10. **`update_json` reuses `schema_version: 1` without the envelope,
-`output.rs:903-931`** — no `scope`, no `mode`, different `result` shape. C022
-gave it four cases (`output.rs:969`, `995`, `1009`, `1048`) but did **not**
+`output.rs:963-963`** — no `scope`, no `mode`, different `result` shape. C022
+gave it four cases (`output.rs:966`, `995`, `1009`, `1048`) but did **not**
 reconcile it with the envelope, because that is a schema change needing its own
 plan and a version bump. Confirm consumers of `schema_version == 1` are scoped
 per `operation`, and that the `update` document should be documented alongside
@@ -1840,14 +1841,14 @@ the others.
 11. **Keep byte formatting float-free, `report.rs:113-116`** — any change
 introducing `n as f64` silently breaks `report.rs:249`
 (`u64::MAX → 16.00 EiB`), the only guard at the `2^53` boundary.
-12. **`ScopeBlock.reason` is lost in JSON, `cleanup.rs:453` vs `output.rs:222`** —
+12. **`ScopeBlock.reason` is lost in JSON, `cleanup.rs:445` vs `output.rs:222`** —
 the domain gained a typed block code in M012A and the envelope still
-projects only `.message`. Log mode reads it (`output.rs:387`) and JSON does
+projects only `.message`. Log mode reads it (`output.rs:389`) and JSON does
 not, so the versioned contract is the less machine-readable of the two. Adding
 a `scope_reason_code: Option<&'static str>` is a schema-version decision, not a
 patch.
-13. **`clean --full` exit code moved from 1 to 2, `main.rs:822` →
-`policy.rs:523-528`** — an incomplete Full scan now raises `AppError::Config`
+13. **`clean --full` exit code moved from 1 to 2, `main.rs:851` →
+`policy.rs:543-548`** — an incomplete Full scan now raises `AppError::Config`
 instead of returning the scan's code silently. Deliberate fail-closed, but it is
 not in the schema document's exit-code list (G6).
 14. **`pub mod log` is not a contract, `output.rs:302-308`** — its own doc comment
@@ -1855,24 +1856,24 @@ says so, and the schema document repeats it
 (`plans/output-schema-v1.md:55-59`). Two risks follow from
 adding a third surface: a consumer treating `status=ok` as authoritative for a
 *result* rather than a *summary*, and the field-drop policy at
-`output.rs:494-501` silently losing `reclaimed_bytes` on a crowded line. The
+`output.rs:491-498` silently losing `reclaimed_bytes` on a crowded line. The
 384-byte cap is enforced by dropping fields whole, not by erroring, so a line
 can be structurally valid and materially incomplete.
-15. **`UnresolvedParticipantV1` drops `capability`, `domain.rs:198` vs
+15. **`UnresolvedParticipantV1` drops `capability`, `domain.rs:211` vs
 `output.rs:227-231`** — a JSON consumer cannot tell a Cargo-refused manifest
 (reported) from a byte-unproven one (blocking). This is a schema change, not a
 patch, and it is the gap most likely to cause a consumer to draw the wrong
 conclusion about what was cleaned. See §8.3, G3.
-16. **`CleanupV1` has no `out_of_scope_unresolved`, `cleanup.rs:536` vs
+16. **`CleanupV1` has no `out_of_scope_unresolved`, `cleanup.rs:528` vs
 `output.rs:217-245`** — ADR 007's "the system is not clean, the boundary is"
-signal exists only in the human report (`cleanup.rs:657-662`). See §8.3, G4.
+signal exists only in the human report (`cleanup.rs:649-654`). See §8.3, G4.
 17. **The schema document's path rule is stale, `plans/output-schema-v1.md:53` vs
 `output.rs:262-266`** — the code is lossy, the document still describes the Rust
 debug form. Correct the document or restore the code, deliberately. See §8.3, G1.
 18. **`operation` can be `config` only in the document, `plans/output-schema-v1.md:7`
-vs `main.rs:238-242`** — `config` refuses `--format json` and `update` is not an
+vs `main.rs:228-232`** — `config` refuses `--format json` and `update` is not an
 envelope. See §8.3, G5.
-19. **The interactive TUI is human-only, `main.rs:567-573`** — `-i` with
+19. **The interactive TUI is human-only, `main.rs:613-619`** — `-i` with
 `--format json` or `--format log` is a configuration error (exit 2). Any
 automation that offers a selection must not offer it in a machine format; the
 schema document does not say so. See §8.3, G6.

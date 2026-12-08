@@ -1,6 +1,6 @@
 # C050 — Duplicated logic and boilerplate collapse
 
-Status: **ready** (owner-directed 2026-12-08; implementation not started)
+Status: **closing** (implemented and verified in the working tree; not yet published)
 Date: 2026-12-08
 Repository baseline: `main` at `9d324b86f4b004cbd1aa2a13bb04116a4783d95a`
 (published v0.2.15)

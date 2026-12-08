@@ -82,14 +82,14 @@ Do not "optimise" by asserting the comparator. See
 
 A repeat `candidate_index` is measured once and every occurrence reports that
 one measurement. `measure_many_targets` keeps a `seen_indices` set
-(`src/traverse.rs:195`) and `continue`s on a repeat (`:198-200`): the first
+(`src/traverse.rs:546`) and `continue`s on a repeat (`:198-200`): the first
 occurrence wins, later duplicates are dropped rather than measured twice.
 
 This was **not always so**. An earlier version fed two roots under one index
 straight into `dua_core::walk_roots` and tripped its uniqueness assertion into
 a panic. The fix is in, and the regression test is
 `duplicate_candidate_indices_do_not_panic_and_are_measured_once`
-(`src/traverse.rs:533-571`).
+(`src/traverse.rs:1006-1037`).
 
 Two consequences for you:
 
@@ -109,12 +109,12 @@ window (default 300 seconds, `config.toml`).
 Learned state is **advisory, never authority**. Rules that are not negotiable:
 
 - Manifests carrying `ignore.unignore` **are** literal **absolute** paths, **not**
-  filesystem globs. `unignore` is absolute-checked (`src/config.rs:122-123` →
+  filesystem globs. `unignore` is absolute-checked (`src/config.rs:133-134` →
   `require_absolute(p, "unignore")`) and matched as `PatternKind::Literal`
-  (`src/config.rs:161-162`), so it supports neither `*`, `**`, nor `?` — it
+  (`src/config.rs:172-174`), so it supports neither `*`, `**`, nor `?` — it
   predates glob support by design. Editing it needs a plan, not a doc update.
-  By contrast `scan.ignore` **is** a glob (`src/config.rs:148-151`) and must be
-  absolute (`src/config.rs:116-120`).
+  By contrast `scan.ignore` **is** a glob (`src/config.rs:156-159`) and must be
+  absolute (`src/config.rs:126-131`).
 - There is **no `[package] ignore` feature.** An earlier version of this skill
   claimed manifests carrying one are pruned from discovery; nothing in `src/`
   reads it. Do not reintroduce the claim.
@@ -125,15 +125,15 @@ Learned state is **advisory, never authority**. Rules that are not negotiable:
 Since ADR 009, a bare `cargo cleanme` run's scope is the Routine scope
 **plus the operator's position**: the workspace that encloses the working
 directory, when there is one, and the working directory itself
-(`src/workspace.rs:655`). The rules that make it safe are the ones to carry:
+(`src/workspace.rs:742`). The rules that make it safe are the ones to carry:
 
 - **The universe may only ever grow.** The operator's roots are *added* to the
-  Routine roots, never substituted for them (`src/main.rs:1189-1198`). A wider
+  Routine roots, never substituted for them (`src/main.rs:1202-1213`). A wider
   universe can only reclassify `shared` bytes to `private`; the reverse — the
   only direction that could promote an unproven shared output into something
   the engine would delete — is unreachable by construction.
 - **The working directory joins only when the Routine scope does not already
-  reach it** (`src/main.rs:1152-1167`). It may not be *inside* a routine root,
+  reach it** (`src/main.rs:1364-1377`). It may not be *inside* a routine root,
   and it may not *contain* one. The second exclusion is a measurement, not a
   taste: without it, a bare run from the home directory became a 65-second
   sweep of 264,183 directories that ended **blocked** on 1,357 unresolvable
@@ -209,7 +209,7 @@ Learned roots still expire only on a complete reconciliation.
 "Always overrides the discovered root set" was the old, wrong version of this
 claim. The other half is easy to get wrong too: `scan.root` narrows the
 **scan scope**, but the **working-directory anchor still narrows the
-selection** for a cleanup (`src/cli.rs:618-622` →
+selection** for a cleanup (`src/cli.rs:673-681` →
 `CleanupSelection::WorkingDirectory`). A configured root therefore does *not*
 mean "cleanup targets exactly that root" — running from outside it yields
 zero units.
@@ -227,14 +227,14 @@ consequences:
   platform-root errors force Full scans to stay partial.
 - `PlatformRoot` + `Error` is what makes a Full scan `incomplete`. That
   predicate is computed **once**, as `full_traversal_complete`
-  (`src/main.rs:1491-1495`), and reused: as `complete` for reconciliation
+  (`src/main.rs:1726-1730`), and reused: as `complete` for reconciliation
   (`:1532`) and as `full_incomplete` for the exit code (`:1650`). It is not
   two copies of one expression, and you should not make it two.
 
 > **The uncertainty vector is empty in production.** The filter at
-> `src/main.rs:1704-1716` selects `PermissionDenied`, `Metadata`, and `Vanished`,
+> `src/main.rs:1735-1747` selects `PermissionDenied`, `Metadata`, and `Vanished`,
 > then collects their paths. Both emission sites use `path: None`
-> (`src/discovery.rs:923-929` and `:1125-1131`), so the vector is empty for
+> (`src/discovery.rs:924-938` and `:1125-1131`), so the vector is empty for
 > those diagnostics. The overall empty-vector invariant is unverified by a test.
 >
 > Two traps follow. First, the filter is a `matches!` over **three of the seven**

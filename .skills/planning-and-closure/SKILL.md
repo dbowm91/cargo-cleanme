@@ -122,7 +122,7 @@ a suite is red for an unrelated reason, say so, in the record.
 One worked example in this repository: `plans/closure/artifact-discovery-cleanup/m017-status.md`
 recorded a pre-existing failing test
 (`cleanup::tests::real_temp_project_preview_and_execute_with_redirected_target`,
-`src/cleanup.rs:7240`) and said it "needs its own corrective". For four days
+`src/cleanup.rs:9972`) and said it "needs its own corrective". For four days
 **no such corrective existed** — the note was a permanent resident, and the
 red it described was silently suppressing the whole integration-test surface on
 CI, because `cargo test` stops scheduling the remaining targets behind a
@@ -136,7 +136,7 @@ is open, and a red that suppresses other targets deserves more than a "known
 limitation" line. Second, the fix was **not** to widen the capability
 allowlist: the tool skips in the *safe* direction (the host cargo is newer
 than the nine exact versions the `profile_selector` capability allowlist
-names, `src/workspace.rs:146-165`), so it is the *test* that was wrong, and
+names, `src/workspace.rs:139-157`), so it is the *test* that was wrong, and
 widening the allowlist would grant a capability the code has not verified the
 host supports. The repair was to make the test **state its premise** and
 assert the outcome the product owes for that premise.

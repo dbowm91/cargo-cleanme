@@ -7,7 +7,7 @@ the one architecture deep dive your change touches.
 
 A single Rust crate that finds Cargo build output and cleans it **through
 Cargo**, never by deleting directories. One binary over one library of 16
-modules, 18 source files, 47,051 lines in `src/`. No async runtime of its own.
+modules, 18 source files, 47,232 lines in `src/`. No async runtime of its own.
 `cargo metadata` is the only binary dependency that matters for safety.
 
 The working tree is **0.2.15, the published version**; `CHANGELOG.md` has no
@@ -246,17 +246,17 @@ source of truth for module line counts and the inline-test total; verify each
 against `src/`, fix the overview first, then align the deep dives.
 
 The same rule applies to **per-platform test counts**, which have disagreed
-across three documents: they are 627 declared, 623 on Linux, 569 on Windows,
-619 on macOS. Those three figures count `src/` — the **lib target and the bin
+across three documents: they are 631 declared, 629 on Linux, 575 on Windows,
+625 on macOS. Those three figures count `src/` — the **lib target and the bin
 target together** — while a CI lane prints one number per target, so the Linux
-lane's library line reads 611 and the Windows lane's 558. Derive them with a
+lane's library line reads 617 and the Windows lane's 564. Derive them with a
 brace-tracking parser that evaluates each
 test's *effective* gate set against `rustc --print cfg --target <triple>`, and
 cross-check against `cargo test --lib --bins -- --list`. **Count the tests a gate
 excludes, not the gates.** A naive "the `#[cfg(unix)]` immediately above a
-`#[test]`" grep finds 38 of the **50** tests a `#[cfg(unix)]` gate actually
+`#[test]`" grep finds 39 of the **51** tests a `#[cfg(unix)]` gate actually
 excludes, because Rust allows `#[test]` to precede the gate — twelve of the
-50 have it that way. The remaining gates in test scope sit on helpers and on
+51 have it that way. The remaining gates in test scope sit on helpers and on
 blocks *inside* a test function, which exclude no test at all: a block inside
 a test is removed on Windows, and the test still compiles and still runs. A
 derivation that subtracts gate counts instead of test counts lands 16 high on
@@ -267,7 +267,9 @@ The Windows figure can be checked without a Windows host: cross-compile the
 test binary for `x86_64-pc-windows-gnu` (the `windows-gnu` std is
 installable, and `mingw-w64` supplies the C toolchain `ring` needs) and
 confirm it carries exactly the derived set of tests and no others. That check
-is what settled the figure at 569.
+is what settled the figure at 572: re-run on 2026-12-08, the cross-compiled
+library binary carried exactly the 561 derived lib tests and none of the 55
+excluded ones, and the cross-compiled bin binary carried 11 of its 12.
 
 ## 7. Planning and decision records
 

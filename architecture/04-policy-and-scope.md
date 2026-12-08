@@ -22,19 +22,19 @@ per-scope recency window (`:22`, `:54`); per-scope filter activation (`:24-27`,
 `:42`, `:47-50`); existence / real-directory validation of an explicit root
 (`:33-42`); the provenance vocabulary — `RootProvenance`, `AutomaticOmission`,
 `AutomaticBlock`, `ClassifiedRoots` (`:98-142`); the admission classifier
-(`:220-355`); the late premise recheck (`:357-480`); the Full cleanup verdict and gate — `FullCleanupVerdict`,
-`full_cleanup_roots`, `RootVerdict` (`:493-602`); the raw Routine cleanup
-candidates (`:613-4`); Routine root assembly (`:645-690`); platform global
-root and prune enumeration (`:691-778`); root normalization, dedup and
-containment collapse (`:780-831`); the rustup managed-tool prune list
-(`:833-837`).
+(`:220-355`); the late premise recheck (`:377-500`); the Full cleanup verdict and gate — `FullCleanupVerdict`,
+`full_cleanup_roots`, `RootVerdict` (`:513-622`); the raw Routine cleanup
+candidates (`:635-665`); Routine root assembly (`:665-710`); platform global
+root and prune enumeration (`:711-798`); root normalization, dedup and
+containment collapse (`:800-851`); the rustup managed-tool prune list
+(`:853-857`).
 
 **Does not own:** filesystem traversal (`discovery.rs`), manifest → workspace
 resolution (`workspace.rs`), activity classification (`traverse.rs`), state
 reconciliation and atomic publish (`discovery_state.rs`), the cleanup root list
-(`main.rs:864-1050`), the per-root coverage *measurement* that feeds the Full
-gate (`discovery.rs:572-622`), and the user-facing scope *label*
-(`main.rs:1337-1343`).
+(`main.rs:893-1079`), the per-root coverage *measurement* that feeds the Full
+gate (`discovery.rs:576-626`), and the user-facing scope *label*
+(`main.rs:1315-1321`).
 
 **Actual dependency set.** A grep for `crate::` in `policy.rs` yields exactly
 five modules:
@@ -43,26 +43,26 @@ five modules:
 |---|---|---|
 | `crate::config::ScanConfig` | `policy.rs:2`, `policy.rs:20` | input config |
 | `crate::domain::{DiscoveryFilters, EffectiveScanPolicy, ScanRequest, ScanScope}` | `policy.rs:3` | in/out vocabulary |
-| `crate::domain::{RootCoverage, UnprovenRoot}` | `policy.rs:522`, `:574`, `:605` | M018's per-root coverage verdict and the unproven-root report |
+| `crate::domain::{RootCoverage, UnprovenRoot}` | `policy.rs:542`, `:594`, `:666` | M018's per-root coverage verdict and the unproven-root report |
 | `crate::error::AppError` | `policy.rs:4` | the only error type returned |
-| `crate::discovery_state` | `policy.rs:626`, `:626`, `:626`, `:649`, `:649`, `:649`, `:649`, `:649`, `:649` | `load_default`, `StateLoad`, `now_seconds`, `DiscoveryState`, `automatic_root_is_maintainable` |
-| `crate::discovery::effective_rustup_home` | `policy.rs:821` | managed-tool prune list |
+| `crate::discovery_state` | `policy.rs:646`, `:646`, `:646`, `:669`, `:669`, `:669`, `:669`, `:669`, `:669` | `load_default`, `StateLoad`, `now_seconds`, `DiscoveryState`, `automatic_root_is_maintainable` |
+| `crate::discovery::effective_rustup_home` | `policy.rs:841` | managed-tool prune list |
 
-Plus the `directories` crate (`policy.rs:223`, `:377`, `:671`) and, on Windows only,
-`windows_sys` (`policy.rs:781-805`).
+Plus the `directories` crate (`policy.rs:223`, `:397`, `:691`) and, on Windows only,
+`windows_sys` (`policy.rs:801-825`).
 
 **Boundary with `discovery.rs` prune helpers.** `discovery.rs` owns the
-*environment-derived* prune sets: `effective_cargo_home` (`discovery.rs:164`),
-`effective_rustup_home` (`discovery.rs:145`) and `cargo_home_prunes`
-(`discovery.rs:181`, i.e. `$CARGO_HOME/registry` and `$CARGO_HOME/git`).
+*environment-derived* prune sets: `effective_cargo_home` (`discovery.rs:176`),
+`effective_rustup_home` (`discovery.rs:157`) and `cargo_home_prunes`
+(`discovery.rs:188`, i.e. `$CARGO_HOME/registry` and `$CARGO_HOME/git`).
 `policy.rs` owns only the *platform* and global-only prune sets. The division
 is by scope, not by subject: `cargo_home_prunes()` applies to **every** scope
-(`discovery.rs:369`) because a registry tree must never trigger Cargo
+(`discovery.rs:373`) because a registry tree must never trigger Cargo
 resolution even under an explicit root, whereas the rustup list applies
-**only** to `Global` or `Routine` (`discovery.rs:365-371`) and is sourced from
+**only** to `Global` or `Routine` (`discovery.rs:380-384`) and is sourced from
 `policy::global_discovery_policy().managed_tool_prunes`, populated by
-`managed_rust_prunes()` (`policy.rs:820`). `policy.rs` reaches into
-`discovery` exactly once (`policy.rs:821`), for a single path; everything else
+`managed_rust_prunes()` (`policy.rs:840`). `policy.rs` reaches into
+`discovery` exactly once (`policy.rs:841`), for a single path; everything else
 flows the other way.
 
 **I/O: it does perform I/O, read-only.** The module is a *decision* module, not a
@@ -75,23 +75,23 @@ calls are reads:
 | Call | Location | Reads |
 |---|---|---|
 | `fs::symlink_metadata` | `policy.rs:33` | explicit root stat (resolve) |
-| `fs::symlink_metadata` | `policy.rs:229`, `:243` | symlink identity, trailing separators stripped |
-| `fs::symlink_metadata` | `policy.rs:233` | admission classification |
-| `fs::symlink_metadata` | `policy.rs:389`, `:450` | late premise recheck |
-| `fs::symlink_metadata` | `policy.rs:622` | raw seed existence (cleanup candidates) |
-| `fs::read_dir` | `policy.rs:257` | coverage proof for a non-maintainable root |
-| `Path::is_dir` (seeds) | `policy.rs:612` | seed existence |
-| `directories::BaseDirs::new()` | `policy.rs:223`, `:400`, `:671` | env / platform home |
-| `discovery_state::load_default()` | `policy.rs:654` | state JSON file |
-| `discovery_state::now_seconds()` | `policy.rs:627`, `:673` | wall clock |
-| `Path::new("/usr/local").is_dir()` | `policy.rs:721` | macOS filesystem |
-| `GetLogicalDrives` / `GetDriveTypeW` | `policy.rs:759`, `:794` | Windows volumes |
-| `fs::canonicalize` | `policy.rs:564`, `:847` | root identity |
-| `discovery::effective_rustup_home` | `policy.rs:871` | `RUSTUP_HOME`, home |
-| `eprintln!` | `policy.rs:680` | one stderr warning line |
+| `fs::symlink_metadata` | `policy.rs:229`, `:258` | symlink identity, trailing separators stripped |
+| `fs::symlink_metadata` | `policy.rs:248` | admission classification |
+| `fs::symlink_metadata` | `policy.rs:409`, `:470` | late premise recheck |
+| `fs::symlink_metadata` | `policy.rs:642` | raw seed existence (cleanup candidates) |
+| `fs::read_dir` | `policy.rs:273` | coverage proof for a non-maintainable root |
+| `Path::is_dir` (seeds) | `policy.rs:632` | seed existence |
+| `directories::BaseDirs::new()` | `policy.rs:223`, `:420`, `:691` | env / platform home |
+| `discovery_state::load_default()` | `policy.rs:674` | state JSON file |
+| `discovery_state::now_seconds()` | `policy.rs:647`, `:693` | wall clock |
+| `Path::new("/usr/local").is_dir()` | `policy.rs:741` | macOS filesystem |
+| `GetLogicalDrives` / `GetDriveTypeW` | `policy.rs:779`, `:814` | Windows volumes |
+| `fs::canonicalize` | `policy.rs:584`, `:867` | root identity |
+| `discovery::effective_rustup_home` | `policy.rs:891` | `RUSTUP_HOME`, home |
+| `eprintln!` | `policy.rs:700` | one stderr warning line |
 
 It never writes to disk and never spawns a process. The single `eprintln!` at
-`policy.rs:680` is the module's only side effect, and it exists so a degraded
+`policy.rs:700` is the module's only side effect, and it exists so a degraded
 Routine root set is never silent.
 
 ## 2. The scope decision
@@ -143,7 +143,7 @@ All three paths share one construction site (`policy.rs:53-57`). `recency` is
 scope-independent — it is `Duration::from_secs(config.recency_seconds)` on
 every path (`policy.rs:22`, `:54`). The type is
 `domain::EffectiveScanPolicy` (`domain.rs:27-32`); `recency` is captured at
-`main.rs:1946` and turned into the activity cutoff at `main.rs:1949`, not by
+`main.rs:1932` and turned into the activity cutoff at `main.rs:1935`, not by
 the walker.
 
 ### Errors returned
@@ -159,15 +159,15 @@ Explicit branch:
 The Full and Routine branches of `resolve` are infallible. A Routine scope
 with no available roots returns `Ok(ScanScope::Routine(vec![]))`, never an
 error; the user-facing signal is a diagnostic emitted later by
-`discovery.rs:379-386` and the one stderr line at `policy.rs:680`.
+`discovery.rs:383-390` and the one stderr line at `policy.rs:700`.
 
 The **module** as a whole has three more error sites, all on the cleanup side:
 
 | Site | Condition | Message |
 |---|---|---|
-| `policy.rs:259-262` | an *explicit* admission candidate is not a real directory | `AppError::InvalidRoot { …, reason: "expected a real directory" }` |
-| `policy.rs:317-320` | an *explicit* admission candidate cannot be stat'ed | `AppError::InvalidRoot { …, reason: e.to_string() }` |
-| `policy.rs:576-582` | the Full reconciliation produced no fresh in-memory generation | `AppError::Config("full reconciliation produced no fresh generation; no cleanup commands were run against stale learned roots")` |
+| `policy.rs:250-253` | an *explicit* admission candidate is not a real directory | `AppError::InvalidRoot { …, reason: "expected a real directory" }` |
+| `policy.rs:261-281` | an *explicit* admission candidate cannot be stat'ed | `AppError::InvalidRoot { …, reason: e.to_string() }` |
+| `policy.rs:596-602` | the Full reconciliation produced no fresh in-memory generation | `AppError::Config("full reconciliation produced no fresh generation; no cleanup commands were run against stale learned roots")` |
 
 The third site is the C028 property, and it is the **only** Full-side refusal
 left: an incomplete Full reconciliation is no longer an error here. It is
@@ -184,13 +184,13 @@ only three of them:
 | Variant | Produced by `resolve`? | Meaning |
 |---|---|---|
 | `Explicit(PathBuf)` | yes, `policy.rs:42` | one user-named root |
-| `ExplicitRoots(Vec<PathBuf>)` | **no** | multiple explicit roots forming one cleanup boundary; constructed only in `cleanup.rs:1531`, `cleanup.rs:2036` and `cleanup.rs:3475` |
+| `ExplicitRoots(Vec<PathBuf>)` | **no** | multiple explicit roots forming one cleanup boundary; constructed only in `cleanup.rs:1505`, `cleanup.rs:2014` and `cleanup.rs:3453` |
 | `Global(Vec<PathBuf>)` | yes, `policy.rs:23` | exhaustive platform roots |
 | `Routine(Vec<PathBuf>)` | yes, `policy.rs:46` | bounded adaptive roots |
 
 Which spelling reaches which scope is decided in `cli.rs` and `main.rs`, not
 here: `scan ROOT` → Explicit, `scan --known` → Routine, `scan --all` → Global
-(`cli.rs:386-407`, `main.rs:1389-1394`); `cargo cleanme ROOT` → Explicit,
+(`cli.rs:386-407`, `main.rs:1383-1388`); `cargo cleanme ROOT` → Explicit,
 `cargo cleanme --full` → Global, and `clean --known` plus the bare front door →
 the maintenance scope (`cli.rs:471-489`, `cli.rs:511-529`), which resolves to
 Routine **or** to Explicit when a `scan.root` is configured (§7.8).
@@ -207,14 +207,14 @@ only branch of `resolve` that can fail. A symlink *to* a directory is rejected.
 ### `Routine(roots)` — the maintenance scope, bounded
 
 The Routine *scan* is `scan --known`
-(`main.rs:1389-1394` → `run_scan(None, false, …)`); the Routine *cleanup* is the
+(`main.rs:1383-1388` → `run_scan(None, false, …)`); the Routine *cleanup* is the
 bare front door and `clean --known`, which resolve their scope through
-`policy::resolve` at `main.rs:953-959`. Roots are existing seed
+`policy::resolve` at `main.rs:961-967`. Roots are existing seed
 directories under `$HOME` plus retained learned roots from the state file (§5).
 Worked example: a developer with `~/Code/api` and `~/Code/web` plus a learned
 root at `~/scratch/lab`, where the state file's `last_project_seen_at` for
 `~/scratch/lab` is 10 days old and retention is 30.
-`canonical_dedup_roots` (`policy.rs:782`) collapses nothing here, so the scan
+`canonical_dedup_roots` (`policy.rs:802`) collapses nothing here, so the scan
 walks all three, applying `scan.ignore` / `scan.unignore` normally. A Rust
 project in `~/Documents/sidequest` is **not** found — that is the deliberate
 blind spot, and `scan --all` is the documented way to teach the tool about it.
@@ -223,11 +223,11 @@ blind spot, and `scan --all` is the documented way to teach the tool about it.
 
 `ScanScope::Global(global_discovery_policy().roots)` (`policy.rs:23`). Worked
 example on Linux: roots is `["/"]` and the platform prunes are
-`/proc`, `/sys`, `/dev`, `/run` (`policy.rs:765-768`), so the walk is
+`/proc`, `/sys`, `/dev`, `/run` (`policy.rs:785-788`), so the walk is
 filesystem-root breadth minus pseudo-filesystems. `scan.ignore` / `scan.unignore`
 apply. This is also the only scope that runs
-`discovery_state::reconcile_full` afterwards (`main.rs:1990`, reached only when
-`full` is true — `main.rs:1377`).
+`discovery_state::reconcile_full` afterwards (`main.rs:1976`, reached only when
+`full` is true — `main.rs:1371`).
 
 ### Cost / benefit
 
@@ -242,7 +242,7 @@ than narrow it permanently, and lists "Full scans remain expensive by design" as
 an accepted cost (*Consequences*).
 
 Cross-reference: this module is pipeline step 2 of `run_scan`
-(`main.rs:1358`), described in [the overview's scan pipeline](overview.md) §6 as
+(`main.rs:1656`), described in [the overview's scan pipeline](overview.md) §6 as
 "Resolve scope — `policy::resolve` turns `{cli_root, full}` into concrete roots
 + a recency window".
 
@@ -253,8 +253,8 @@ between them — it never merges them:
 
 | State | Set by | Effect in `discovery.rs` |
 |---|---|---|
-| `Active { ignore: Vec<String>, unignore: Vec<PathBuf> }` | Full (`policy.rs:24-27`) and Routine (`policy.rs:47-50`) | `Filters::new(ignore, unignore)` at `discovery.rs:363` |
-| `Bypassed` | Explicit (`policy.rs:43`) | `(&[][..], &[][..])` at `discovery.rs:366` |
+| `Active { ignore: Vec<String>, unignore: Vec<PathBuf> }` | Full (`policy.rs:24-27`) and Routine (`policy.rs:47-50`) | `Filters::new(ignore, unignore)` at `discovery.rs:367` |
+| `Bypassed` | Explicit (`policy.rs:43`) | `(&[][..], &[][..])` at `discovery.rs:370` |
 
 `config.ignore` and `config.unignore` are cloned verbatim from `ScanConfig`
 (`config.rs:47-48`); `resolve` adds no patterns of its own.
@@ -263,65 +263,65 @@ between them — it never merges them:
 
 - **ignore globs prune, and the exclusion is inherited.** Each `scan.ignore`
   string is compiled into a `globset::GlobSet` (`discovery.rs:18-30`) and matched
-  against `path.to_string_lossy()` (`discovery.rs:38-43`). The lossy match is
+  against `path.to_string_lossy()` (`discovery.rs:42-47`). The lossy match is
   deliberate: a non-UTF-8 directory name must not escape a broad `*` rule on
-  Linux (comment at `discovery.rs:31-37`, test
+  Linux (comment at `discovery.rs:40-46`, test
   `non_utf8_directory_still_matches_a_broad_ignore_pattern` at
-  `discovery.rs:1699`). The match is also consulted for every **ancestor** of the
-  candidate (`Filters::inherits_ignore`, `discovery.rs:57-60`), because a literal
+  `discovery.rs:1722`). The match is also consulted for every **ancestor** of the
+  candidate (`Filters::inherits_ignore`, `discovery.rs:61-64`), because a literal
   ignore rule names a directory, not its children: `/archive` is not a match for
   `/archive/other`, but `other` is still under an ignored directory and must
   stay excluded. This is the C019 correction, and the walk descends into
   `/archive` only as far as an exception requires.
 - **`unignore` re-includes a subtree, not a single entry.** One function decides
-  all of it: `Filters::disposition` (`discovery.rs:68-87`) returns
+  all of it: `Filters::disposition` (`discovery.rs:72-91`) returns
   `Included` / `Pruned` / `PassThrough` / `ReIncluded` (enum at
-  `discovery.rs:102-107`). `ReIncluded` applies when
+  `discovery.rs:106-111`). `ReIncluded` applies when
   `p.starts_with(u)` for some unignore entry, so the unignore path *and everything
   beneath it* escapes the prune. `PassThrough` is the other half: excluded, but
   with an unignore entry at or below it, so the walker enters far enough to reach
   the   exception — and only that route. Tests:
-  `filters_ignored_parent_keeps_exception_route` (`discovery.rs:2138`) for the
+  `filters_ignored_parent_keeps_exception_route` (`discovery.rs:2167`) for the
   `/*` shape, `literal_ignored_ancestor_becomes_pass_through_and_not_inherited_by_siblings`
-  (`discovery.rs:2168`) for the literal shape, and
+  (`discovery.rs:2197`) for the literal shape, and
   `literal_ignored_ancestor_does_not_readmit_ignored_siblings`
-  (`discovery.rs:2249`) for the same case through a real walk.
+  (`discovery.rs:2272`) for the same case through a real walk.
 - **a CLI scan root takes precedence over configured scope.** Verified at
   `policy.rs:30`. The stronger form is what the code actually does: an explicit
   root does not merely win the root slot, it switches filters to `Bypassed`, so
   configured `scan.ignore` / `scan.unignore` do not apply to it at all. The
   inline test helper comment states the same intent
-  (`discovery.rs:1650-1651`).
+  (`discovery.rs:1654-1655`).
 
 ### What must be absolute, and why
 
 `scan.root` must be absolute (`require_absolute(p, "scan.root")`,
-`config.rs:112-114`); every `scan.ignore` pattern must be absolute
-(`config.rs:115-121`, message `"ignore pattern must be absolute: {p}"`); every
-`scan.unignore` entry must be absolute (`config.rs:122-124`).
+`config.rs:123-125`); every `scan.ignore` pattern must be absolute
+(`config.rs:126-132`, message `"ignore pattern must be absolute: {p}"`); every
+`scan.unignore` entry must be absolute (`config.rs:133-135`).
 
 Absoluteness is not cosmetic: patterns are matched against the **canonical**
 walk path, so a relative or symlink-spelled pattern would silently match
 nothing. `config::load` rewrites the glob-free literal prefix of every pattern
-to its canonical spelling via `canonical_pattern_prefix` (`config.rs:155-187`,
-`config.rs:353-403`), leaving the glob tail verbatim. A pattern naming a non-existent
+to its canonical spelling via `canonical_pattern_prefix` (`config.rs:358-408`,
+`config.rs:358-408`), leaving the glob tail verbatim. A pattern naming a non-existent
 path is left untouched — it still means exactly what it says, i.e. it matches
-nothing. Glob *syntax* is validated at load time too (`config.rs:147-151` for
-`scan.ignore`, `config.rs:137-146` for the cleanup include/exclude globs), so
+nothing. Glob *syntax* is validated at load time too (`config.rs:156` for
+`scan.ignore`, `config.rs:148-155` for the cleanup include/exclude globs), so
 a bad pattern fails at `config::load_or_create` rather than at the first walk.
 
 **What `globset` is for:** it compiles the ignore list once into a `GlobSet`
-(`discovery.rs:19-27`) so the per-directory prune test is a set lookup rather
+(`discovery.rs:18-27`) so the per-directory prune test is a set lookup rather
 than a re-parse. The unignore side uses no globbing at all — it is exact
 `Path::starts_with` prefix comparison on absolute `PathBuf`s, which is why
 `config.toml:27` calls them "Exact absolute directories".
 
 **The template and the code now agree.** `config.toml:21-24` says these
 filters "apply to global discovery and to the Routine scope", which is exactly
-what the code does: `resolve` activates them for both Full (`policy.rs:19-58`)
+what the code does: `resolve` activates them for both Full (`policy.rs:20-59`)
 and Routine (`policy.rs:47-50`), and `discovery.rs` hands the compiled filter
-set to the global branch (`discovery.rs:395`) and to the per-root branch
-(`discovery.rs:427`) alike. The earlier divergence — a template that claimed
+set to the global branch (`discovery.rs:399`) and to the per-root branch
+(`discovery.rs:431`) alike. The earlier divergence — a template that claimed
 "global discovery" only while the code also applied the filters to Routine —
 has been closed.
 
@@ -346,22 +346,22 @@ The order is the literal array order, not a priority order. The paired
 capitalizations `Projects`/`projects`, `Code`/`code`, `Repos`/`repos`,
 `GitHub`/`github` exist because macOS and Windows volumes are case-insensitive
 by default while Linux is not — the same reasoning that drives
-`is_manifest_name` (`discovery.rs:108-125`).
+`is_manifest_name` (`discovery.rs:124-134`).
 
 **This function is pure and does no filtering.** It is a literal `join` over a
 fixed array: no existence check, no config read, no env read, no state read.
 Existence filtering happens one level up, in `routine_roots_from_state`
-(`policy.rs:670`: `.filter(|p| p.is_dir())`).
+(`policy.rs:689`: `.filter(|p| p.is_dir())`).
 
-**Who supplies `home`:** `routine_roots` (`policy.rs:670-709`) builds it itself
+**Who supplies `home`:** `routine_roots` (`policy.rs:667-680`) builds it itself
 from `directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf())` — the
-same crate and accessor used by `discovery.rs:148` and `discovery.rs:172`, but
+same crate and accessor used by `discovery.rs:152` and `discovery.rs:176`, but
 obtained independently of `main.rs`. `policy::resolve` cannot inject a home
 directory; `routine_seed_candidates` is the only seam, and it exists so the list
 can be asserted without touching the real home directory. If
 `BaseDirs::new()` returns `None`, `routine_roots` returns an empty `Vec`
-(`policy.rs:648-650`) and Routine silently degrades to "no roots", which
-`discovery.rs:378-387` reports as `Info` / `PlatformRoot`.
+(`policy.rs:668-670`) and Routine silently degrades to "no roots", which
+`discovery.rs:382-391` reports as `Info` / `PlatformRoot`.
 
 **Heuristic vs exact:**
 
@@ -376,8 +376,8 @@ can be asserted without touching the real home directory. If
 
 `routine_seed_candidates` is `pub` but has **no non-test caller outside
 `src/policy.rs` itself** —
-the call sites are `policy.rs:643` (`routine_cleanup_candidates`) and
-`policy.rs:690` (`routine_roots_from_state`). It is public surface without an external
+the call sites are `policy.rs:663` (`routine_cleanup_candidates`) and
+`policy.rs:710` (`routine_roots_from_state`). It is public surface without an external
 consumer.
 
 **Assembly.** `routine_roots_from_state` concatenates existing seeds first,
@@ -397,12 +397,12 @@ automatic_root_is_maintainable(path, home)
     || now < r.last_project_seen_at               // future timestamp: keep
     || now.saturating_sub(r.last_project_seen_at) <= u64::from(retention_days) * 86400)
 ```
-(`policy.rs:680-684`)
+(`policy.rs:700-704`)
 
 `retention_days == 0` disables expiration and a future timestamp fails
 conservative — both match ADR 002 §5. A `StateLoad` that is not `Loaded`
 (`Missing`, `RecoverableInvalid`, `UnsupportedNewer`, `Unavailable`) yields
-`load.diagnostic()` as a warning and **keeps the seeds** (`policy.rs:694-714`),
+`load.diagnostic()` as a warning and **keeps the seeds** (`policy.rs:714-734`),
 matching ADR 002 §7's fail-soft rule for a corrupt state file.
 
 ### Cleanup admission is provenance-aware, scan assembly is not (C028)
@@ -423,18 +423,18 @@ symlinked root into its target and hide the invalid identity:
   path at a known-transient origin omits as `NotMaintainable`, a missing
   durable location omits as `NotFound`; symlinks never reach that arm and
   every other failure still blocks.
-- `path_is_symlink` (`policy.rs:228-248`) closes the trailing-separator
+- `path_is_symlink` (`policy.rs:231-233`, defined at `traverse.rs:49`) closes the trailing-separator
   bypass: `symlink_metadata("link/")` follows the final component on POSIX, so
   a trailing slash (or a trailing `/.`) would otherwise hide a symlink from the
   `is_symlink` check. The stripped spelling is judged too.
-- `routine_cleanup_candidates` (`policy.rs:615`) supplies the raw Routine
+- `routine_cleanup_candidates` (`policy.rs:635`) supplies the raw Routine
   candidates (existing seeds in any form plus age-eligible learned roots)
   without canonicalization, so a symlinked seed reaches classification as a
-  link. `full_cleanup_roots` (`policy.rs:548`) supplies the Full roots from
+  link. `full_cleanup_roots` (`policy.rs:568`) supplies the Full roots from
   the in-memory generation the reconciliation just proved, or refuses.
-- `recheck_admission_premise` (`policy.rs:373`) re-examines the premise with
+- `recheck_admission_premise` (`policy.rs:393`) re-examines the premise with
   fresh metadata before the first final proof and before every later spawn;
-  `CleanupCandidates` (`policy.rs:486`) is the shared candidate type.
+  `CleanupCandidates` (`policy.rs:506`) is the shared candidate type.
 
 Omission diagnostics are grouped by typed reason and sorted deterministically
 (`ClassifiedRoots::omission_diagnostics`, `policy.rs:166-210`). Each summary
@@ -450,7 +450,7 @@ alter the selected cleanup universe.
 
 ### Operator provenance — the working directory's roots (ADR 009)
 
-`RootProvenance::Operator` (`policy.rs:272`) is the third variant, added by
+`RootProvenance::Operator` (`policy.rs:289`) is the third variant, added by
 ADR 009. These are the roots the working directory contributes to the
 maintenance scope, and the operator chose them by standing where they stand.
 The maintainability rule therefore does not apply to them: that rule stops
@@ -476,35 +476,35 @@ closed record's quoted message cannot be invalidated by adding a bucket.
 
 ### The Full cleanup gate is a *verdict*, not a refusal (ADR 008 §5b, M018)
 
-`full_cleanup_roots` (`policy.rs:548-595`) is the only place where a scan
+`full_cleanup_roots` (`policy.rs:568-615`) is the only place where a scan
 result gates a destructive operation. It no longer refuses on a non-zero
 reconciliation code; it returns a typed verdict:
 
 ```rust
-pub struct FullCleanupVerdict {          // policy.rs:518-525
+pub struct FullCleanupVerdict {          // policy.rs:538-545
     pub proven: CleanupCandidates,
     pub unproven: Vec<crate::domain::UnprovenRoot>,
     pub generation: Option<u64>,
 }
 ```
 
-Three inputs decide it (`policy.rs:571-575`): the reconciliation exit code, the
+Three inputs decide it (`policy.rs:591-595`): the reconciliation exit code, the
 in-memory state the traversal just proved, and the per-root coverage verdict.
 
-- **A missing fresh generation refuses** (`policy.rs:576-582`):
+- **A missing fresh generation refuses** (`policy.rs:596-602`):
   `AppError::Config("full reconciliation produced no fresh generation; …")`,
   which becomes exit code 2 through `main.rs:21-37`. The roots come from the
   generation the traversal just proved, never from a disk reload that could be
   an older generation after a failed or unsupported publication. A *failed
   save* is not a refusal — it stays a stderr warning for the caller
-  (`main.rs:912-916`).
+  (`main.rs:923-927`).
 - **A non-zero reconciliation code no longer refuses.** The platform walk's
   incompleteness is not evidence that *every* learned root is unproven — it is
   evidence that the platform walk did not finish. When the code is zero the
   platform walk read every learned root's subtree, so every root is proven by
-  definition and no measurement is needed (`policy.rs:588-591`). When it is
+  definition and no measurement is needed (`policy.rs:608-611`). When it is
   non-zero the root is judged on its own coverage entry
-  (`policy.rs:592-602`): an entry with `complete == true` is proven, an
+  (`policy.rs:612-622`): an entry with `complete == true` is proven, an
   incomplete entry is unproven *with that entry's detail*, and a root with no
   coverage entry at all is unproven with no detail — an unmeasured root is an
   unproven root.
@@ -512,15 +512,15 @@ in-memory state the traversal just proved, and the per-root coverage verdict.
   the platform walk completed. When the walk was incomplete it *must* carry the
   verification result; `coverage.and_then(…)` yields `None` for a root that is
   absent from the slice, and that root is unproven
-  (`policy.rs:577`). The contract is stated in the function's own doc comment
-  (`policy.rs:540-547`).
+  (`policy.rs:597`). The contract is stated in the function's own doc comment
+  (`policy.rs:560-567`).
 
-The proven roots carry `RootProvenance::Automatic` (`policy.rs:581`), so the
+The proven roots carry `RootProvenance::Automatic` (`policy.rs:601`), so the
 shared admission path applies to them exactly as it does to every other
 automatic root. The unproven roots carry a typed reason:
-`crate::domain::UnprovenRoot { root, detail }` (`policy.rs:605-612`), with the
+`crate::domain::UnprovenRoot { root, detail }` (`policy.rs:625-632`), with the
 default detail naming the reason the root could not be measured
-(`policy.rs:607-611`).
+(`policy.rs:627-631`).
 
 This is the **ADR 008 §5b route 5b-i** rule, and it narrows the ADR 007
 reservation: ADR 007 §1 reserved whole-system fail-closed blocking for the
@@ -533,16 +533,16 @@ resolved §4 to 4b (the canonical spelling is the root-level `--full`, with
 
 The unit tests pin the three branches:
 `full_cleanup_gate_proves_the_roots_whose_own_traversal_completed`
-(`policy.rs:1175`) — an incomplete platform walk with a per-root verdict
+(`policy.rs:1195`) — an incomplete platform walk with a per-root verdict
 yields the proven roots and reports the unproven ones;
 `full_cleanup_gate_proves_every_root_when_the_platform_walk_completed`
-(`policy.rs:1231`) — a zero exit code proves every learned root without a
+(`policy.rs:1251`) — a zero exit code proves every learned root without a
 coverage verdict; and
 `full_cleanup_gate_proves_nothing_when_the_coverage_was_never_measured`
-(`policy.rs:1303`) — the fail-closed arm.
+(`policy.rs:1323`) — the fail-closed arm.
 `full_cleanup_consumes_only_a_fresh_in_memory_generation`
-(`policy.rs:1285`) still pins the C028 property: a missing in-memory
-generation refuses (`policy.rs:576-582`), while a present one yields the
+(`policy.rs:1305`) still pins the C028 property: a missing in-memory
+generation refuses (`policy.rs:596-602`), while a present one yields the
 automatic roots plus the generation.
 
 ## 6. Global discovery policy
@@ -559,8 +559,8 @@ pub struct GlobalDiscoveryPolicy {              // policy.rs:13-18
 
 | Lines | Gate | Body |
 |---|---|---|
-| `policy.rs:693-700` | `#[cfg(unix)]` | delegates to `unix_policy(...)`, then hands the result to `compose_global_policy` (`policy.rs:709-720`), which fills `roots` through `canonical_dedup_roots_protecting` and `managed_tool_prunes` through `managed_rust_prunes()` |
-| `policy.rs:756-780` | `#[cfg(windows)]` | enumerates drive letters with `GetLogicalDrives` / `GetDriveTypeW` |
+| `policy.rs:713-720` | `#[cfg(unix)]` | delegates to `unix_policy(...)`, then hands the result to `compose_global_policy` (`policy.rs:729-740`), which fills `roots` through `canonical_dedup_roots_protecting` and `managed_tool_prunes` through `managed_rust_prunes()` |
+| `policy.rs:776-800` | `#[cfg(windows)]` | enumerates drive letters with `GetLogicalDrives` / `GetDriveTypeW` |
 
 **They are not duplicates and neither is dead.** They are mutually exclusive
 `#[cfg]` variants of the same public function: exactly one is compiled per
@@ -569,73 +569,73 @@ exists, and the `resolve` call at `policy.rs:20` would not compile — which is
 consistent with the crate shipping a single binary for unix and Windows only.
 
 A third, different function shares the family: `unix_policy`
-(`policy.rs:732-754`, `#[cfg(unix)]`, private) is a *pure* helper whose three
+(`policy.rs:752-774`, `#[cfg(unix)]`, private) is a *pure* helper whose three
 booleans are supplied from `cfg!` plus one filesystem probe
-(`policy.rs:696-699`). It exists so the macOS and Linux tables can be unit
+(`policy.rs:716-719`). It exists so the macOS and Linux tables can be unit
 tested on any host. It always returns `managed_tool_prunes: Vec::new()`
-(`policy.rs:772-775`); the `#[cfg(unix)]` wrapper supplies that field
-(`policy.rs:717-722`).
+(`policy.rs:792-795`); the `#[cfg(unix)]` wrapper supplies that field
+(`policy.rs:737-742`).
 
 ### Platform tables
 
 | Platform | `roots` | `global_only_prunes` | Source |
 |---|---|---|---|
-| macOS | `["/"]`, plus `/usr/local` when that directory exists | `/System`, `/dev`, `/bin`, `/sbin`, `/usr` | `policy.rs:735-741` |
-| Linux | `["/"]` | `/proc`, `/sys`, `/dev`, `/run` | `policy.rs:765-768` |
-| Other unix | `["/"]` | none | `policy.rs:769-771` |
-| Windows | `X:\` for each letter where `GetLogicalDrives` reports a bit and `GetDriveTypeW` is `DRIVE_FIXED` or `DRIVE_REMOVABLE` | none | `policy.rs:783-806` |
+| macOS | `["/"]`, plus `/usr/local` when that directory exists | `/System`, `/dev`, `/bin`, `/sbin`, `/usr` | `policy.rs:755-761` |
+| Linux | `["/"]` | `/proc`, `/sys`, `/dev`, `/run` | `policy.rs:785-788` |
+| Other unix | `["/"]` | none | `policy.rs:789-791` |
+| Windows | `X:\` for each letter where `GetLogicalDrives` reports a bit and `GetDriveTypeW` is `DRIVE_FIXED` or `DRIVE_REMOVABLE` | none | `policy.rs:803-826` |
 
 The macOS row is the interesting one: `/usr` is pruned while `/usr/local` is
 enumerated as a *root*, so the Homebrew toolchain subtree stays reachable
 inside an otherwise-pruned `/usr`. That exception takes **two** steps to work,
 and both were once missing:
 
-1. **Composition.** `global_discovery_policy` (`policy.rs:694-720`) delegates to
-   `compose_global_policy` (`policy.rs:709-720`), which collapses redundant
+1. **Composition.** `global_discovery_policy` (`policy.rs:714-740`) delegates to
+   `compose_global_policy` (`policy.rs:729-740`), which collapses redundant
    roots — and the collapse folds `/usr/local` into `/`, because
    `"/usr/local".starts_with("/")`. `compose_global_policy` therefore computes
    the *protected* set first: every root sitting strictly inside a global-only
    prune is that prune's exception, so `canonical_dedup_roots_protecting`
-   (`policy.rs:838-868`) keeps it as a walk root of its own.
+   (`policy.rs:821-838`) keeps it as a walk root of its own.
 2. **Application.** A root that survived composition would still be unwalked:
    `entry_is_within` matches on `parent_path`, so with root `/usr/local` every
    entry's parent `starts_with("/usr")` and the subtree read as pruned.
-   `discovery::entry_is_system_pruned` (`discovery.rs:279-292`) exempts a walk
+   `discovery::entry_is_system_pruned` (`discovery.rs:283-296`) exempts a walk
    root strictly inside a system prune. The exemption is scoped to *global-only*
    prunes on purpose: a Cargo or rustup home stays refused even when a root sits
    inside it.
 
 Test `macos_global_policy_prunes_protected_usr_and_enumerates_usr_local`
-(`policy.rs:883`) pins this — and it now calls `compose_global_policy`, so it
+(`policy.rs:851`) pins this — and it now calls `compose_global_policy`, so it
 asserts the roots **production** walks rather than the ones a private
 pre-collapse helper declares. That distinction was the defect: the old test
 called `unix_policy` directly and passed while production collapsed the root
 away. `a_root_inside_a_global_prune_survives_the_collapse_as_its_own_root`
-(`policy.rs:860`) covers the collapse alone, including that an ordinary nested
+(`policy.rs:880`) covers the collapse alone, including that an ordinary nested
 root is still folded; `a_root_inside_a_global_prune_reopens_that_prune`
-(`discovery.rs:1270`) covers the prune. `managed_tool_prunes` is `Some` only via
+(`discovery.rs:1274`) covers the prune. `managed_tool_prunes` is `Some` only via
 `managed_rust_prunes()` → `discovery::effective_rustup_home()`
-(`policy.rs:820-824`), i.e. `$RUSTUP_HOME` when absolute, else `~/.rustup`
-(`discovery.rs:145-161`).
+(`policy.rs:840-844`), i.e. `$RUSTUP_HOME` when absolute, else `~/.rustup`
+(`discovery.rs:149-165`).
 
 ### Consumers
 
 | Consumer | Behaviour |
 |---|---|
-| `discovery.rs:347-348` | re-derives the policy for `Global` scope only |
-| `discovery.rs:344-351` | **adopts it only if `canonical_roots(roots) == canonical_roots(&candidate.roots)`**; otherwise treats the scope as a plain root list with no platform prunes |
-| `discovery.rs:360` | when adopted, walks `p.roots` — which is why the `roots` carried in `ScanScope::Global` and in `GlobalDiscoveryPolicy` are kept in agreement |
-| `discovery.rs:365` | `managed_tool_prunes`, gated on `global` (Global **or** Routine) |
-| `discovery.rs:398` | `global_only_prunes`, passed only to `discover_global_roots` |
+| `discovery.rs:351-352` | re-derives the policy for `Global` scope only |
+| `discovery.rs:348-355` | **adopts it only if `canonical_roots(roots) == canonical_roots(&candidate.roots)`**; otherwise treats the scope as a plain root list with no platform prunes |
+| `discovery.rs:364` | when adopted, walks `p.roots` — which is why the `roots` carried in `ScanScope::Global` and in `GlobalDiscoveryPolicy` are kept in agreement |
+| `discovery.rs:380` | `managed_tool_prunes`, gated on `global` (Global **or** Routine) |
+| `discovery.rs:402` | `global_only_prunes`, passed only to `discover_global_roots` |
 | `examples/traversal-qualification.rs:50` | reads `.roots` for the standalone qualification harness |
 
-The equality guard at `discovery.rs:344-351` is why a *caller-constructed*
+The equality guard at `discovery.rs:348-355` is why a *caller-constructed*
 `ScanScope::Global` (as several `discovery.rs` tests do) does **not** silently
 acquire platform prunes it never asked for.
 
 ### Root normalization
 
-`canonical_dedup_roots` (`policy.rs:860-885`) is the shared normalizer for all
+`canonical_dedup_roots` (`policy.rs:802-804`) is the shared normalizer for all
 three roots lists:
 
 1. For each root, try `fs::canonicalize`. Success → identity is the canonical
@@ -646,16 +646,16 @@ three roots lists:
 3. Drop any root whose identity `starts_with` an already-kept root's identity
    (containment collapse).
 
-`lexical_identity` (`policy.rs:809-819`) resolves `.` and `..` textually and
+`lexical_identity` (`policy.rs:829-839`) resolves `.` and `..` textually and
 never touches the filesystem; the doc comment states it "is only ever compared
-against other roots, never walked". The rationale comment at `policy.rs:839-843`
+against other roots, never walked". The rationale comment at `policy.rs:859-863`
 records the bug it fixed (L16): an unresolvable root previously kept its raw
 spelling and so was neither deduped nor collapsed, causing an overlapping
 subtree to be scanned twice.
 
 ## 7. Invariants and edge cases
 
-1. **`full` beats everything.** The `full` early-return (`policy.rs:902`) sits
+1. **`full` beats everything.** The `full` early-return (`policy.rs:922`) sits
    above every root consideration. Reordering it would silently convert
    `--full` into a single-root scan.
 2. **An explicit root wins monotonically.** `policy.rs:31` is a single
@@ -663,21 +663,21 @@ subtree to be scanned twice.
    roots to `ScanConfig` can never override a CLI root.
 3. **Explicit scope bypasses filters — completely.** Not "precedence": a
    configured `scan.ignore` has no effect at all under `ScanScope::Explicit`
-   (`policy.rs:42`). Pinned by `cli_root_wins_and_bypasses_filters`
-   (`policy.rs:917`).
+   (`policy.rs:43`). Pinned by `cli_root_wins_and_bypasses_filters`
+   (`policy.rs:908`).
 4. **A Routine root is *not* guaranteed to be under `$HOME` by this module.**
     Seeds are (`policy.rs:77`), but learned roots are taken verbatim from
-    `state.learned_roots[].path` (`policy.rs:686`) with a recency test and a
-    maintainability test (`policy.rs:680`) and nothing else — no containment
+    `state.learned_roots[].path` (`policy.rs:706`) with a recency test and a
+    maintainability test (`policy.rs:700`) and nothing else — no containment
     check is performed here. The "no broad/platform roots are learned"
     guarantee is a *derivation-time* rule in `discovery_state.rs`
-    (`is_broad_root` at `discovery_state.rs:417`, the home-equality filter at
+    (`is_broad_root` at `discovery_state.rs:551`, the home-equality filter at
     `discovery_state.rs:288`), i.e. ADR 002 §2, and it is not re-asserted here.
     A hand-edited or stale state file can therefore inject a
     root outside the home directory into Routine scope, and `clean --known` will
     use it.
 5. **A stale configured root is a hard error, not a fallback.** `config::load`
-    validates only that `scan.root` is absolute (`config.rs:112-114`), never
+    validates only that `scan.root` is absolute (`config.rs:123-125`), never
     that it exists. A deleted `scan.root` makes *every* scan and every bare
     invocation fail with `AppError::InvalidRoot` → exit code 2 (`main.rs:21-37`).
     There is no degradation path back to Routine. Since C028 this is true only
@@ -686,61 +686,61 @@ subtree to be scanned twice.
     unreadable), via the admission seam above — a stale advisory path can no
     longer reach explicit-root validation and abort the run.
 6. **Empty Routine roots are not an error.** `resolve` returns
-   `Ok(Routine(vec![]))`; `discovery.rs:379-386` emits `Info` / `PlatformRoot`
+   `Ok(Routine(vec![]))`; `discovery.rs:383-390` emits `Info` / `PlatformRoot`
    "no Routine roots are available; run `scan --full` or scan an explicit root".
 7. **`learned_root_retention_days as u16` (`policy.rs:46`) is lossless only
    because of the caller's validation.** `config::load` range-checks it to
-   0–3650 (`config.rs:107-111`), which fits in `u16`; a `ScanConfig` built
+   0–3650 (`config.rs:118-122`), which fits in `u16`; a `ScanConfig` built
    directly — as every test does — bypasses that check, and a value above 65535
    would wrap silently. Same class of issue for `recency_seconds`: `load`
-   rejects 0 (`config.rs:99-103`) because 0 would disable the inactivity guard,
+   rejects 0 (`config.rs:110-114`) because 0 would disable the inactivity guard,
    but `resolve` does not (`policy.rs:20`, `:20`).
 8. **A configured `scan.root` redirects the maintenance scope; it does not
    disable it.** `clean --known` and the bare front door resolve their scope
    through `policy::resolve` with `cli_root: None, full: false`
-   (`main.rs:953-959`), and the resulting `ScanScope::Explicit` arm is handled
-   explicitly (`main.rs:973-994`): the configured root becomes the scope that
+   (`main.rs:961-967`), and the resulting `ScanScope::Explicit` arm is handled
+   explicitly (`main.rs:981-1002`): the configured root becomes the scope that
    gets cleaned, and the machine label is `"explicit"`. `ScanScope::Routine`
-   (`main.rs:1004-1039`) is the no-configured-root case, and `ScanScope::Global`
-   is refused rather than treated as an empty scope (`main.rs:1042-1046`).
+   (`main.rs:1012-1047`) is the no-configured-root case, and `ScanScope::Global`
+   is refused rather than treated as an empty scope (`main.rs:1050-1054`).
    Setting `scan.root` is therefore not orthogonal to `--known`: it changes
    what `--known` cleans.
 9. **The JSON `scope` field is derived from the resolved policy, not from the
-   CLI flags** (`main.rs:1337-1343`): `Global` → `"full"`, `Explicit` and
+   CLI flags** (`main.rs:1315-1321`): `Global` → `"full"`, `Explicit` and
    `ExplicitRoots` → `"explicit"`, `Routine` → `"routine"`. The function's own
    doc comment records the earlier defect — deriving it from `root.is_some()`
    reported `"routine"` for a scan that was in fact pinned to one explicit root
-   (`main.rs:1329-1336`). The contract test is
+   (`main.rs:1307-1314`). The contract test is
    `json_scope_label_follows_the_resolved_scope_not_the_cli_flags`
-   (`tests/cli_contract.rs:214`), and `known_scan_resolves_routine_without_a_configured_root_and_explicit_with_one`
+   (`tests/cli_contract.rs:523`), and `known_scan_resolves_routine_without_a_configured_root_and_explicit_with_one`
    (`tests/cli_contract.rs:2464`) pins the same label for `scan --known` with
    and without a configured root.
 10. **The safety-envelope coupling.** `clean --known` routes its cleanup roots
-    through `policy::resolve` (`main.rs:1011`), so any change to scope resolution
+    through `policy::resolve` (`main.rs:1019`), so any change to scope resolution
     changes the set of roots a destructive command may operate on. A scope
     change is a safety change and belongs in the same review as the proof work
     in [the cleanup deep dive](09-cleanup.md).
 11. **State degradation is visible but not fatal.** A corrupt or newer-schema
     state file degrades Routine to seeds plus one stderr line
-    (`policy.rs:657-658`, `policy.rs:672-692`); it never expands scope and never
+    (`policy.rs:677-678`, `policy.rs:692-712`); it never expands scope and never
     fails the run.
 12. **The Full cleanup's proof boundary is the learned root.** Since M018,
-    `full_cleanup_roots` (`policy.rs:548-595`) no longer refuses an incomplete
+    `full_cleanup_roots` (`policy.rs:568-615`) no longer refuses an incomplete
     Full reconciliation: it returns a `FullCleanupVerdict`
-    (`policy.rs:518-525`) whose `proven` roots are candidates and whose
+    (`policy.rs:538-545`) whose `proven` roots are candidates and whose
     `unproven` roots are reported, never candidates. The only refusal left is
-    a missing fresh generation (`policy.rs:576-582`), and a root whose coverage
-    was never measured is unproven (`policy.rs:600`). Every other scope is
+    a missing fresh generation (`policy.rs:596-602`), and a root whose coverage
+    was never measured is unproven (`policy.rs:620`). Every other scope is
     proof-scoped under ADR 007: an out-of-boundary unprovable participant is
     reported, never blocking. A change to this gate is a change to the safety
     boundary, not a refactor.
 13. **The operator's roots are added to the Routine scope, never substituted
     for it.** ADR 009's working directory joins the maintenance scope through
-    `admit_automatic` (`main.rs:1129-1189`), which classifies the Routine
-    candidates first, asks `working_directory_is_unreached` (`main.rs:1108-1115`)
+    `admit_automatic` (`main.rs:1353-1424`), which classifies the Routine
+    candidates first, asks `working_directory_is_unreached` (`main.rs:1283-1290`)
     whether the Routine scope already reaches the operator's directory, and
     only then classifies the operator's candidates and *extends* the admitted
-    set (`main.rs:1151-1154`). The universe may only ever grow, so a wider
+    set (`main.rs:1148-1151`). The universe may only ever grow, so a wider
     universe can only reclassify `shared` bytes to `private` — never the
     reverse, which is ADR 006's shared-output hazard. The decision is made
     against the **admitted** roots, so a root the maintainability rule
@@ -750,133 +750,133 @@ subtree to be scanned twice.
 ## 8. Testing
 
 `policy.rs` **does** have an inline `#[cfg(test)] mod tests` at
-`policy.rs:876-877` — the tests:
+`policy.rs:896-897` — the tests:
 
 | Test | Line | Covers |
 |---|---|---|
-| `macos_global_policy_prunes_protected_usr_and_enumerates_usr_local` | `policy.rs:833` | macOS prune list, `/usr/local` root promotion, `/Library` + `/Applications` *not* pruned (`#[cfg(unix)]`) |
-| `a_root_inside_a_global_prune_survives_the_collapse_as_its_own_root` | `policy.rs:860` | a prune-contained exception root survives composition; ordinary nesting still folds (`#[cfg(unix)]`) |
-| `linux_global_policy_keeps_the_existing_pseudo_filesystem_prunes` | `policy.rs:881` | the four Linux pseudo-filesystem prunes, and `/usr` absent (`#[cfg(unix)]`) |
-| `cli_root_wins_and_bypasses_filters` | `policy.rs:889` | CLI root over configured root over a configured `ignore`/`unignore`; asserts `ScanScope::Explicit`, `DiscoveryFilters::Bypassed`, `recency == 300` |
-| `configured_root_wins_over_global` | `policy.rs:912` | configured root yields `ScanScope::Explicit` rather than Global/Routine |
-| `full_resolution_ignores_a_configured_root` | `policy.rs:933` | `full: true` returns Global before `config.root` is consulted |
-| `maintenance_scope_is_routine_without_a_configured_root` | `policy.rs:1011` | no configured root resolves to `ScanScope::Routine` regardless of machine seeds |
-| `routine_state_errors_fall_back_to_seeds_with_one_warning` | `policy.rs:1030` | `RecoverableInvalid` and `UnsupportedNewer` both fall back to existing seeds and produce a warning |
-| `automatic_roots_classify_by_provenance_and_explicit_roots_stay_strict` | `policy.rs:1058` | C028 decision table: automatic `NotFound`/non-directory omit, explicit defects stay fatal |
-| `symlinked_automatic_roots_block_and_are_never_followed_or_omitted` | `policy.rs:1059` | C028: symlink-to-dir and broken-link automatic roots block (`#[cfg(unix)]`) |
-| `trailing_slash_symlink_roots_classify_like_plain_symlinks` | `policy.rs:1098` | B1: `link/` and `link/.` classify exactly like a plain symlink — fatal for explicit, blocking for automatic (`#[cfg(unix)]`) |
-| `admission_premise_recheck_detects_reappearance_and_disappearance` | `policy.rs:1126` | C028 late recheck: reappearance/disappearance invalidates the premise; surviving files and vanished non-directories do not |
-| `full_cleanup_consumes_only_a_fresh_in_memory_generation` | `policy.rs:1285` | C028: a missing in-memory generation refuses; a fresh one yields the automatic roots plus the generation |
-| `full_cleanup_gate_proves_the_roots_whose_own_traversal_completed` | `policy.rs:1175` | M018: an incomplete platform walk plus a per-root coverage verdict yields the proven roots and reports the unproven ones |
-| `full_cleanup_gate_proves_every_root_when_the_platform_walk_completed` | `policy.rs:1231` | M018: a zero reconciliation code proves every learned root without a coverage verdict |
-| `full_cleanup_gate_proves_nothing_when_the_coverage_was_never_measured` | `policy.rs:1253` | M018: the fail-closed arm — an unmeasured root is an unproven root |
-| `cleanup_candidates_preserve_symlinked_seed_identity_for_admission` | `policy.rs:1326` | C028: raw candidates carry the link itself, and classification blocks it (`#[cfg(unix)]`) |
-| `missing_transient_roots_classify_as_non_maintainable_not_unavailable` | `policy.rs:1357` | C033: a missing path at a known-transient origin omits as `NotMaintainable`, a missing durable location as `NotFound`; neither blocks |
-| `omission_diagnostics_group_reasons_and_bound_path_samples` | `policy.rs:1402` | C033: one summary per omission reason, exact counts, at most three sanitized examples, bounded line length |
+| `macos_global_policy_prunes_protected_usr_and_enumerates_usr_local` | `policy.rs:853` | macOS prune list, `/usr/local` root promotion, `/Library` + `/Applications` *not* pruned (`#[cfg(unix)]`) |
+| `a_root_inside_a_global_prune_survives_the_collapse_as_its_own_root` | `policy.rs:880` | a prune-contained exception root survives composition; ordinary nesting still folds (`#[cfg(unix)]`) |
+| `linux_global_policy_keeps_the_existing_pseudo_filesystem_prunes` | `policy.rs:901` | the four Linux pseudo-filesystem prunes, and `/usr` absent (`#[cfg(unix)]`) |
+| `cli_root_wins_and_bypasses_filters` | `policy.rs:909` | CLI root over configured root over a configured `ignore`/`unignore`; asserts `ScanScope::Explicit`, `DiscoveryFilters::Bypassed`, `recency == 300` |
+| `configured_root_wins_over_global` | `policy.rs:932` | configured root yields `ScanScope::Explicit` rather than Global/Routine |
+| `full_resolution_ignores_a_configured_root` | `policy.rs:953` | `full: true` returns Global before `config.root` is consulted |
+| `maintenance_scope_is_routine_without_a_configured_root` | `policy.rs:980` | no configured root resolves to `ScanScope::Routine` regardless of machine seeds |
+| `routine_state_errors_fall_back_to_seeds_with_one_warning` | `policy.rs:999` | `RecoverableInvalid` and `UnsupportedNewer` both fall back to existing seeds and produce a warning |
+| `automatic_roots_classify_by_provenance_and_explicit_roots_stay_strict` | `policy.rs:1027` | C028 decision table: automatic `NotFound`/non-directory omit, explicit defects stay fatal |
+| `symlinked_automatic_roots_block_and_are_never_followed_or_omitted` | `policy.rs:1079` | C028: symlink-to-dir and broken-link automatic roots block (`#[cfg(unix)]`) |
+| `trailing_slash_symlink_roots_classify_like_plain_symlinks` | `policy.rs:1118` | B1: `link/` and `link/.` classify exactly like a plain symlink — fatal for explicit, blocking for automatic (`#[cfg(unix)]`) |
+| `admission_premise_recheck_detects_reappearance_and_disappearance` | `policy.rs:1146` | C028 late recheck: reappearance/disappearance invalidates the premise; surviving files and vanished non-directories do not |
+| `full_cleanup_consumes_only_a_fresh_in_memory_generation` | `policy.rs:1305` | C028: a missing in-memory generation refuses; a fresh one yields the automatic roots plus the generation |
+| `full_cleanup_gate_proves_the_roots_whose_own_traversal_completed` | `policy.rs:1195` | M018: an incomplete platform walk plus a per-root coverage verdict yields the proven roots and reports the unproven ones |
+| `full_cleanup_gate_proves_every_root_when_the_platform_walk_completed` | `policy.rs:1251` | M018: a zero reconciliation code proves every learned root without a coverage verdict |
+| `full_cleanup_gate_proves_nothing_when_the_coverage_was_never_measured` | `policy.rs:1273` | M018: the fail-closed arm — an unmeasured root is an unproven root |
+| `cleanup_candidates_preserve_symlinked_seed_identity_for_admission` | `policy.rs:1346` | C028: raw candidates carry the link itself, and classification blocks it (`#[cfg(unix)]`) |
+| `missing_transient_roots_classify_as_non_maintainable_not_unavailable` | `policy.rs:1377` | C033: a missing path at a known-transient origin omits as `NotMaintainable`, a missing durable location as `NotFound`; neither blocks |
+| `omission_diagnostics_group_reasons_and_bound_path_samples` | `policy.rs:1422` | C033: one summary per omission reason, exact counts, at most three sanitized examples, bounded line length |
 
 Scope behaviour is covered mostly **one level down**, in `discovery.rs`, by
 constructing `EffectiveScanPolicy` directly rather than through `resolve` — via
-the `explicit_manifests` (`discovery.rs:1631`) and `routine_manifests`
-(`discovery.rs:1658`) helpers:
+the `explicit_manifests` (`discovery.rs:1655`) and `routine_manifests`
+(`discovery.rs:1662`) helpers:
 
 - `discovery_reaches_unignored_project_without_entering_ignored_sibling`
-  (`discovery.rs:2085`) — the unignore `exception_below` half, negative control
+  (`discovery.rs:2114`) — the unignore `exception_below` half, negative control
   inline.
-- `filters_ignored_parent_keeps_exception_route` (`discovery.rs:2138`).
+- `filters_ignored_parent_keeps_exception_route` (`discovery.rs:2167`).
 - `ignored_subtree_never_invokes_cargo_manifest_count_zero_for_pruned`
-  (`discovery.rs:2059`) — `ScanScope::Global` + `Active` filters, and
+  (`discovery.rs:2088`) — `ScanScope::Global` + `Active` filters, and
   `user_ignore_prunes` attribution.
 - `non_utf8_directory_still_matches_a_broad_ignore_pattern`
-  (`discovery.rs:1720`, Linux only) and
+  (`discovery.rs:1724`, Linux only) and
   `manifest_name_is_matched_case_insensitively_where_the_volume_is`
-  (`discovery.rs:1700`).
+  (`discovery.rs:1704`).
 - `global_multi_root_walk_deduplicates_equivalent_roots_and_manifests`
-  (`discovery.rs:1502`), `global_rustup_prune_keeps_adjacent_user_project_reachable`
-  (`discovery.rs:1424`).
+  (`discovery.rs:1506`), `global_rustup_prune_keeps_adjacent_user_project_reachable`
+  (`discovery.rs:1504`).
 
 Integration: `tests/end_to_end.rs:124` is the only *integration* test that
 calls `policy::resolve` end to end, and it uses a **configured** root with
 `cli_root: None` (`end_to_end.rs:120-123`). `tests/cli_contract.rs:197`
 asserts the JSON `scope` field equals `"explicit"`, and per §7.9 that string
-comes from the resolved policy (`main.rs:1311-1317`), so the assertion does
+comes from the resolved policy (`main.rs:1289-1295`), so the assertion does
 exercise the resolved scope rather than the flags.
 
 **Honest gaps** — scope behaviour a reader should not assume is covered:
 
 - **The Full branch is exercised, but only for its *variant*.**
-  `full_resolution_ignores_a_configured_root` (`policy.rs:933`) does construct
+  `full_resolution_ignores_a_configured_root` (`policy.rs:953`) does construct
   `ScanRequest { full: true }`, so `resolve` takes the early return and
   `global_discovery_policy()` is called on the host platform — but the
   assertion is `matches!(p.scope, ScanScope::Global(_))`, not the root set.
   The platform *tables* are therefore still covered only through the pure
-  `unix_policy` helper, and the `#[cfg(windows)]` body (`policy.rs:756-763`)
+  `unix_policy` helper, and the `#[cfg(windows)]` body (`policy.rs:776-800`)
   is untested on any lane.
-- `canonical_dedup_roots` and `lexical_identity` (`policy.rs:809-819`) now have
-  a direct caller in a test (`policy.rs:918` and `policy.rs:925`), but the
-  unresolvable-root branch (the L16 fix, `policy.rs:852`) still has no direct
-  test. The `other unix` arm (`policy.rs:769-771`) and the
-  `BaseDirs::new() == None` branch (`policy.rs:651-652`) are uncovered.
-- The retention filter (`policy.rs:681-684`) is not directly tested:
+- `canonical_dedup_roots` and `lexical_identity` (`policy.rs:802-838`) now have
+  a direct caller in a test (`policy.rs:878` and `policy.rs:945`), but the
+  unresolvable-root branch (the L16 fix, `policy.rs:872`) still has no direct
+  test. The `other unix` arm (`policy.rs:789-791`) and the
+  `BaseDirs::new() == None` branch (`policy.rs:671-672`) are uncovered.
+- The retention filter (`policy.rs:701-704`) is not directly tested:
   `retention_days == 0`, boundary equality, and the future-timestamp case. The
-  only `routine_roots_from_state` test (`policy.rs:662`) exercises the
+  only `routine_roots_from_state` test (`policy.rs:682`) exercises the
   *degraded* load arms, never the `Loaded` arm that owns the filter.
-- `clean --known` root derivation (`main.rs:929-1115`), including the
+- `clean --known` root derivation (`main.rs:1021-1091`), including the
   configured-root interaction in §7.8, has no test in `src/policy.rs`.
   `main.rs` has four inline tests, none of which reach root derivation; the
   nearest coverage is
   `known_scan_resolves_routine_without_a_configured_root_and_explicit_with_one`
   (`tests/cli_contract.rs:2464`) on the *scan* side and
   `bare_cleanup_with_no_known_roots_is_a_successful_no_op`
-  (`tests/cli_contract.rs:1902`) on the empty-scope side.
+  (`tests/cli_contract.rs:2286`) on the empty-scope side.
 
 ## 9. Review checklist
 
-1. **The `full` early-return is still first.** `policy.rs:902-911` must return
+1. **The `full` early-return is still first.** `policy.rs:922-931` must return
    before `policy.rs:30` is reached. Anything that reorders it changes what
    `--full` means.
 2. **An explicit root still bypasses filters, not merely outranks config.**
-   `policy.rs:43` must keep `DiscoveryFilters::Bypassed`; `discovery.rs:366`
+   `policy.rs:43` must keep `DiscoveryFilters::Bypassed`; `discovery.rs:370`
    turns that into empty ignore/unignore slices.
 3. **Every new `GlobalDiscoveryPolicy` field needs a `#[cfg]`-paired
    definition.** The two `global_discovery_policy` bodies are
-   `policy.rs:694` (`#[cfg(unix)]`) and `policy.rs:757` (`#[cfg(windows)]`); a
+   `policy.rs:714` (`#[cfg(unix)]`) and `policy.rs:777` (`#[cfg(windows)]`); a
    field added to one and not the other is a platform-specific compile error
    that only one CI job will catch.
 4. **New seed names must be absolute-joinable and case variants must be
    deliberate.** `policy.rs:61-75`; the pairs exist because of volume
-   case-sensitivity (`discovery.rs:108-125`).
-5. **A new retention rule must fail conservative.** `policy.rs:681-684` keeps
+   case-sensitivity (`discovery.rs:112-129`).
+5. **A new retention rule must fail conservative.** `policy.rs:701-704` keeps
    the root when `retention_days == 0` or the timestamp is in the future; ADR
    002 §5 requires the same for any new expiry path.
 6. **Do not add a containment check to learned roots here without reading
-   `discovery_state.rs:417` first** — `is_broad_root` already exists at
-   derivation time; `policy.rs:686` deliberately consumes learned paths
+   `discovery_state.rs:551` first** — `is_broad_root` already exists at
+   derivation time; `policy.rs:706` deliberately consumes learned paths
    verbatim.
 7. **A `u16`/`u32` or range assumption must be traced to `config::load`.**
    `policy.rs:46` narrows `u32 → u16` on the strength of
-   `config.rs:107-111`; `policy.rs:22` relies on `config.rs:99-103` for the
+   `config.rs:118-122`; `policy.rs:22` relies on `config.rs:110-114` for the
    non-zero recency guard. Test-constructed `ScanConfig` values bypass both.
 8. **Any new `AppError` here becomes exit code 2.** `policy.rs:33` and
    `policy.rs:37` are the only sources today in `resolve`; `main.rs:21-37`
    maps every `AppError` to exit 2, and a missing `scan.root` is therefore
    fatal rather than degrading to Routine. The admission seam adds
-   `policy.rs:236` and `policy.rs:294`, and the Full gate adds
-   `policy.rs:553-559` — the *intended* exit-2 refusal, not a defect. The
-   removed `policy.rs:524-527` refusal is gone by decision, not by accident:
+   `policy.rs:251` and `policy.rs:311`, and the Full gate adds
+   `policy.rs:573-579` — the *intended* exit-2 refusal, not a defect. The
+   removed `policy.rs:544-547` refusal is gone by decision, not by accident:
    see §5.
-9. **Scope changes are safety changes for `clean --known`.** `main.rs:864-1050`
-   and `main.rs:444` turn this module's output into the bounded root list
+9. **Scope changes are safety changes for `clean --known`.** `main.rs:893-1079`
+   and `main.rs:455` turn this module's output into the bounded root list
    a destructive command receives; re-verify §7.8 and §7.10 before landing.
-10. **Do not widen the Full gate by accident.** `policy.rs:588-613` is the
+10. **Do not widen the Full gate by accident.** `policy.rs:608-633` is the
     ADR 008 §5b route 5b-i rule: the proof boundary is the learned root, and a
     root whose own traversal did not complete is reported, never a candidate.
-    A root with no coverage entry at all is unproven (`policy.rs:600`) — the
+    A root with no coverage entry at all is unproven (`policy.rs:620`) — the
     fail-closed arm. Changing any of this needs a decision record, not a patch.
 11. **Add a test for any branch you touch.** The Windows body
-    (`policy.rs:779-803`), the `other unix` arm (`policy.rs:769-771`), the
-    unresolvable-root branch (`policy.rs:852`) and the retention filter
-    (`policy.rs:681-684`) are currently untested; use `unix_policy`'s injected
-    booleans (`policy.rs:733`) for platform tables and
+    (`policy.rs:799-823`), the `other unix` arm (`policy.rs:789-791`), the
+    unresolvable-root branch (`policy.rs:872`) and the retention filter
+    (`policy.rs:701-704`) are currently untested; use `unix_policy`'s injected
+    booleans (`policy.rs:753`) for platform tables and
     `routine_roots_from_state`'s injected `StateLoad`
-    (`policy.rs:663-666`) for state behaviour — those are the two seams the
+    (`policy.rs:683-686`) for state behaviour — those are the two seams the
     module already provides.

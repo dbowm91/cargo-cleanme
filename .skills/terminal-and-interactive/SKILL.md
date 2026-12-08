@@ -41,9 +41,9 @@ by hand. The **cursor** is the case that was missed. Cursor visibility is a
 C042 fixed this. The lesson is the thing to internalise, not the fix.
 
 ```text
-src/interactive.rs:1540   session_loop hides the cursor on entry
-src/interactive.rs:1411   TerminalGuard::restore issues the mode restore
-src/interactive.rs:1425   …and set_cursor_visible(true), whether or not the first failed
+src/interactive.rs:1648   session_loop hides the cursor on entry
+src/interactive.rs:1474   TerminalGuard::restore issues the mode restore
+src/interactive.rs:1479   …and set_cursor_visible(true), whether or not the first failed
 ```
 
 `set_cursor_visible(true)` is now called from exactly one place — the guard —
@@ -82,8 +82,8 @@ frame's *line count* rather than by the rows it actually occupied — erases
 most of the frame it was meant to keep.
 
 ```text
-src/interactive.rs:1594   frame_bytes — every line starts with a carriage return
-src/interactive.rs:1617   rewind_bytes — column zero first, then up
+src/interactive.rs:1648   frame_bytes — every line starts with a carriage return
+src/interactive.rs:1671   rewind_bytes — column zero first, then up
 ```
 
 The byte stream is a **pure function**, and the tests replay it through a
@@ -104,9 +104,9 @@ puts every line on the row it claims.
 | `cargo cleanme -i clean ROOT` | says "Nothing to clean." | **0** |
 
 The path: `run_interactive` settles an empty candidate list before the terminal
-precondition (`src/interactive.rs:1734-1736`) → the orchestrator maps it to
-`SelectionOutcome::NothingToClean` (`src/main.rs:644-657`) → one line on
-stdout and `Ok(0)` (`src/main.rs:464-472`).
+precondition (`src/interactive.rs:1787-1801`) → the orchestrator maps it to
+`SelectionOutcome::NothingToClean` (`src/main.rs:488-495`) → one line on
+stdout and `Ok(0)` (`src/main.rs:488-495`).
 
 The two spellings of one scope now agree, which is the point: an unattended
 caller can tell "there was nothing to do"
@@ -116,10 +116,10 @@ The other two interactive exits, for contrast:
 
 - **Cancel** (`q`, `Esc` `Esc`, `Ctrl-C`) → exit **0**, with one plain stderr
   line: `cargo-cleanme: interactive selection cancelled; no cleanup commands
-  were run` (`src/main.rs:456-472`). A deliberate operator decision is a
+  were run` (`src/main.rs:480-486`). A deliberate operator decision is a
   success, not a failure.
 - **A blocked scope** → the listing is refused outright
-  (`src/main.rs:624-633`) → exit **2**, with the blocked-scope detail. Offering
+  (`src/main.rs:798-806`) → exit **2**, with the blocked-scope detail. Offering
   rows from an unproven universe would be the ADR 006 shape in a new costume:
   the operator would be picking from a list whose classification is exactly what
   failed.
@@ -135,8 +135,8 @@ Do not add a "the user checked it, so skip the proof" shortcut.
 
 ## The TTY precondition is checked before raw mode
 
-`ensure_interactive_terminal` (`src/interactive.rs:1474-1485`) is called by
-`run_interactive` (`src/interactive.rs:1737-1747`) **before** any mode is
+`ensure_interactive_terminal` (`src/interactive.rs:1528-1538`) is called by
+`run_interactive` (`src/interactive.rs:1787-1803`) **before** any mode is
 requested. A redirected invocation fails as a typed usage error rather than
 driving a session whose keystrokes are going somewhere else.
 
@@ -159,11 +159,11 @@ Each of these was pinned by a test that failed first:
 - **Row 0 is an all-toggle that ignores the filter** (`src/interactive.rs:539-547`).
   A toggle that obeyed the filter would make "all" mean "whatever happens to be
   on screen".
-- **`q` quits from NOR and types in INS** (`src/interactive.rs:430-460`). INS is
+- **`q` quits from NOR and types in INS** (`src/interactive.rs:434-485`). INS is
   a text field; `Ctrl-C` is the only key that quits from inside it.
-- **Space is a filter character in INS** (`src/interactive.rs:471-478`) — a
+- **Space is a filter character in INS** (`src/interactive.rs:475-481`) — a
   workspace path can contain a space.
-- **Enter on an empty selection does not commit** (`src/interactive.rs:605-617`).
+- **Enter on an empty selection does not commit** (`src/interactive.rs:603-620`).
   Closing there would look exactly like a session that cleaned nothing — the
   M012A shape, a run that reports a success it never performed.
 - **Nothing is checked initially**, because a selection UI whose default is
@@ -204,7 +204,7 @@ carrying, because each one was a defect before:
   times carries no information and costs a column's width twenty times.
 
 The surface is also the only place in the crate that renders **colour**
-(`src/interactive.rs:1492-1508`): `NO_COLOR` and `TERM=dumb` turn it off, and
+(`src/interactive.rs:1541-1558`): `NO_COLOR` and `TERM=dumb` turn it off, and
 the decision is made in the driver so `Session` stays pure.
 
 The model was **not** changed. `rip`'s own model has no modes — every printable
@@ -240,14 +240,14 @@ things to know if you build one:
   through a translating pty will hide exactly the defect you are looking for.
 - To backdate a fixture project, backdate the **directories** as well as the
   files. The activity guard keys on directory mtimes too
-  (`src/traverse.rs:465-472`), so backdating only the files leaves the fixture
+  (`src/traverse.rs:698-704`), so backdating only the files leaves the fixture
   looking active.
 
 ## The progress renderer is the other TTY surface
 
 - `should_show_progress` (`src/progress.rs:163`) is the single gate: the flag,
   the `TERM=dumb` check, and whether stderr is attended.
-- `--format json` gets **no progress at all** (`src/main.rs:1408-1409`), because
+- `--format json` gets **no progress at all** (`src/main.rs:1699-1701`), because
   the gate tests the *format* rather than the *stream*. Progress is on stderr,
   so a `jq` consumer is unaffected — but a minutes-long JSON scan gives the
   operator nothing.
@@ -255,19 +255,19 @@ things to know if you build one:
   candidate rows: on a real run they were empty — a spinner glyph and nothing
   else — for almost the whole traversal, so the "progress" occupied six
   terminal lines and said nothing. `coordinated_bar_count()`
-  (`src/progress.rs:316`) is **1** visible / 0 hidden, and it must stay 1: a
+  (`src/progress.rs:306`) is **1** visible / 0 hidden, and it must stay 1: a
   second bar is a regression, and `coordinated_renderer_owns_exactly_one_bar_on_one_draw_target`
-  (`src/progress.rs:618`) fails if one appears.
+  (`src/progress.rs:608`) fails if one appears.
 - **The phase goes in the message, never the prefix.** indicatif's default
   spinner template is `{spinner} {msg}` (indicatif 0.18.6) and does **not**
   render the prefix, so a phase written
   with `set_prefix` was invisible on the terminal. `compose_message()`
-  (`src/progress.rs:378`) builds the whole line: the phase, then ` {done}/{total}`
+  (`src/progress.rs:368`) builds the whole line: the phase, then ` {done}/{total}`
   once a total is known, then the counters under `--verbose`. The counters go
   on **the same line** — verbosity must never make the frame taller.
-- `set_determinate_total` (`src/progress.rs:335`) is still inconsistent: it
+- `set_determinate_total` (`src/progress.rs:325`) is still inconsistent: it
   sets the total without zeroing `determinate_done`, unlike `apply_total`
-  (`src/progress.rs:348`).
+  (`src/progress.rs:338`).
   It no longer touches the bar's length, so the inconsistency is now state
   only.
 

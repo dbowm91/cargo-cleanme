@@ -1641,14 +1641,14 @@ enum EmitReport {
     No,
 }
 
-/// The outcome of one scan: the process exit code plus, for a Full scan,
-/// the in-memory reconciled generation and whether its publication survived.
+/// The outcome of one scan: the process exit code.
 ///
-/// `--full` consumes the generation reconciled by the traversal
-/// it just ran — never a disk reload that could be an older generation when
-/// publication failed, was unsupported, or was unavailable. A failed save
-/// stays a stderr warning for a read-only scan, but a Full cleanup without a
-/// fresh in-memory generation is blocked.
+/// The generation a Full scan reconciled is not carried here. A Full scan
+/// publishes it into the learned-root state; the Full *cleanup* is a
+/// separate operation that resolves from that persisted state and verifies
+/// each root's coverage before a root can become a candidate. A failed
+/// publication stays a stderr warning, and a Full cleanup with no persisted
+/// generation is refused rather than run against a stale one.
 struct ScanOutcome {
     code: i32,
 }
