@@ -1,7 +1,7 @@
 use crate::domain::*;
 use std::path::{Path, PathBuf};
 
-/// The human surface's rendering options (M020).
+/// The human surface's rendering options.
 ///
 /// Two decisions travel together here: **which shape** the report takes, and
 /// **how paths are spelled**.

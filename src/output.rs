@@ -62,7 +62,7 @@ pub struct CleanupV1 {
     pub units: Vec<CleanupUnitV1>,
     pub summary: CleanupSummaryV1,
 }
-/// One unproven ownership participant (ADR 007: boundary-relevant only;
+/// One unproven ownership participant (boundary-relevant only;
 /// out-of-boundary unprovables travel in `diagnostics` as `out_of_scope`).
 #[derive(Serialize)]
 pub struct UnresolvedParticipantV1 {

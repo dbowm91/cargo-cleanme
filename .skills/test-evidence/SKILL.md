@@ -63,7 +63,7 @@ Two more that recur:
    `gen-release-workflow-shape.py`, `post-release-smoke.sh`,
    `release-benchmark.py`, `smoke-release-candidate.py`,
    `validate-staged-release.py`, and `release-check.sh` itself, which
-   *invokes* twelve self-tests rather than providing one.
+   *invokes* fifteen self-tests rather than providing one.
    `packaging/tests/test_installers.py` does have one. The six gaps are
    inventoried in
    [`architecture/14-testing-and-verification.md` §5](../../architecture/14-testing-and-verification.md).

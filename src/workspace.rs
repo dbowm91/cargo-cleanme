@@ -608,7 +608,7 @@ fn locate_one(manifest: &Path, runner: &dyn CargoRunner) -> LocateOutcome {
         ))
         .collect();
     // `"Cargo.toml".parent()` is `Some("")`, not `None`, so the empty parent
-    // must be filtered for the fallback to apply (L-4).
+    // must be filtered for the fallback to apply.
     let cwd = manifest
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -649,7 +649,7 @@ fn locate_one(manifest: &Path, runner: &dyn CargoRunner) -> LocateOutcome {
     }
 }
 
-/// The workspace that encloses `dir`, if any (ADR 009).
+/// The workspace that encloses `dir`, if any.
 ///
 /// Cargo's own answer, obtained by running `cargo locate-project --workspace`
 /// *in* the directory: Cargo walks up from the child's working directory to
@@ -688,7 +688,7 @@ pub fn enclosing_workspace_root(dir: &Path, runner: &dyn CargoRunner) -> Option<
 }
 
 /// The scope roots the working directory contributes to the maintenance scope
-/// (ADR 009).
+/// .
 ///
 /// Two roots: the workspace that encloses the working directory, when there
 /// is one, and the working directory itself.
@@ -1017,7 +1017,7 @@ pub fn resolve_workspaces_with_coverage(
                 counters.cargo_locate_nanos = counters.cargo_locate_nanos.saturating_add(nanos);
             }
         }
-        // C002 fast path: if this manifest was listed as a member (or root)
+        // Fast path: if this manifest was listed as a member (or root)
         // by an earlier successful metadata response, reuse that workspace
         // without another metadata process.
         if let Some(root_key) = member_to_root.get(&manifest_key).cloned()
@@ -1137,7 +1137,7 @@ pub fn resolve_workspaces_with_coverage(
             // Repeat triggers re-account the call and the diagnostic like a
             // fresh spawn, but wall time is added once per unique root:
             // re-adding the memo nanos per manifest multiplied one bad root's
-            // timing by its manifest count (L-6).
+            // timing by its manifest count.
             counters.cargo_metadata_calls += 1;
             if template.counts_as_failure {
                 counters.cargo_failures += 1;
@@ -1169,7 +1169,7 @@ pub fn resolve_workspaces_with_coverage(
             counters.unique_workspaces += 1;
             observer.workspaces_resolved(1);
             ordered_keys.push(canonical_key.clone());
-            // Seed authoritative member cache from Cargo metadata (C002 §7.6).
+            // Seed authoritative member cache from Cargo metadata.
             member_to_root.insert(canonical_key.clone(), canonical_key.clone());
             member_to_root.insert(manifest_key, canonical_key.clone());
             for member in &ws.members {
@@ -1235,7 +1235,7 @@ pub fn resolve_workspaces_with_coverage(
     // identities adjacently; `dedup_by` then folds each adjacent run once, for
     // O(n) canonicalizations. Symlink/`..` spellings of one file are one
     // participant; the observation count is preserved separately in
-    // `discovered_manifest_count` (L-7).
+    // `discovered_manifest_count`.
     unresolved.sort_by_cached_key(|p| canonical_manifest_key(&p.manifest));
     unresolved.dedup_by(|a, b| {
         canonical_manifest_key(&a.manifest) == canonical_manifest_key(&b.manifest)
@@ -1343,7 +1343,7 @@ fn complete_workspace_from_metadata(
     }
     let stdout_str = String::from_utf8_lossy(&meta_out.stdout);
     // JSON field pattern, not a substring: a package name or path containing
-    // `build_directory` must not flip `Unavailable` to `Unknown` (L-5).
+    // `build_directory` must not flip `Unavailable` to `Unknown`.
     let had_build = stdout_str.contains("\"build_directory\":");
     let raw: RawMetadata = match serde_json::from_slice(&meta_out.stdout) {
         Ok(v) => v,
@@ -1797,7 +1797,7 @@ pub fn build_groups(workspaces: &[ResolvedWorkspace]) -> Vec<RawGroup> {
     let mut uncertain_aliases: Vec<PathBuf> = Vec::new();
     for (idx, ws) in workspaces.iter().enumerate() {
         // Equal target/build share one physical identity; pushing it twice
-        // only doubles union-find work before the later dedup (L-8). Collapse
+        // only doubles union-find work before the later dedup. Collapse
         // only when both iterations would push the identical node, so no
         // uncertainty marker is ever lost.
         let build_duplicates_target = !ws.output.target.is_symlink
@@ -2027,7 +2027,7 @@ pub fn workspace_member_roots(ws: &ResolvedWorkspace) -> Vec<PathBuf> {
     outermost(&roots)
 }
 
-/// Why a physical output group did not become a measured candidate (C003 §7.2).
+/// Why a physical output group did not become a measured candidate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GroupSkipReason {
     MissingOutput,
@@ -2053,7 +2053,7 @@ impl GroupSkipReason {
     }
 }
 
-/// Per-group result of the fail-fast pipeline (C003 §7.2).
+/// Per-group result of the fail-fast pipeline.
 ///
 /// Either the measured candidate, or the blocking reason. A workspace
 /// CleanupUnit is authorized only when every physical group it can affect has
@@ -2070,7 +2070,7 @@ pub struct GroupOutcome {
 /// Gate order: existence/type -> artifact presence -> source activity -> deep
 /// sizing. Returns one outcome per input group in deterministic display order.
 ///
-/// C003: the skip reason is retained so a workspace-level cleanup decision can
+/// The skip reason is retained so a workspace-level cleanup decision can
 /// name the sibling output group that blocks the whole unit, instead of
 /// silently dropping one physical group from a multi-group OutputSet.
 #[allow(clippy::too_many_arguments)]
@@ -2084,7 +2084,7 @@ pub fn analyze_groups_detailed(
     diagnostics: &mut Vec<ScanDiagnostic>,
     observer: &dyn ProgressObserver,
 ) -> Vec<GroupOutcome> {
-    // C002 §7.5: determinate analysis total once group count is known.
+    // Determinate analysis total once group count is known.
     // Emitted through the observer trait so any renderer/test observer
     // observes it without knowing the concrete type.
     observer.units_total(ScanPhase::Analysis, groups.len() as u64);
@@ -2288,7 +2288,7 @@ pub fn analyze_groups_detailed(
     for (gi, g) in groups.iter().enumerate() {
         let Some(survivors) = group_to_survivors.get(&gi) else {
             // Early-skipped group (empty/active/uncertain before sizing):
-            // still advances determinate progress (C002 §7.5).
+            // still advances determinate progress.
             observer.unit_completed(ScanPhase::Analysis);
             outcomes.push(GroupOutcome {
                 group: g.clone(),
@@ -2446,7 +2446,7 @@ pub fn analyze_groups_detailed(
 
 /// Measured candidates only, in deterministic size-descending order.
 ///
-/// The read-only scan report is physical-group oriented and unchanged by C003.
+/// The read-only scan report is physical-group oriented and unchanged.
 #[allow(clippy::too_many_arguments)]
 pub fn analyze_groups(
     workspaces: &[ResolvedWorkspace],
@@ -2480,7 +2480,7 @@ pub fn analyze_groups(
     eligible
 }
 
-/// Physical groups a workspace's complete OutputSet can touch (C003 §4).
+/// Physical groups a workspace's complete OutputSet can touch.
 ///
 /// Every existing, provably-identified physical target/build root of one
 /// workspace maps to exactly one physical group. Equal or nested roots map to
@@ -2580,7 +2580,7 @@ impl AffectedGroup {
 }
 
 /// One Cargo workspace cleanup invocation and everything it can affect
-/// (C003 §4).
+/// .
 ///
 /// A CleanupUnit is the unit for destructive authorization, Cargo invocation,
 /// progress, and cleanup reporting. `covering` is the deduplicated union of the
@@ -2609,7 +2609,7 @@ impl CleanupUnit {
     }
 }
 
-/// Build one cleanup candidate per resolved workspace (C003 §7.1).
+/// Build one cleanup candidate per resolved workspace.
 ///
 /// A workspace with no measured affected output does not become a unit. Equal
 /// and nested roots collapse to one physical group and are counted once.
@@ -2655,7 +2655,7 @@ pub fn build_cleanup_units(
                 skip: o.skip,
             });
         }
-        // C003 §7.1: a workspace with no reportable affected output is not a
+        // A workspace with no reportable affected output is not a
         // cleanup unit at all.
         if !affected.iter().any(|g| g.measured.is_some()) {
             continue;
@@ -2737,7 +2737,7 @@ mod tests {
     use super::*;
     use crate::progress::{NoopObserver, TestObserver};
 
-    /// The checked-in selector qualification policy (M011D).
+    /// The checked-in selector qualification policy.
     ///
     /// Read at test time from the checkout rather than embedded with
     /// `include_str!`, so the published crate stays the deliberate subset
@@ -2871,7 +2871,7 @@ mod tests {
     }
 
     /// Package selection is claimed on a strict subset of profile selection,
-    /// because M008D only authorized it on the releases where a configured
+    /// because it is only authorized on the releases where a configured
     /// `build.target` and an explicit `--target` select the same bytes.
     #[test]
     fn package_qualified_releases_are_a_subset_of_profile_qualified_ones() {
@@ -5559,7 +5559,7 @@ mod tests {
     #[test]
     fn an_unowned_package_target_is_not_added() {
         // A package directory Cargo did not name is not an output root.
-        // `lib1/assets` stays the C044 refusal; `lib1/target` is not claimed
+        // `lib1/assets` stays refused; `lib1/target` is not claimed
         // either, until the package is a member or a refused passenger.
         let d = tempfile::tempdir().unwrap();
         let ws_root = std::fs::canonicalize(d.path()).unwrap().join("ws");
@@ -6862,11 +6862,7 @@ mod tests {
     /// A fixture that lives **under** the process working directory, plus its
     /// forward relative spelling.
     ///
-    /// The `..` case is not a valid test of C015. A path like
-    /// `../../tmp/x/Cargo.toml` joined onto the manifest's own parent composes
-    /// back to the right file, so the defect is invisible — the first version of
-    /// these cases proved nothing that way. The defect needs a *forward*
-    /// relative spelling, which is what a user produces by running
+    /// The defect needs a *forward* relative spelling, which is what a user produces by running
     /// `cd project && cargo-cleanme scan fixture`: the manifest is
     /// `fixture/Cargo.toml` and the child's working directory is `fixture/`, so
     /// the two compose to a path that does not exist.
@@ -6910,7 +6906,7 @@ mod tests {
     /// The premise of every locate-project call: the `--manifest-path` we hand
     /// Cargo must resolve against the working directory we hand it.
     ///
-    /// This is the C015 assertion. Before the fix, a discovered relative
+    /// This is the assertion. Before the fix, a discovered relative
     /// manifest was passed through verbatim while `cwd` was the manifest's own
     /// parent, so Cargo was asked for a path that cannot exist -- the scan
     /// resolved zero workspaces, exited 0, and reported no groups. A recording
@@ -6979,7 +6975,7 @@ mod tests {
 
     /// A relative root and its absolute spelling must agree.
     ///
-    /// C015: the relative spelling silently resolved zero Cargo workspaces,
+    /// The relative spelling silently resolved zero Cargo workspaces,
     /// reported no groups, and still exited 0. This uses the real Cargo, because
     /// the defect was in the arguments the real Cargo receives; a stub that
     /// ignores the manifest path would not have detected it.
@@ -7192,7 +7188,7 @@ mod tests {
         assert_eq!(groups[0].ownership, OutputOwnershipClass::PrivateBounded);
     }
 
-    // --- C003 §7.1 CleanupUnit mapping: one unit per workspace, not per group.
+    // --- CleanupUnit mapping: one unit per workspace, not per group.
 
     fn analyze_units(workspaces: &[ResolvedWorkspace]) -> (Vec<CleanupUnit>, ScanCounters) {
         let groups = build_groups(workspaces);
@@ -7548,10 +7544,10 @@ mod tests {
         );
     }
 
-    // ADR 009 — the working directory joins the maintenance scope.
+    // The working directory joins the maintenance scope.
     // ---------------------------------------------------------------------------
 
-    /// ADR 009: the enclosing workspace is Cargo's own answer, asked in the
+    /// The enclosing workspace is Cargo's own answer, asked in the
     /// operator's directory.
     ///
     /// The child gets the directory as its working directory and **no**
@@ -7612,7 +7608,7 @@ mod tests {
         );
     }
 
-    /// ADR 009: Cargo refusing to name an enclosing workspace is a normal answer.
+    /// Cargo refusing to name an enclosing workspace is a normal answer.
     ///
     /// The working directory remains a scope root on its own, so the worst case
     /// is that the enclosing workspace is not cleaned — never that something is
@@ -7667,7 +7663,7 @@ mod tests {
         );
     }
 
-    /// ADR 009: the working directory contributes its enclosing workspace *and*
+    /// The working directory contributes its enclosing workspace *and*
     /// itself.
     ///
     /// The enclosing workspace is not optional. A member directory's manifest sits

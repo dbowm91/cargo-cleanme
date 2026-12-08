@@ -331,7 +331,7 @@ fn run_config(
 /// The roots a resolved cleanup intent operates on, plus the machine scope
 /// label describing what was actually resolved.
 ///
-/// Admission is provenance-aware (C028): `roots` holds only admitted
+/// Admission is provenance-aware: `roots` holds only admitted
 /// automatic roots plus strict explicit roots, collapsed after admission so an
 /// invalid identity can never be hidden by canonicalization. `omitted_paths`
 /// remembers safely omitted automatic roots for the late pre-spawn recheck;
@@ -344,7 +344,7 @@ struct ResolvedCleanup {
     omitted_diagnostics: Vec<String>,
     omitted: Vec<cargo_cleanme::policy::AutomaticOmission>,
     blocked: Option<cargo_cleanme::cleanup::ScopeBlock>,
-    /// M018: the learned roots whose coverage could not be proven.
+    /// The learned roots whose coverage could not be proven.
     ///
     /// Their workspaces stay in the discovery universe — discovered, resolved,
     /// sized and classified — but they are removed from the *candidate* set,
@@ -484,7 +484,7 @@ fn run_cleanup(
             eprintln!("cargo-cleanme: {diagnostic}");
         }
     }
-    // M018: the roots whose coverage could not be proven are disclosed, not
+    // The roots whose coverage could not be proven are disclosed, not
     // hidden. A run that skipped them says so on stderr whether or not the
     // report carries a row for them — a root with no workspace under it has
     // no row, and its exclusion is still a fact the operator needs.
@@ -615,13 +615,13 @@ fn run_cleanup(
         && let Some(generation) = resolved.state_generation
     {
         // Which state generation the cleanup used is debugging information, not
-        // a result. It belongs to the verbose surface (M020).
+        // a result. It belongs to the verbose surface.
         println!("state generation last_full_at={generation} (Unix seconds)");
     }
     emit_cleanup(&report, &resolved, &resolved.roots, options, "")?;
     if options.stats {
         let elapsed = wall_start.elapsed();
-        // C003 §7.6: cleanup --stats must account for the final
+        // Cleanup --stats must account for the final
         // ownership-universe proof work, not only the initial scan.
         eprintln!(
             "cleanup stats: mode={:?} {} {} {} {} verification={} elapsed={:.2}s",
@@ -630,7 +630,7 @@ fn run_cleanup(
             report.counters.timings_line(),
             report.counters.proof_stats_line(),
             report.counters.proof_timings_line(),
-            // M018: the gate's cost, measured. `skipped` means the platform
+            // The gate's cost, measured. `skipped` means the platform
             // walk completed and every learned root was proven by definition,
             // so the verification pass did not run at all.
             match resolved.verification_elapsed {
@@ -640,7 +640,7 @@ fn run_cleanup(
             elapsed.as_secs_f64(),
         );
     }
-    // M018: an unproven learned root means the requested boundary was not
+    // An unproven learned root means the requested boundary was not
     // fully cleaned, even when every root that *could* be proven was cleaned
     // successfully. The exit code says so, so an unattended script does not
     // read a partial Full cleanup as a complete one.
@@ -668,7 +668,8 @@ enum SelectionOutcome {
 /// This is a *post-classification* filter: `resolve_cleanup_roots` and
 /// `workspace::build_groups` inside the engine still see the full Routine
 /// universe, so output shared with a workspace outside the anchor stays
-/// `Shared`. Narrowing root selection here instead would be the ADR 006 defect.
+/// `Shared`. Narrowing root selection here instead would promote shared bytes
+/// to private.
 ///
 /// With `-i` the operator's choice narrows it further. The interactive path
 /// resolves candidates through the *same*
@@ -686,7 +687,7 @@ fn resolve_candidate_selection(
     options: RunOptions,
 ) -> Result<SelectionOutcome, AppError> {
     if !request.interactive {
-        // M018: the coverage exclusion is applied to the declared selection,
+        // The coverage exclusion is applied to the declared selection,
         // so it can only ever remove candidates. The discovery universe stays
         // whole: a shared output between a proven root and an unproven one
         // stays `Shared`.
@@ -703,7 +704,7 @@ fn resolve_candidate_selection(
     // Progress bars would fight the repainting list, so the listing runs
     // silent. It is a read-only resolution: `cargo metadata` only.
     let silent = cargo_cleanme::progress::IndicatifRenderer::new(true, options.verbose);
-    // M014/ADR 006: the working directory anchors selection, not discovery.
+    // The working directory anchors selection, not discovery.
     // Resolve the declared selection first so `-i` on a maintenance scope
     // offers only anchor-matching units. The proof universe stays wide —
     // `resolved.roots` still carry the full Routine set — so shared output
@@ -722,7 +723,7 @@ fn resolve_candidate_selection(
         &anchor,
     )?;
     if let Some(block) = listing.scope_blocked {
-        // Offering rows from an unproven universe would be the ADR 006 shape in
+        // Offering rows from an unproven universe would be a familiar shape in
         // a new costume: the operator would be picking from a list whose
         // classification is exactly what failed.
         let detail =
@@ -863,11 +864,11 @@ fn run_engine_guarded(
     }
 }
 
-/// M018: the fail-closed rule for a Full cleanup that proved nothing.
+/// The fail-closed rule for a Full cleanup that proved nothing.
 ///
 /// If no learned root could be proven, the operation proves nothing: it
 /// blocks with the standard unproven-ownership reason instead of exiting 0
-/// with zero rows. The M012A silent no-op is exactly that shape — an
+/// with zero rows. The silent no-op is exactly that shape — an
 /// operator script reading "success" for a cleanup that never ran.
 ///
 /// `None` when there was nothing to prove *and* nothing that failed: an
@@ -895,7 +896,7 @@ fn zero_proven_block(
     ))
 }
 
-/// M018: an unproven learned root means the requested boundary was not fully
+/// An unproven learned root means the requested boundary was not fully
 /// cleaned, even when every root that *could* be proven was cleaned
 /// successfully. The exit code says so, so an unattended script does not read
 /// a partial Full cleanup as a complete one.
@@ -918,12 +919,12 @@ fn cleanup_exit_code(
     }
 }
 
-/// M018: turn the Full gate's verdict into a resolved cleanup scope.
+/// Turn the Full gate's verdict into a resolved cleanup scope.
 ///
 /// Every learned root — proven or not — is admitted as a cleanup **root**.
 /// Withholding an unproven root would narrow the *discovery* universe: the
 /// other claimant of a shared output would never be seen, and those bytes
-/// would be promoted from `Shared` to `PrivateBounded` — the ADR 006 defect,
+/// would be promoted from `Shared` to `PrivateBounded` — the forbidden shortcut,
 /// and the forbidden shortcut. The unproven root's workspaces are removed
 /// from the *candidate* set by the selection, never from the discovery set.
 ///
@@ -931,7 +932,7 @@ fn cleanup_exit_code(
 /// roots: an unproven root is admitted as a root precisely so that its
 /// workspaces are still *seen*; it is never a candidate. If the gate proved no
 /// root at all while there were roots to judge, the operation proves nothing,
-/// and exiting 0 with zero rows would be the M012A silent no-op — an operator
+/// and exiting 0 with zero rows would be the silent no-op — an operator
 /// script reading "success" for a cleanup that never ran.
 fn resolve_full_verdict(
     verdict: cargo_cleanme::policy::FullCleanupVerdict,
@@ -1154,7 +1155,7 @@ fn resolve_cleanup_roots(
                     })
                 }
                 ScanScope::Routine(_) => {
-                    // C028: cleanup admission classifies the raw candidates —
+                    // Cleanup admission classifies the raw candidates —
                     // never the canonicalized `policy.scope` set, whose
                     // collapse would already have resolved a symlinked root
                     // into its target and hidden the invalid identity.
@@ -1176,12 +1177,12 @@ fn resolve_cleanup_roots(
                         }
                         _ => None,
                     };
-                    // ADR 009: the working directory joins the maintenance
+                    // The working directory joins the maintenance
                     // scope. The universe may only ever grow, so the
                     // operator's roots are *added* to the routine candidates
                     // — never substituted for them. A narrower scope would
                     // promote `shared` bytes to `private`, the only class that
-                    // authorizes deletion (ADR 006).
+                    // authorizes deletion.
                     admit_automatic(
                         entries,
                         working_directory_entries(runner),
@@ -1201,7 +1202,7 @@ fn resolve_cleanup_roots(
     }
 }
 
-/// The working directory's scope roots (ADR 009).
+/// The working directory's scope roots.
 ///
 /// The working directory is read with the same spelling the anchor uses
 /// (`std::env::current_dir`, unresolved), so the scope root and the anchor
@@ -1233,7 +1234,7 @@ fn working_directory_entries(
 }
 
 /// Whether the working directory lies outside the scope the routine roots
-/// already reach (ADR 009).
+/// already reach.
 ///
 /// The working directory joins the maintenance scope only when the Routine
 /// scope does not already reach it. Two cases are excluded, and both for the
@@ -1246,7 +1247,7 @@ fn working_directory_entries(
 ///   operator's directory. That is a different operation, it drags in the
 ///   origins the maintainability rule excludes — a Trash full of abandoned
 ///   manifests is the common case — and those unresolvable manifests sit
-///   inside the ADR 007 proof boundary and block the run. Measured on the
+///   inside the proof boundary and block the run. Measured on the
 ///   operator's machine: a bare run from the home directory went from a
 ///   six-second bounded sweep to a sixty-five-second sweep of 264,183
 ///   directories that ended blocked on 1,357 unresolvable manifests.
@@ -1322,7 +1323,7 @@ fn admit_automatic(
     // Propagate as a usage error instead.
     let classified = cargo_cleanme::policy::classify_cleanup_roots(entries)
         .map_err(|e| AppError::Config(format!("automatic cleanup classification failed: {e}")))?;
-    // ADR 009: the working directory joins only when the Routine scope does
+    // The working directory joins only when the Routine scope does
     // not already reach it. The decision is made against the *admitted*
     // routine roots, so a root the maintainability rule refuses — an agent
     // worktree, say — does not count as the routine scope reaching the
@@ -1613,7 +1614,7 @@ enum EmitReport {
 /// The outcome of one scan: the process exit code plus, for a Full scan,
 /// the in-memory reconciled generation and whether its publication survived.
 ///
-/// C028: `--full` consumes the generation reconciled by the traversal
+/// `--full` consumes the generation reconciled by the traversal
 /// it just ran — never a disk reload that could be an older generation when
 /// publication failed, was unsupported, or was unavailable. A failed save
 /// stays a stderr warning for a read-only scan, but a Full cleanup without a
@@ -1761,7 +1762,7 @@ fn run_scan(
                 })
                 .collect();
             let complete = full_traversal_complete;
-            // M018: the mode decides what an incomplete traversal may do to
+            // The mode decides what an incomplete traversal may do to
             // the learned state. The read-only Full scan discards; the Full
             // cleanup retains every prior root in memory, because its proof
             // boundary is the learned root and it needs a generation to judge
@@ -1894,7 +1895,7 @@ fn run_scan(
 
     // Physical grouping before sizing; equal/nested output counted once.
     // Determinate analysis total is announced through the observer trait
-    // (C002 §7.5); `analyze_groups` also announces it and advances via
+    // ; `analyze_groups` also announces it and advances via
     // `unit_completed`, so scan progress is genuinely determinate.
     // Phase first (re-scopes totals), then total (starts fresh scope).
     let groups = cargo_cleanme::workspace::build_groups(&workspaces);
@@ -1955,7 +1956,7 @@ fn run_scan(
         eprintln!("cargo-cleanme: {notice}");
     }
 
-    // M005A total is an inventory estimate, never recovered bytes.
+    // Total is an inventory estimate, never recovered bytes.
     if emit_report == EmitReport::No {
         // Suppressed: the report still existed and still drove every decision
         // below; only its rendering is withheld.
@@ -1986,7 +1987,7 @@ fn run_scan(
             report.diagnostics.len()
         );
         // The detail behind the count is debugging information: it belongs to
-        // the verbose surface (M020), not to every run. The count itself
+        // the verbose surface, not to every run. The count itself
         // stays on the default surface — one line, always.
         if options.verbose {
             // Cargo failures can repeat for hundreds of manifests. Keep their
@@ -2067,7 +2068,7 @@ fn run_scan(
             }
         }
     }
-    // C002 §7.8: detailed counters/timings are opt-in via `--stats` on
+    // Detailed counters/timings are opt-in via `--stats` on
     // stderr (never stdout). Default scan emits no debug counter line.
     // `--no-progress --stats` is the canonical benchmark/debug combination.
     if options.stats {
@@ -2156,10 +2157,10 @@ mod tests {
         );
     }
 
-    /// M018: a Full cleanup that proved nothing blocks with the standard
+    /// A Full cleanup that proved nothing blocks with the standard
     /// unproven-ownership reason instead of exiting 0 with zero rows.
     ///
-    /// The M012A silent no-op is exactly that shape: an operator script
+    /// The silent no-op is exactly that shape: an operator script
     /// reading "success" for a cleanup that never ran. A test that only
     /// asserted "it did not clean anything" would pass against it.
     #[test]
@@ -2188,10 +2189,10 @@ mod tests {
         );
     }
 
-    /// M018: the gate admits an unproven root as a **root**, so the ownership
+    /// The gate admits an unproven root as a **root**, so the ownership
     /// universe is not narrowed.
     ///
-    /// The defect this pins is the ADR 006 forbidden shortcut. If the
+    /// The defect this pins is the forbidden shortcut. If the
     /// unproven root is withheld from the cleanup roots, the discovery
     /// universe shrinks to the proven roots; the other claimant of a shared
     /// output is never seen, and those bytes are promoted from `Shared` to
@@ -2260,7 +2261,7 @@ mod tests {
         );
     }
 
-    /// M018: a gate that proved nothing blocks the scope, even though the
+    /// A gate that proved nothing blocks the scope, even though the
     /// unproven roots are admitted as roots.
     ///
     /// The admitted roots exist so the universe is whole; they are not a
@@ -2319,7 +2320,7 @@ mod tests {
             .expect("the fixture directory")
     }
 
-    /// M018: an unproven learned root makes the exit code non-zero even when
+    /// An unproven learned root makes the exit code non-zero even when
     /// every root that could be proven was cleaned successfully. An unattended
     /// script must not read a partial Full cleanup as a complete one.
     #[test]

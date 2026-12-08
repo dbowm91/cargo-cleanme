@@ -1,4 +1,4 @@
-//! Interactive workspace selection for `cargo cleanme -i` (M014 work package D).
+//! Interactive workspace selection for `cargo cleanme -i`.
 //!
 //! # What this is, and what it is not
 //!
@@ -11,7 +11,7 @@
 //!
 //! That is why the selection is expressed as a filter over *already proven*
 //! units rather than as a way to point the engine at new ones. Nothing here can
-//! add a candidate, reclassify one, or unblock a scope (ADR 006).
+//! add a candidate, reclassify one, or unblock a scope.
 //!
 //! # Shape
 //!
@@ -25,9 +25,9 @@
 //! # Rendering is inline
 //!
 //! No alternate screen. The list repaints in place below the shell prompt's
-//! position, and the region is erased on exit. ADR 001 rejects raw mode and
-//! alternate-screen rendering for *progress*, where it strands the operator's
-//! scrollback and makes a crash unrecoverable; it does not forbid a transient
+//! position, and the region is erased on exit. Raw mode and alternate-screen
+//! rendering stay off for *progress*, where they strand the operator's
+//! scrollback and make a crash unrecoverable; this does not forbid a transient
 //! selection list, which redraws in place and leaves nothing behind.
 
 use std::ffi::OsStr;
@@ -605,7 +605,7 @@ impl Session {
     /// Committing nothing is not a silent no-op: it returns
     /// [`Outcome::Continue`] so the operator keeps their list and their exit
     /// keys. A session that closed on an empty selection would look exactly
-    /// like one that cleaned nothing — the M012A defect in a new costume.
+    /// like one that cleaned nothing — the silent no-op in a new costume.
     fn commit(&mut self) -> Outcome {
         let roots: Vec<PathBuf> = self
             .candidates
@@ -1289,7 +1289,7 @@ fn join_components(components: &[&OsStr]) -> String {
 /// break the layout exactly as a missing carriage return does.
 ///
 /// This is a small table rather than a dependency. The crate's minimal
-/// dependency set is a stated property (ADR 001), and the ranges below are
+/// dependency set is a stated property, and the ranges below are
 /// the ones that decide the width of a *path*: East Asian wide and fullwidth
 /// forms, the emoji blocks, and the zero-width marks that must not count at
 /// all.
@@ -2053,7 +2053,7 @@ mod tests {
 
     #[test]
     fn enter_with_nothing_selected_stays_in_the_session() {
-        // The M012A shape: a run that reports success it never performed. An
+        // The silent no-op: a run that reports success it never performed. An
         // empty commit must leave the operator holding their list.
         let mut s = session();
         assert_eq!(press(&mut s, &[Key::Enter]), Outcome::Continue);

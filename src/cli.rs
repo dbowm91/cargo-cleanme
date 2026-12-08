@@ -16,7 +16,7 @@ pub enum OutputFormat {
 /// The cleanup surface: **one** declaration, shared by the root and the
 /// hidden `clean` alias.
 ///
-/// C045. The root is the canonical cleanup front door (ADR 008 §4b) and
+/// The root is the canonical cleanup front door and
 /// `clean` is a hidden compatibility alias for the spellings published since
 /// v0.2.0. Both levels accept the same cleanup flags, so the flags are
 /// declared once here and flattened into both. A flag that exists on one
@@ -46,7 +46,7 @@ pub struct CleanupFlags {
     pub dryrun_legacy: bool,
     /// Complete Full reconciliation before cleaning its learned roots.
     ///
-    /// The canonical spelling of the Full cleanup operation (ADR 008 §4b).
+    /// The canonical spelling of the Full cleanup operation.
     /// `cargo cleanme clean --full` remains accepted as a hidden alias.
     #[arg(long, conflicts_with = "root")]
     pub full: bool,
@@ -179,7 +179,7 @@ pub struct Cli {
 
 /// The command model, with the alias's presentation applied.
 ///
-/// C045: the alias and the root declare the *same* flags, and the alias's
+/// The alias and the root declare the *same* flags, and the alias's
 /// difference is presentation — it must not advertise a second front door.
 /// Applying that here (rather than at each parse site) keeps one model: the
 /// binary, the tests and the generated man pages and completions all see the
@@ -207,7 +207,7 @@ const ALIAS_DRY_RUN_HELP: &str = "Application simulation: run the full decision/
 
 /// Give the hidden `clean` alias its presentation.
 ///
-/// C045: the alias carries the root's cleanup surface — the same
+/// The alias carries the root's cleanup surface — the same
 /// declaration, flattened into both levels — but it advertises only `--dry-run`
 /// and its own `--known`. Everything else it accepts is a hidden alias, which
 /// is what keeps the root the only advertised front door.
@@ -258,18 +258,18 @@ pub enum Command {
     },
     /// Preview or execute cleanup of revalidated Cargo build artifacts.
     ///
-    /// A hidden compatibility alias (ADR 008 §4b): the root is the canonical
+    /// A hidden compatibility alias: the root is the canonical
     /// cleanup front door, and this subcommand keeps every published spelling
     /// working — `clean ROOT`, `clean --known` and `clean --full` — without
     /// advertising a second front door.
     //
-    // C045: the alias exists for **published-spelling compatibility** and for
+    // The alias exists for **published-spelling compatibility** and for
     // nothing else. It is not what makes a bare run in a target directory
     // work: the working directory joins the maintenance scope on its own
-    // (ADR 009 / C040), so `cargo cleanme` in a target directory already
+    //so `cargo cleanme` in a target directory already
     // cleans that directory. Keeping that distinction here is what stops the
     // alias from being "simplified" into the canonical path — which would
-    // deprecate the bare invocation ADR 009 made canonical.
+    // deprecate the bare invocation made canonical.
     #[command(hide = true)]
     Clean {
         /// The cleanup surface, shared with the root.
@@ -320,7 +320,7 @@ pub enum CleanupScope {
     /// exclusive Explicit override, otherwise bounded seed roots plus active
     /// learned roots form the Routine scope.
     ///
-    /// ADR 009 adds the working directory to that scope as an additional
+    /// Adds the working directory to that scope as an additional
     /// root. The scope only ever grows: narrowing it would hide the
     /// out-of-scope claimants of a shared target and promote `shared` bytes
     /// to `private`, the only class that authorizes deletion.
@@ -349,7 +349,7 @@ pub enum ScanIntent {
 /// Advanced cleanup policy overrides.
 ///
 /// These live on the **root** and on the hidden `clean` alias, and nowhere
-/// else (M019, ADR 008 §4b): the root is the canonical cleanup front door,
+/// else: the root is the canonical cleanup front door,
 /// and the alias exists to keep the spellings published since v0.2.0
 /// working. Both levels read the same declaration — [`CleanupFlags`] — so
 /// the two cannot drift apart.
@@ -373,7 +373,7 @@ pub struct CleanupRequest {
     pub scope: CleanupScope,
     pub mode: CleanMode,
     pub overrides: CleanupOverrides,
-    /// Which resolved cleanup units are candidates. M014: the bare invocation
+    /// Which resolved cleanup units are candidates. The bare invocation
     /// anchors this to the working directory; `cargo cleanme ROOT` and
     /// `cargo cleanme --full` leave it unfiltered because their roots already
     /// bound it.
@@ -451,10 +451,10 @@ impl Cli {
     pub fn invocation(&self) -> Invocation {
         match &self.command {
             // No subcommand *is* routine maintenance, not a scan fallthrough.
-            // The root is the cleanup front door (ADR 008 §4b): it carries the
+            // The root is the cleanup front door: it carries the
             // scope, the mode, and the policy overrides.
             //
-            // C045: the bare invocation is the *same* derivation with an empty
+            // The bare invocation is the *same* derivation with an empty
             // alias, not a second one. There is one scope rule.
             None => match self.cleanup_request(&CleanAlias::default()) {
                 Ok(request) => Invocation::Cleanup(request),
@@ -507,13 +507,13 @@ impl Cli {
 
     /// The cleanup intent behind one invocation, across the root and the alias.
     ///
-    /// M019: the root and `clean` are two spellings of one intent. A value
+    /// The root and `clean` are two spellings of one intent. A value
     /// given at the root wins; a value given on `clean` is used when the root
     /// did not supply one; the same override at both levels is a usage error,
     /// because silently preferring one of two values is the discarded-flag
-    /// failure mode ADR 008 §3 exists to prevent.
+    /// failure mode exists to prevent.
     ///
-    /// C045: this is the **only** scope rule. The bare invocation is this
+    /// This is the **only** scope rule. The bare invocation is this
     /// derivation with an empty alias, so the two spellings cannot drift
     /// apart in root selection, policy, proof, or reporting — there is one
     /// cleanup engine and one set of gates behind both.
@@ -532,7 +532,7 @@ impl Cli {
         // The same simulation at both levels is a usage error too, whichever
         // spelling carries it: the rule is one override at one level, and
         // silently preferring one of two values is the discarded-flag failure
-        // mode ADR 008 §3 exists to prevent.
+        // mode exists to prevent.
         if (self.cleanup.dry_run || self.cleanup.dryrun_legacy)
             && (alias.flags.dry_run || alias.flags.dryrun_legacy)
         {
@@ -612,7 +612,7 @@ impl Cli {
     /// A root-level cleanup flag handed to a read-only or local-only
     /// subcommand is a usage error, never a silently discarded flag.
     ///
-    /// M019: `--full` selects a cleanup operation and the policy overrides
+    /// `--full` selects a cleanup operation and the policy overrides
     /// select Cargo targets; neither means anything to `scan`, `config` or
     /// `update`. Discarding them would look exactly like the flag was
     /// honoured.
@@ -666,7 +666,7 @@ impl Cli {
 
 /// The selection that goes with a scope.
 ///
-/// M014: the working-directory anchor belongs to the *maintenance* spellings,
+/// The working-directory anchor belongs to the *maintenance* spellings,
 /// whose Routine scope spans the machine. A bounded root and the Full scope
 /// already bound their own scope and stay unfiltered, so the two cannot
 /// silently disagree about what "everything" means.
@@ -674,7 +674,7 @@ fn selection_for(scope: &CleanupScope) -> CleanupSelection {
     match scope {
         CleanupScope::Maintenance => CleanupSelection::WorkingDirectory,
         // An explicit root is one proof boundary. `--full` is one boundary
-        // per learned root (C047): a blocking unknown stops the root that
+        // per learned root: a blocking unknown stops the root that
         // contains it, and the other proven roots still reach `cargo clean`.
         CleanupScope::Root(_) => CleanupSelection::All,
         CleanupScope::Full => CleanupSelection::PerLearnedRoot,
@@ -683,7 +683,7 @@ fn selection_for(scope: &CleanupScope) -> CleanupSelection {
 
 /// The cleanup mode across the root and the `clean` alias.
 ///
-/// M019: a simulation at either level wins over a Cargo preview at either
+/// A simulation at either level wins over a Cargo preview at either
 /// level. `--dry-run` says "invoke no `cargo clean` at all"; a Cargo preview
 /// does invoke one. The single-level [`clean_mode`] keeps its stricter
 /// contract, because there clap has already rejected the combination.
@@ -746,7 +746,7 @@ fn duplicate_dry_run(spellings: &[&str]) -> String {
 /// `--profile` and `--package` are one logical override: clap refuses them at
 /// the same level, and they are refused across the root/`clean` boundary for
 /// the same reason. Merging them independently would let the profile win and
-/// the package disappear — the discarded-flag failure mode ADR 008 §3 exists
+/// the package disappear — the discarded-flag failure mode exists
 /// to prevent, and the consequence here is a *different* destructive action
 /// than the one that was asked for.
 fn conflicting_selectors(root_flag: &str, clean_flag: &str) -> String {
@@ -772,7 +772,7 @@ fn conflicting_scopes(root_flag: &str) -> String {
 ///
 /// A Full scope sweeps the machine; a bounded ROOT confines the cleanup to one
 /// tree. They cannot be merged into one intent, so one of them would have to
-/// be discarded — and the discarded-flag failure mode ADR 008 §3 exists to
+/// be discarded — and the discarded-flag failure mode exists to
 /// prevent is at its worst here, because the discarded selector is the
 /// *bounded* one.
 fn conflicting_scope_selectors(root_flag: &str, clean_flag: &str) -> String {
@@ -784,7 +784,7 @@ fn conflicting_scope_selectors(root_flag: &str, clean_flag: &str) -> String {
 
 /// Merge the root's cleanup overrides with `clean`'s.
 ///
-/// M019: a value given at the root wins; a value given on `clean` is used when
+/// A value given at the root wins; a value given on `clean` is used when
 /// the root did not supply one; the same override at both levels is a usage
 /// error.
 fn merge_overrides(
@@ -835,10 +835,10 @@ fn merge_many(flag: &str, root: &[String], clean: &[String]) -> Result<Vec<Strin
 
 /// The hidden `clean` alias's own parsed flags.
 ///
-/// M019: the alias carries the same intent as the root, so it is merged with
+/// The alias carries the same intent as the root, so it is merged with
 /// the root's flags rather than resolved on its own.
 ///
-/// C045: the alias's cleanup flags are the *same declaration* as the root's
+/// The alias's cleanup flags are the *same declaration* as the root's
 /// ([`CleanupFlags`]), not a second copy of it. The alias's own extra flags
 /// are `--known` and `--yes`; everything else it accepts comes from the
 /// shared declaration.
@@ -861,7 +861,7 @@ const CARGO_EXTERNAL_TOKEN: &str = "cleanme";
 /// element (`["cargo-cleanme", "cleanme", ...]`).
 ///
 /// **The injected token is identified by the launch context, not by its
-/// spelling.** Since M019 the ROOT positional lives on the root, so `cleanme`
+/// spelling.** Since the ROOT positional lives on the root, so `cleanme`
 /// is also a legal ROOT: `cargo-cleanme cleanme` names the directory
 /// `cleanme`, and the premise that the second argv element "cannot be a valid
 /// direct command" no longer holds. A token that is stripped because of *what
@@ -990,7 +990,7 @@ mod tests {
             interactive: false,
         }
     }
-    /// M019 test 1: the canonical spelling resolves to the Full scope — the
+    /// The canonical spelling resolves to the Full scope — the
     /// *same* value the compatibility alias resolves to.
     ///
     /// *Fails if:* the root flag is parsed but not bound.
@@ -1012,7 +1012,7 @@ mod tests {
         assert_eq!(canonical, alias, "the two spellings must not drift");
     }
 
-    /// M019 test 2: the compatibility alias still resolves, and `clean` is
+    /// The compatibility alias still resolves, and `clean` is
     /// absent from the root help.
     ///
     /// *Fails if:* the alias is dropped, or the hidden subcommand reappears in
@@ -1053,7 +1053,7 @@ mod tests {
         );
     }
 
-    /// M019 test 3: the policy overrides work at the root.
+    /// The policy overrides work at the root.
     ///
     /// *Fails if:* the root value is parsed but discarded.
     #[test]
@@ -1098,7 +1098,7 @@ mod tests {
         assert_eq!(root_request.overrides.exclude, vec!["/b/*".to_string()]);
     }
 
-    /// M019 test 11: the root positional resolves to the bounded-root scope —
+    /// The root positional resolves to the bounded-root scope —
     /// the *same* value the compatibility alias resolves to.
     ///
     /// *Fails if:* the root positional is parsed but not bound, or is bound to
@@ -1121,7 +1121,7 @@ mod tests {
         assert_eq!(canonical, alias, "the two spellings must not drift");
     }
 
-    /// M019 test 12: a subcommand still wins over a positional of the same
+    /// A subcommand still wins over a positional of the same
     /// shape.
     ///
     /// *Fails if:* the positional/subcommand precedence is left to a default
@@ -1144,7 +1144,7 @@ mod tests {
         );
     }
 
-    /// M019 test 13: the deliberate behaviour change is pinned.
+    /// The deliberate behaviour change is pinned.
     ///
     /// `cargo cleanme .` no longer exits 2 with "unrecognized subcommand": it
     /// resolves to the bounded-root scope. A directory named like a
@@ -1167,7 +1167,7 @@ mod tests {
         );
     }
 
-    /// M019 test 15: `clean --known` is not orphaned by the hiding.
+    /// `clean --known` is not orphaned by the hiding.
     ///
     /// It resolves to the bare invocation — the maintenance scope anchored to
     /// the working directory — so hiding `clean` orphans nothing by it.
@@ -1185,7 +1185,7 @@ mod tests {
         assert_eq!(request.selection, CleanupSelection::WorkingDirectory);
     }
 
-    /// M019 test 10: the root help describes the canonical Full cleanup
+    /// The root help describes the canonical Full cleanup
     /// spelling, and the root man page renders from the same text.
     #[test]
     fn the_root_help_names_the_canonical_full_cleanup_spelling() {
@@ -1200,7 +1200,7 @@ mod tests {
         );
     }
 
-    /// M019: the resolved intent is unchanged by the spelling change. The
+    /// The resolved intent is unchanged by the spelling change. The
     /// root's spellings and the hidden alias's spellings must resolve to the
     /// same `CleanupRequest` — the scope, the selection, the mode and the
     /// overrides.
@@ -1232,7 +1232,7 @@ mod tests {
         }
     }
 
-    /// C045 test 1: the **whole** published spelling set agrees.
+    /// The **whole** published spelling set agrees.
     ///
     /// The root and the hidden alias are two spellings of one intent, so every
     /// scope selector, every policy override and every mode must resolve to
@@ -1292,7 +1292,7 @@ mod tests {
         assert!(pairs >= 80, "the table must cover the published surface");
     }
 
-    /// C045 test 2: the **converse** compatibility guard.
+    /// The **converse** compatibility guard.
     ///
     /// The old guard asked "does the alias carry flag F?" — the question that
     /// matters when a flag is being *removed*. Compatibility needs the
@@ -1366,7 +1366,7 @@ mod tests {
         Some("1".to_string())
     }
 
-    /// C045 test 3: the alias is still hidden and still accepted.
+    /// The alias is still hidden and still accepted.
     ///
     /// *Fails if:* the alias is dropped, or the hidden subcommand reappears in
     /// the root help, or one of the published `clean` spellings stops
@@ -1419,7 +1419,7 @@ mod tests {
         }
     }
 
-    /// C045 test 4: the alias's hide states are unchanged.
+    /// The alias's hide states are unchanged.
     ///
     /// The consolidation gives the alias the root's flags; the alias must
     /// still *hide* all of them but `--dry-run`, and still advertise its own
@@ -1460,11 +1460,11 @@ mod tests {
         }
     }
 
-    /// C045 test 5: the duplicate-override rule survives the consolidation.
+    /// The duplicate-override rule survives the consolidation.
     ///
     /// One override at one level: the same value at both levels is a usage
     /// error, because silently preferring one of two values is the
-    /// discarded-flag failure mode ADR 008 §3 exists to prevent.
+    /// discarded-flag failure mode exists to prevent.
     ///
     /// *Fails if:* one of the two values is silently preferred.
     #[test]
@@ -1544,7 +1544,7 @@ mod tests {
         }
     }
 
-    /// C045 test 6: the scope-conflict rules survive the consolidation.
+    /// The scope-conflict rules survive the consolidation.
     ///
     /// A Full scope and a bounded ROOT select different scopes, and
     /// `clean --known` selects the maintenance scope: none of them can be
@@ -1588,10 +1588,10 @@ mod tests {
         }
     }
 
-    /// C045 test 7: the bare invocation is untouched.
+    /// The bare invocation is untouched.
     ///
-    /// The working directory joins the maintenance scope on its own (ADR 009
-    /// / C040), so a bare run in a target directory already cleans that
+    /// The working directory joins the maintenance scope on its own, so a
+    /// bare run in a target directory already cleans that
     /// directory — the hidden alias is not what makes that work. The
     /// consolidation must not change what the bare invocation selects, and
     /// must not re-derive the bare invocation *through* the alias.
@@ -1620,7 +1620,7 @@ mod tests {
         assert_eq!(request.selection, CleanupSelection::WorkingDirectory);
     }
 
-    /// C045 test 8: `--yes` stays `clean`-only and stays unbound.
+    /// `--yes` stays `clean`-only and stays unbound.
     ///
     /// Execute is the default, so `--yes` carries no intent of its own
     /// (`src/cli.rs`'s `yes_legacy` is deliberately not bound). The root has
@@ -1647,10 +1647,10 @@ mod tests {
         );
     }
 
-    /// M019: a scope selector or a policy override handed to a read-only
+    /// A scope selector or a policy override handed to a read-only
     /// subcommand is a usage error, never a silently discarded flag.
     ///
-    /// *Fails if:* the flag is accepted and discarded — the C034 "worst
+    /// *Fails if:* the flag is accepted and discarded — the "worst
     /// failure mode" shape.
     #[test]
     fn a_cleanup_flag_on_a_read_only_subcommand_is_a_usage_error() {
@@ -1674,10 +1674,10 @@ mod tests {
         }
     }
 
-    /// M019: the same override at both levels is a usage error.
+    /// The same override at both levels is a usage error.
     ///
     /// *Fails if:* one of the two values is silently preferred — the
-    /// discarded-flag failure mode ADR 008 §3 exists to prevent.
+    /// discarded-flag failure mode exists to prevent.
     #[test]
     fn the_same_override_at_both_levels_is_a_usage_error() {
         for args in [
@@ -1727,7 +1727,7 @@ mod tests {
     /// exclusive across the root/`clean` boundary as well as within a level.
     ///
     /// *Fails if:* one of the two is silently preferred — the discarded-flag
-    /// failure mode ADR 008 §3 exists to prevent. Here the consequence is a
+    /// failure mode exists to prevent. Here the consequence is a
     /// *different destructive action* than the one that was asked for: the
     /// operator asked for one package and the tool cleaned a profile.
     #[test]
@@ -1806,7 +1806,7 @@ mod tests {
     /// different scopes, and cannot be merged.
     ///
     /// *Fails if:* one of them is silently discarded — the discarded-flag
-    /// failure mode ADR 008 §3 exists to prevent. Here the discarded selector
+    /// failure mode exists to prevent. Here the discarded selector
     /// is the *bounded* one, so a bounded cleanup becomes a machine-wide one.
     #[test]
     fn a_full_scope_at_one_level_and_a_root_at_the_other_is_a_usage_error() {
@@ -1839,7 +1839,7 @@ mod tests {
     /// same Cargo preview at both levels.
     ///
     /// *Fails if:* one of the two is silently preferred — the discarded-flag
-    /// failure mode ADR 008 §3 exists to prevent.
+    /// failure mode exists to prevent.
     #[test]
     fn a_dry_run_at_both_levels_is_a_usage_error() {
         for (args, expected) in [
@@ -1941,7 +1941,7 @@ mod tests {
 
     #[test]
     fn bare_invocation_is_routine_execute_maintenance_not_scan() {
-        // ADR 003 §1: bare invocation is the canonical maintenance operation.
+        // Bare invocation is the canonical maintenance operation.
         // This is the regression that fails against the old bare-read-only
         // dispatch, where `Cli::command` was None and main fell through to
         // `run_scan(None, false, ...)`.
@@ -2102,7 +2102,7 @@ mod tests {
     #[test]
     fn the_interactive_flag_is_declared_advertised_and_not_implied() {
         use clap::CommandFactory;
-        // M014 removed a previously-declared `-i` precisely because a flag that
+        // Removed a previously-declared `-i` precisely because a flag that
         // parses and silently does nothing is worse than no flag. This is the
         // regression against reintroducing that shape.
         let help = Cli::command().render_long_help().to_string();
@@ -2173,10 +2173,10 @@ mod tests {
 
     #[test]
     fn maintenance_spellings_anchor_selection_to_the_working_directory() {
-        // M014 / ADR 006: the anchor belongs to the two spellings whose Routine
+        // The anchor belongs to the two spellings whose Routine
         // scope spans the machine. Both must agree, or `cargo cleanme` and
         // `cargo cleanme clean --known` would disagree about what "everything"
-        // means — which is the M012A silent-no-op failure in a new spelling.
+        // means — which is the silent-no-op failure in a new spelling.
         for args in [
             vec!["cargo-cleanme"],
             vec!["cargo-cleanme", "clean"],
@@ -2294,9 +2294,9 @@ mod tests {
         assert!(Cli::try_parse_from(["cargo-cleanme", "clean", "/x", "--full"]).is_err());
     }
 
-    /// M018 asserted that this milestone grew no root-level flag. M019
-    /// superseded it: the root-level `--full` is now the canonical Full
-    /// cleanup spelling (ADR 008 §4b), and `clean --full` remains a hidden
+    /// Asserted that the root level grew no new flag. The assertion no longer
+    /// holds: the root-level `--full` is now the canonical Full
+    /// cleanup spelling, and `clean --full` remains a hidden
     /// alias.
     ///
     /// The assertion became "the alias still resolves to the Full scope on its
@@ -2377,7 +2377,7 @@ mod tests {
         assert!(!clean_help.contains("--dryrun"), "{clean_help}");
         // `--dry-run` is unchanged: it was already global.
         assert!(clean_help.contains("--dry-run"), "{clean_help}");
-        // M019: the alias's own flags are hidden aliases too — the root is the
+        // The alias's own flags are hidden aliases too — the root is the
         // only advertised front door. The declaration is checked, not the
         // rendered prose: the alias's own long-about *names* `clean --full`,
         // and prose is not an advertisement of the flag.
@@ -2413,7 +2413,7 @@ mod tests {
 
     #[test]
     fn partitioned_flag_is_gone_scoped_proof_is_the_only_behavior() {
-        // ADR 007: the flag was never published (0.2.9 unreleased), so
+        // The flag was never published (0.2.9 unreleased), so
         // removal is total — no alias, no deprecation path. Unknown flags
         // are a clap usage error, and scoped proof needs no opt-in.
         assert!(Cli::try_parse_from(["cargo-cleanme", "--partitioned"]).is_err());
@@ -2436,7 +2436,7 @@ mod tests {
 
     #[test]
     fn format_log_parses_globally() {
-        // M012B §11.1: `--format log` is a global value, so it is accepted
+        // `--format log` is a global value, so it is accepted
         // before or after a subcommand and through the external form.
         for args in [
             vec!["cargo-cleanme", "--format", "log"],
@@ -2632,7 +2632,7 @@ mod tests {
 
     #[test]
     fn a_direct_cleanme_root_is_never_stripped() {
-        // Since M019 the ROOT positional lives on the root, so `cleanme` is a
+        // Since the ROOT positional lives on the root, so `cleanme` is a
         // legal ROOT and the second argv element of a *direct* invocation is
         // the operator's scope selector. Stripping it because of its spelling
         // turns a bounded cleanup into a machine-wide one, so the launch
@@ -2772,7 +2772,7 @@ mod tests {
 
     #[test]
     fn stats_flag_parses_globally_in_direct_and_external_forms() {
-        // C002 §7.8: `--stats` is additive and global.
+        // `--stats` is additive and global.
         let c = Cli::try_parse_from(["cargo-cleanme", "--stats", "scan", "/tmp"]).unwrap();
         assert!(c.stats);
         let c = Cli::try_parse_from(["cargo-cleanme", "scan", "/tmp"]).unwrap();

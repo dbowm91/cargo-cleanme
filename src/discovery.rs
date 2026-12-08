@@ -61,7 +61,7 @@ impl Filters {
     /// The filter disposition of one directory, derived from the configured
     /// rules and the path alone.
     ///
-    /// Inheriting excluded state is the whole of the C019 defect. A literal
+    /// The whole point of this filter is that excluded state is inherited. A literal
     /// ignored ancestor does not textually match its children, so a stateless
     /// "does this exact path match a glob?" test loses the fact that
     /// `/archive/other` is still underneath `/archive`, and the sibling is
@@ -325,7 +325,7 @@ pub struct ManifestDiscovery {
     pub coverage_complete: bool,
     /// The per-walk-root coverage verdict.
     ///
-    /// M018: one entry per walk root, in walk-root order. A root with no
+    /// One entry per walk root, in walk-root order. A root with no
     /// traversal error and no unusable-root condition is *proven*; every other
     /// root is *unproven* and carries the reason in its `detail`.
     pub root_coverage: Vec<RootCoverage>,
@@ -460,7 +460,7 @@ pub fn discover_manifests_with_attribution(
         counters,
         top_level_entries: std::collections::BTreeMap::new(),
         coverage_complete,
-        // A bounded walk is not a global walk: it has one root, and the M018
+        // A bounded walk is not a global walk: it has one root, and the
         // per-root verdict is only about the Full cleanup's learned roots.
         root_coverage: Vec::new(),
     })
@@ -498,7 +498,7 @@ fn root_is_usable(root: &Path, diagnostics: &mut Vec<ScanDiagnostic>) -> bool {
 
 /// Why a root cannot be walked, in the words the diagnostic uses.
 ///
-/// Split out from [`root_is_usable`] so the M018 coverage verdict can name the
+/// Split out from [`root_is_usable`] so the coverage verdict can name the
 /// same cause the diagnostic does, instead of inventing a second wording for
 /// one fact.
 fn root_unusable_reason(root: &Path) -> Option<&'static str> {
@@ -513,7 +513,7 @@ fn root_unusable_reason(root: &Path) -> Option<&'static str> {
 
 /// The traversal knobs a global walk uses.
 ///
-/// M018: the verification pass stands in for the platform walk, so it must
+/// The verification pass stands in for the platform walk, so it must
 /// use the same knobs. A verdict computed under different traversal settings
 /// is not comparable to the verdict it replaces, and comparing them would
 /// make the gate meaningless.
@@ -526,7 +526,7 @@ struct GlobalWalkKnobs {
 
 /// Read the global walk's knobs from the environment.
 ///
-/// Shared by the platform walk and the M018 verification pass so the two
+/// Shared by the platform walk and the verification pass so the two
 /// cannot drift: the knobs are read once, from one place, by both.
 fn global_walk_knobs() -> GlobalWalkKnobs {
     let profile_subtrees = env::var_os("CARGO_CLEANME_PROFILE_SUBTREES").is_some();
@@ -555,7 +555,7 @@ fn global_walk_knobs() -> GlobalWalkKnobs {
 ///
 /// The same default `global_walk_knobs` computes when profiling is off: Linux
 /// and macOS skip, Windows does not. The profiling environment is not read
-/// here, and `global_walk_knobs` itself is unchanged so the M018 verification
+/// here, and `global_walk_knobs` itself is unchanged so the verification
 /// pass keeps the knobs it shares with the platform walk.
 fn explicit_walk_skips_metadata() -> bool {
     cfg!(any(target_os = "linux", target_os = "macos"))
@@ -563,7 +563,7 @@ fn explicit_walk_skips_metadata() -> bool {
 
 /// Verify each root as its own walk root and report its coverage.
 ///
-/// M018: the Full cleanup's proof boundary is the learned root. When the
+/// The Full cleanup's proof boundary is the learned root. When the
 /// platform walk could not complete, each learned root is re-walked as its
 /// own walk root, so the existing per-walk-root attribution decides — per
 /// root — whether that root's subtree was fully read. A root with no
@@ -633,7 +633,7 @@ fn discover_global_roots(
     order: dua_core::Order,
 ) -> Result<ManifestDiscovery, AppError> {
     let mut canonical_roots = Vec::new();
-    // M018: one coverage entry per walk root, in walk-root order. The ledger
+    // One coverage entry per walk root, in walk-root order. The ledger
     // is built here rather than after the walk so an unusable root — which
     // never reaches the walker at all — still has a verdict.
     let mut coverage: Vec<RootCoverage> = Vec::new();
@@ -807,7 +807,7 @@ fn discover_global_roots(
             // is. Unlike the other reasons this is counted at `depth == 0` as
             // well: a scan root that inherits exclusion from a literal ignored
             // ancestor is now refused outright, and an empty result that reports
-            // zero prunes would be unexplainable (C019).
+            // zero prunes would be unexplainable.
             let ignored = if !filters.globs.is_empty() {
                 matches!(filters.disposition(&entry.path()), Disposition::Pruned)
             } else {
@@ -858,7 +858,7 @@ fn discover_global_roots(
             batch_pruned = 0;
         }
         if profile_subtrees && last_profile.elapsed() >= std::time::Duration::from_secs(5) {
-            // L-9: avoid `unwrap` on coupled flag/maps; a desync yields an
+            // Avoid `unwrap` on coupled flag/maps; a desync yields an
             // empty profile instead of a panic.
             let top_level_entries =
                 match (top_level_root_counts.as_ref(), top_level_counts.as_ref()) {
@@ -900,7 +900,7 @@ fn discover_global_roots(
             .get(idx)
             .map(|(_, r)| format!(" under {}", r.display()))
             .unwrap_or_default();
-        // M018: the same failure, recorded against the root that produced it.
+        // The same failure, recorded against the root that produced it.
         // The verdict is per root because the error event's granularity *is*
         // the root: no child path is available, so a subtree's incompleteness
         // cannot be attributed below it.
@@ -966,7 +966,7 @@ fn discover_global_roots(
         ..Default::default()
     };
     let attribution_started = collect_attribution.then(std::time::Instant::now);
-    // L-9: avoid `unwrap` on coupled flag/maps; a desync yields empty
+    // Avoid `unwrap` on coupled flag/maps; a desync yields empty
     // attribution instead of a panic.
     let top_level_entries = match (top_level_root_counts.as_ref(), top_level_counts.as_ref()) {
         (Some(a), Some(b)) => top_level_entry_map(&roots, a, b),
@@ -1073,7 +1073,7 @@ fn discover_manifests_root(
         // Count pruned dirs for instrumentation (target/VCS/system/cargo/ignored).
         // The ignore term is the same `Pruned` disposition the descend predicate
         // above uses, so a directory that was entered to reach an `unignore`
-        // exception is not counted as a skip (C019).
+        // exception is not counted as a skip.
         if entry.file_type.is_dir()
             && path != root_path
             && (path.file_name().is_some_and(|n| n == "target" || vcs(n))
@@ -1226,9 +1226,9 @@ mod tests {
     /// A test that hand-builds a `dua_core::Entry` literal can only do so on a
     /// platform where `Entry`'s fields are `std::fs` types. On macOS and Windows
     /// `dua_core` exports its own `FileType`/`Metadata`, so a literal written
-    /// against `std::fs::FileType` compiles on Linux and fails on macOS
-    /// (C023 WP-D) — a helper that is green on the lane that reviewed it and
-    /// red on the lane that runs it. Walking a real tree instead means the
+    /// against `std::fs::FileType` compiles on Linux and fails on macOS — a
+    /// helper that is green on the lane that reviewed it and red on the lane
+    /// that runs it. Walking a real tree instead means the
     /// entry under test is always the platform's own representation, produced by
     /// the same code path production uses.
     fn walk_entries(roots: &[(usize, PathBuf)]) -> Vec<(usize, dua_core::Entry)> {
@@ -1860,7 +1860,7 @@ mod tests {
         assert_eq!(ordinary.counters, qualified.counters);
         assert!(!qualified.top_level_entries.is_empty());
     }
-    /// M018: the verification pass judges **each learned root on its own
+    /// The verification pass judges **each learned root on its own
     /// traversal**. A root whose subtree was fully read is proven; a root with
     /// an unreadable region is not — and the diagnostic must name the root
     /// that failed, not its neighbour.
@@ -1927,13 +1927,13 @@ mod tests {
         );
     }
 
-    /// M018: the code the gate judges must be one a **real traversal**
+    /// The code the gate judges must be one a **real traversal**
     /// produced, not a literal.
     ///
     /// The old shape asserted `full_cleanup_roots(1, Some(state())).is_err()`
-    /// — a literal `1` proving only that a non-zero code was refused. ADR 008
-    /// names that as the reason the defect survived: nothing in the corpus
-    /// ever showed a real traversal producing the code the gate saw.
+    /// — a literal `1` proving only that a non-zero code was refused. That
+    /// is why the defect survived: nothing in the corpus ever showed a real
+    /// traversal producing the code the gate saw.
     #[cfg(unix)]
     #[test]
     fn a_real_traversal_produces_the_code_the_gate_judges() {
@@ -2192,7 +2192,7 @@ mod tests {
 
     #[test]
     fn literal_ignored_ancestor_becomes_pass_through_and_not_inherited_by_siblings() {
-        // C019's defect, at the level of the state model. A literal ignore rule
+        // 's defect, at the level of the state model. A literal ignore rule
         // does not textually match the children of the directory it names, so
         // the ancestry of `/archive` has to carry the excluded state down to
         // `other` while still letting the walk in to reach `keep`.
@@ -2267,9 +2267,9 @@ mod tests {
 
     #[test]
     fn literal_ignored_ancestor_does_not_readmit_ignored_siblings() {
-        // C019's mandatory premise negative. `ignore` names the ancestor with a
+        // The mandatory premise negative. `ignore` names the ancestor with a
         // literal path, so no pattern matches `other` on its own; only the
-        // exclusion inherited from `/archive` keeps it out. The pre-C019
+        // exclusion inherited from `/archive` keeps it out. The previous
         // implementation discovers 2 manifests here.
         let d = tempdir().unwrap();
         let root = fs::canonicalize(d.path()).unwrap();
@@ -2474,7 +2474,7 @@ mod tests {
 
     #[test]
     fn user_ignore_prune_counts_only_the_subtrees_the_walk_refused() {
-        // C019's instrumentation contract: a sibling pruned because it inherits
+        // 's instrumentation contract: a sibling pruned because it inherits
         // exclusion is a user-ignore prune; the pass-through ancestor that was
         // entered on purpose, and the re-included directory, are not.
         let d = tempdir().unwrap();
@@ -2690,7 +2690,7 @@ mod tests {
 
     #[test]
     fn a_broad_ignored_region_is_pruned_before_its_siblings_are_read() {
-        // C019's cost requirement: refusing a sibling must be a refusal, not a
+        // 's cost requirement: refusing a sibling must be a refusal, not a
         // cheap-looking check that still walks the subtree. Each sibling holds
         // its own project, so a walk that entered them would both discover them
         // and inflate the traversal total far past the refused-entry count.

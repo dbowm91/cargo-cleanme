@@ -7,7 +7,7 @@ the one architecture deep dive your change touches.
 
 A single Rust crate that finds Cargo build output and cleans it **through
 Cargo**, never by deleting directories. One binary over one library of 16
-modules, 18 source files, 46,596 lines in `src/`. No async runtime of its own.
+modules, 18 source files, 46,588 lines in `src/`. No async runtime of its own.
 `cargo metadata` is the only binary dependency that matters for safety.
 
 The working tree is **0.2.15, the published version**; `CHANGELOG.md` has no
@@ -133,7 +133,7 @@ Focused test: `cargo test --all-features --test cli_contract <test_name>`
 `src/`). Current counts live in `architecture/overview.md` §3, which is the source
 of truth — verify them there rather than copying them from here).
 
-Full pre-release gate: `scripts/release-check.sh` — **24 steps**, requires a
+Full pre-release gate: `scripts/release-check.sh` — **27 steps**, requires a
 clean tree, the `eggpack` binary, and toolchain 1.89 installed, so do not run
 it as routine verification; the ladder above is the ordinary gate. A *step* is
 one of the script's top-level `echo "release-check: …"` banners; the
@@ -209,7 +209,7 @@ each:
 
 Every **new** guard takes a `--self-test` that feeds it a known-bad sample and
 requires a failure. If you add a guard, the self-test is not optional: a guard
-that stopped guarding is worse than no guard. (Eleven of the seventeen scripts
+that stopped guarding is worse than no guard. (Fourteen of the twenty scripts
 already have one; the six that do not are inventoried in
 `architecture/14-testing-and-verification.md` §5.)
 
@@ -246,7 +246,7 @@ source of truth for module line counts and the inline-test total; verify each
 against `src/`, fix the overview first, then align the deep dives.
 
 The same rule applies to **per-platform test counts**, which have disagreed
-across three documents: they are 625 declared, 623 on Linux, 569 on Windows,
+across three documents: they are 627 declared, 623 on Linux, 569 on Windows,
 619 on macOS. Those three figures count `src/` — the **lib target and the bin
 target together** — while a CI lane prints one number per target, so the Linux
 lane's library line reads 611 and the Windows lane's 558. Derive them with a
@@ -379,12 +379,12 @@ closure records.
 | Path | Contents |
 |---|---|
 | `src/` | the crate — 18 files; `main.rs` is the binary, `lib.rs` declares the 16 library modules |
-| `tests/` | `cli_contract.rs` (83 tests), `end_to_end.rs` (4), `common/` |
+| `tests/` | `cli_contract.rs` (81 tests), `end_to_end.rs` (4), `common/` |
 | `architecture/` | `overview.md` + 16 deep dives |
 | `docs/` | `USAGE.md`, `AUTOMATION.md`, `INSTALLING.md`, `RELEASING.md`, `TROUBLESHOOTING.md`, `UPDATE.md` |
 | `plans/` | decision records — see §7 |
 | `.skills/` | the eight skills — see §2 |
-| `scripts/` | 17 scripts; `check-doc-citations.py` also gates that `architecture/14-testing-and-verification.md` §5 table is exactly these 17, so a new checker cannot ship undocumented. **11 of the 17 implement `--self-test`; the other 6 do not** — `release-check.sh` *invokes* twelve self-tests rather than providing one, and `gen-release-workflow-shape.py`, `release-benchmark.py`, `smoke-release-candidate.py`, `validate-staged-release.py`, and `post-release-smoke.sh` have no such mode. A new guard must ship with one; the existing six are inventoried in `architecture/14-testing-and-verification.md` §5 |
+| `scripts/` | 20 scripts; `check-doc-citations.py` also gates that `architecture/14-testing-and-verification.md` §5 table is exactly these 20, so a new checker cannot ship undocumented. **14 of the 20 implement `--self-test`; the other 6 do not** — `release-check.sh` *invokes* fifteen self-tests rather than providing one, and `gen-release-workflow-shape.py`, `release-benchmark.py`, `smoke-release-candidate.py`, `validate-staged-release.py`, and `post-release-smoke.sh` have no such mode. A new guard must ship with one; the existing six are inventoried in `architecture/14-testing-and-verification.md` §5 |
 | `completions/`, `man/` | **generated** — 5 completions + 8 man pages = 13; do not hand-edit; run `generate-docs` |
 | `xtask/` | `generate-docs` source (feature `dev-tools`); excluded from the published crate |
 | `examples/` | `traversal-qualification.rs` — the M006F traversal harness, run with `cargo run --release --example traversal-qualification -- <stage>` |

@@ -87,7 +87,7 @@ pub fn routine_seed_candidates(home: &Path) -> Vec<PathBuf> {
 /// them from the current invocation, while uncertainty blocks mutation.
 ///
 /// Operator roots are the roots the working directory contributes to the
-/// maintenance scope (ADR 009). The operator chose them by standing there, so
+/// maintenance scope. The operator chose them by standing there, so
 /// the maintainability rule does not apply to them: that rule stops the tool
 /// from *choosing* a transient origin on its own, and `cargo cleanme ROOT`
 /// already permits the same subtree. Every other defect keeps the automatic root's
@@ -105,7 +105,7 @@ pub enum RootProvenance {
 /// positively established with `symlink_metadata`, so excluding it from this
 /// invocation cannot conceal an expected scan tree.
 ///
-/// The operator variants are the working directory's counterparts (ADR 009).
+/// The operator variants are the working directory's counterparts.
 /// They are separate variants rather than reused `NotFound`/`NonDirectory`
 /// because the cause is carried by the variant: the pre-spawn recheck reads
 /// it to know what premise must still hold, and the diagnostic reads it to
@@ -270,7 +270,7 @@ fn classify_cleanup_roots_with_home(
                 }
             }
             (Ok(meta), RootProvenance::Operator) => {
-                // ADR 009: the operator chose this root by standing in it, so
+                // The operator chose this root by standing in it, so
                 // the maintainability rule does not apply. Every other defect
                 // keeps the automatic root's handling: a symlink blocks the
                 // scope rather than being followed, and a non-directory root
@@ -302,7 +302,7 @@ fn classify_cleanup_roots_with_home(
                 {
                     out.omitted.push(AutomaticOmission::NotFound(path));
                 } else if e.kind() == std::io::ErrorKind::NotFound {
-                    // C033: typed provenance before availability. A missing
+                    // Typed provenance before availability. A missing
                     // path at a known-transient origin (deleted Codex
                     // worktree, emptied cache, removed node_modules subtree)
                     // is reported as what it is, not as merely
@@ -380,7 +380,7 @@ pub fn recheck_admission_premise(
             AutomaticOmission::NotFound(p) => (p, true),
             AutomaticOmission::NonDirectory(p) => (p, false),
             AutomaticOmission::NotMaintainable(p) => (p, false),
-            // ADR 009: an operator root that was absent must stay absent, and
+            // An operator root that was absent must stay absent, and
             // one that was not a directory must stay a non-directory — the
             // same premises the automatic roots carry.
             AutomaticOmission::OperatorUnavailable(p) => (p, true),
@@ -487,7 +487,7 @@ pub type CleanupCandidates = Vec<(PathBuf, RootProvenance)>;
 
 /// The Full cleanup's proof verdict over the learned roots.
 ///
-/// M018: the Full cleanup's proof boundary is the **learned root**, not the
+/// The Full cleanup's proof boundary is the **learned root**, not the
 /// platform root. The roots whose own traversal completed are cleanup
 /// candidates; the roots whose traversal did not complete are reported with a
 /// typed reason and are never candidates.
@@ -504,11 +504,11 @@ pub struct FullCleanupVerdict {
 impl FullCleanupVerdict {
     /// Every learned root, proven or not, is a cleanup **root**.
     ///
-    /// M018: the engine must discover the unproven roots' workspaces. Withholding
+    /// The engine must discover the unproven roots' workspaces. Withholding
     /// an unproven root from the cleanup scope would narrow the ownership
     /// universe: the other claimant of a shared output would never be seen, and
     /// those bytes would be promoted from `Shared` to `PrivateBounded` — the
-    /// ADR 006 defect, and the forbidden shortcut.
+    /// Defect, and the forbidden shortcut.
     ///
     /// The unproven roots are removed from the **candidate** set, by the
     /// selection, not by withholding the root.
@@ -532,7 +532,7 @@ impl FullCleanupVerdict {
 /// refuses cleanup. Every returned root is [`RootProvenance::Automatic`] so
 /// the shared admission path applies.
 ///
-/// M018: a non-zero reconciliation code no longer refuses wholesale. The
+/// A non-zero reconciliation code no longer refuses wholesale. The
 /// platform walk's incompleteness is not evidence that *every* learned root
 /// is unproven — it is evidence that the platform walk did not finish. The
 /// per-root verdict is `coverage`, the verification pass that re-walks each
@@ -931,7 +931,7 @@ mod tests {
 
     #[test]
     fn full_resolution_ignores_a_configured_root() {
-        // M012A §7: rootless `scan` is Full and configuration must not be able
+        // Rootless `scan` is Full and configuration must not be able
         // to silently narrow the canonical reconciliation command. The
         // `full` arm returns before `config.root` is ever consulted, so this is
         // the whole argument — a real Full walk is not needed to prove it, and
@@ -959,7 +959,7 @@ mod tests {
 
     #[test]
     fn maintenance_scope_is_routine_without_a_configured_root() {
-        // M012A: the maintenance scope is Routine whenever no `scan.root` is
+        // The maintenance scope is Routine whenever no `scan.root` is
         // configured, whatever seed roots happen to exist on this machine. The
         // assertion is about the resolved variant, never the root list, so the
         // case is machine-independent.
@@ -1001,7 +1001,7 @@ mod tests {
         }
     }
 
-    /// C028 decision table: proven absence/non-directory omits automatic
+    /// Decision table: proven absence/non-directory omits automatic
     /// roots, symlinks and indeterminate failures block, and every explicit
     /// defect stays a fatal `InvalidRoot`.
     #[test]
@@ -1051,7 +1051,7 @@ mod tests {
         }
     }
 
-    /// C028: a symlinked automatic root (including a symlink to a directory,
+    /// A symlinked automatic root (including a symlink to a directory,
     /// which `Path::is_dir` reports as a directory) is never followed and
     /// never silently omitted — it blocks. A broken symlink blocks too.
     #[test]
@@ -1119,7 +1119,7 @@ mod tests {
         assert_eq!(classified.blocked.len(), 1);
     }
 
-    /// C028 late premise recheck: a skipped root that reappears (or becomes
+    /// Late premise recheck: a skipped root that reappears (or becomes
     /// unreadable) and an admitted root that disappears both invalidate the
     /// boundary the proof was built on.
     #[test]
@@ -1164,7 +1164,7 @@ mod tests {
         assert_eq!(path, admitted);
     }
 
-    /// M018: the gate partitions the learned roots by their **own** coverage
+    /// The gate partitions the learned roots by their **own** coverage
     /// verdict. A root whose traversal completed is a candidate; a root whose
     /// traversal did not is reported with the reason and is never a
     /// candidate.
@@ -1225,7 +1225,7 @@ mod tests {
         assert_eq!(verdict.generation, Some(77));
     }
 
-    /// M018: a completed platform walk read every learned root's subtree, so
+    /// A completed platform walk read every learned root's subtree, so
     /// every root is proven by definition and no verification pass is needed.
     #[test]
     fn full_cleanup_gate_proves_every_root_when_the_platform_walk_completed() {
@@ -1245,9 +1245,9 @@ mod tests {
         assert!(verdict.unproven.is_empty());
     }
 
-    /// M018: an incomplete walk whose verification pass measured nothing
+    /// An incomplete walk whose verification pass measured nothing
     /// proves nothing. Every root is unproven, so the caller fails closed —
-    /// the operation must never exit 0 with zero rows (the M012A silent
+    /// the operation must never exit 0 with zero rows (the silent
     /// no-op).
     #[test]
     fn full_cleanup_gate_proves_nothing_when_the_coverage_was_never_measured() {
@@ -1274,11 +1274,11 @@ mod tests {
         );
     }
 
-    /// C028 + M018: `cargo cleanme --full` consumes the fresh in-memory
+    /// `cargo cleanme --full` consumes the fresh in-memory
     /// generation or refuses. A missing generation stays fatal; a failed save is the
     /// caller's warning, not this decision.
     ///
-    /// M018: an incomplete reconciliation no longer refuses wholesale. It
+    /// An incomplete reconciliation no longer refuses wholesale. It
     /// produces a *per-root* verdict, and a root whose coverage was not
     /// measured is unproven — never a candidate.
     #[test]
@@ -1316,7 +1316,7 @@ mod tests {
         assert!(verdict.unproven.is_empty());
     }
 
-    /// C028: cleanup candidates preserve a symlinked seed's own identity.
+    /// Cleanup candidates preserve a symlinked seed's own identity.
     /// Classifying the *canonicalized* set would resolve the link into its
     /// target and admit a real directory — the exact hiding the admission
     /// path must not do. The candidates therefore carry the link itself, and
@@ -1350,7 +1350,7 @@ mod tests {
         assert_eq!(classified.blocked[0].path, seed);
     }
 
-    /// C033: typed provenance before availability. A missing path at a
+    /// Typed provenance before availability. A missing path at a
     /// known-transient origin is `NotMaintainable`, not `NotFound`; a
     /// missing durable location stays `NotFound`. Neither blocks.
     #[test]
@@ -1473,10 +1473,10 @@ mod tests {
         );
     }
 
-    // ADR 009 — operator provenance.
+    // Operator provenance.
     // ---------------------------------------------------------------------------
 
-    /// ADR 009: the operator's roots are exempt from the maintainability rule.
+    /// The operator's roots are exempt from the maintainability rule.
     ///
     /// The rule stops the tool from *choosing* a transient origin on its own. An
     /// operator standing in `~/.codex/worktrees` has chosen it, and
@@ -1527,7 +1527,7 @@ mod tests {
         );
     }
 
-    /// ADR 009: an operator root's omission is reported as an operator root's.
+    /// An operator root's omission is reported as an operator root's.
     ///
     /// The published "learned root(s)" wording belongs to the roots the tool
     /// chose. An operator root the operator chose is a different thing, and the
@@ -1573,7 +1573,7 @@ mod tests {
         );
     }
 
-    /// ADR 009: an operator root's defect handling matches an automatic root's.
+    /// An operator root's defect handling matches an automatic root's.
     ///
     /// A symlinked operator root blocks the scope rather than being followed:
     /// the scope may not quietly become smaller than the operator asked for.

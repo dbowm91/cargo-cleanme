@@ -1,4 +1,5 @@
 use thiserror::Error;
+/// Every variant exits 2; the log-format `reason=` code is a separate axis.
 #[derive(Debug, Error)]
 pub enum AppError {
     #[error("configuration error: {0}")]

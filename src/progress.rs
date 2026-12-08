@@ -31,7 +31,7 @@ pub enum ScanPhase {
 /// directory counters are aggregated in batches.
 ///
 /// `units_total` / `unit_completed` are the semantic determinate-progress
-/// contract (C002 §7.5): callers announce a known total once (e.g. group
+/// contract: callers announce a known total once (e.g. group
 /// count after grouping) and then record each completed unit. Renderers
 /// reset/re-scope totals on phase changes so scan-analysis counts cannot
 /// leak into cleanup counts. Callers MUST NOT assume the concrete renderer
@@ -202,10 +202,10 @@ fn spinner_style() -> indicatif::ProgressStyle {
 ///
 /// **One line, and one line only.** The renderer owns a single
 /// [`indicatif::ProgressBar`]; there is no `MultiProgress` fan-out and no
-/// candidate rows beneath the bar. M020 retired the five transient candidate
-/// rows that M005A §7.4 specified: on a real run they were empty (a spinner
-/// glyph and nothing else) for almost the whole traversal, so the "progress"
-/// occupied six terminal lines and said nothing.
+/// candidate rows beneath the bar. The five transient candidate rows were
+/// retired: on a real run they were empty (a spinner glyph and nothing else)
+/// for almost the whole traversal, so the "progress" occupied six terminal
+/// lines and said nothing.
 ///
 /// - The **phase** is the message. The phase transitions (`Discovery`,
 ///   `Resolution`, `Analysis`, `Cleanup`) are visible, which they were not
@@ -311,8 +311,8 @@ impl IndicatifRenderer {
 
     /// Number of progress bars owned by the coordinated renderer.
     ///
-    /// The attended renderer owns exactly **one** (M020 retired the five
-    /// transient candidate rows); a hidden renderer owns zero.
+    /// The attended renderer owns exactly **one** (the five transient
+    /// candidate rows are retired); a hidden renderer owns zero.
     pub fn coordinated_bar_count(&self) -> usize {
         if self.hidden {
             return 0;
@@ -348,7 +348,7 @@ impl IndicatifRenderer {
     fn apply_total(&self, total: u64) {
         // Re-scope totals: setting a new total starts a fresh determinate
         // scope with zero completed units, so scan-analysis counts cannot
-        // leak into cleanup counts (C002 §7.5).
+        // leak into cleanup counts.
         self.determinate_total.store(total, Ordering::Relaxed);
         self.determinate_done.store(0, Ordering::Relaxed);
     }
@@ -507,7 +507,7 @@ impl ProgressObserver for IndicatifRenderer {
         self.maybe_draw();
     }
     fn active_skipped(&self) {
-        // Determinate progress advances only via `unit_completed` (C002 §7.5)
+        // Determinate progress advances only via `unit_completed`
         // so scan-analysis and cleanup counts share one explicit contract.
         self.maybe_draw();
     }
@@ -608,10 +608,10 @@ mod tests {
         hidden.finish_and_clear();
     }
 
-    /// M020: the attended renderer owns **one** bar, not six.
+    /// The attended renderer owns **one** bar, not six.
     ///
-    /// The five transient candidate rows M005A §7.4 specified are retired: on a
-    /// real run they were empty for almost the whole traversal, so the
+    /// The five transient candidate rows are retired: on a real run they were
+    /// empty for almost the whole traversal, so the
     /// "progress" occupied six terminal lines and said nothing. *Fails if:* a
     /// second bar is ever added to the renderer.
     #[test]
@@ -831,7 +831,7 @@ mod tests {
     fn discovery_begins_indeterminate_then_analysis_determinate() {
         // Discovery uses an indeterminate spinner (no total); analysis may
         // switch to determinate once workspace/group count is known via the
-        // semantic `units_total` / `unit_completed` contract (C002 §7.5).
+        // semantic `units_total` / `unit_completed` contract.
         let r = IndicatifRenderer::new(true, false);
         r.phase(ScanPhase::Discovery);
         assert_eq!(

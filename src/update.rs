@@ -161,7 +161,7 @@ fn release_asset_url(tag: &str, asset: &str) -> String {
 /// Why this installation cannot be updated, in terms a user can act on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Provenance {
-    /// The running executable is positively recorded in a Cargo installation
+    /// The running executable is positively listed in a Cargo installation
     /// root's package metadata. Cargo owns this file and its bookkeeping;
     /// replacing it here would leave `cargo install --list` and uninstall
     /// lying. The correct command is printed instead.
@@ -479,7 +479,7 @@ pub fn classify_provenance_in(current_exe: &Path, cargo_home: Option<PathBuf>) -
     // A symlinked executable hashes through the link but commit refuses it
     // (`LiveDigestVerifier` maps symlink to `Foreign`). Classify upfront as
     // unprovable rather than reporting a late `self_managed` that commit would
-    // refuse (L-23).
+    // refuse.
     if std::fs::symlink_metadata(current_exe).is_ok_and(|m| m.file_type().is_symlink()) {
         return Provenance::UnprovableOwnership {
             detail: format!(
@@ -598,8 +598,8 @@ pub fn classify_provenance_in(current_exe: &Path, cargo_home: Option<PathBuf>) -
 ///
 /// The bound cannot miss a supported layout, and that is now checkable rather
 /// than asserted: `the_cargo_root_search_cannot_miss_a_supported_layout` walks
-/// the real-shape layouts from C018's Work Package A and proves the owning root
-/// is always within it. What changed in C018 is not the bound but the *marker* --
+/// the real-shape layouts and proves the owning root is always within it.
+/// What changed is not the bound but the *marker* --
 /// a candidate root now has to carry positive Cargo metadata to be considered,
 /// so "an ancestor called `bin`" is no longer treated as a Cargo root.
 const CARGO_ROOT_SEARCH_DEPTH: usize = 4;
@@ -637,7 +637,7 @@ fn cargo_roots_above(path: &Path) -> Vec<PathBuf> {
 
 /// What a Cargo installation root's own record says about one binary.
 ///
-/// C018 exists because this was an `Option<String>`, and `None` meant four
+/// Exists because this was an `Option<String>`, and `None` meant four
 /// different things at once: "there is no record", "the record is unreadable",
 /// "the record is malformed", and "the record is fine and does not mention this
 /// package". The caller could not tell "Cargo says nothing here" from "I could
@@ -1109,7 +1109,7 @@ pub fn run(
     })?;
 
     // A mutating update refuses forbidden provenance *before* asking the
-    // registry anything (C018).
+    // registry anything.
     //
     // The ordering is the fix. Refusing only after fetching and comparing
     // registry metadata meant that a Cargo-managed or unprovable installation
@@ -1407,7 +1407,7 @@ fn execute(
         // default routine scan, which prints a scan report to stdout and
         // filesystem diagnostics to stderr -- so an argv-less check compares
         // stdout against a version string that can never match, and it scans
-        // the whole machine on the way to failing. This is C016: the live
+        // the whole machine on the way to failing. This is the live
         // commit path had never succeeded, and the fixture could not see it
         // because its candidate stub ignored argv and printed the identity
         // for any invocation.
@@ -1782,7 +1782,7 @@ mod tests {
     /// arguments performs a routine scan and writes a report to stdout.
     ///
     /// The earlier version of this stub printed the identity unconditionally,
-    /// ignoring argv. That made it blind to C016: production invoked the
+    /// ignoring argv. That made it blind to the defect: production invoked the
     /// candidate with no arguments, the real binary produced a scan report
     /// instead of an identity, and every commit-path test stayed green because
     /// the stub could not distinguish the two invocations. A fixture that
@@ -2182,16 +2182,7 @@ mod tests {
         }
     }
 
-    // ------------------------------------------------------------------
-    // C018 regression evidence.
-    //
-    // Every test below fails against the pre-C018 implementation, because that
-    // implementation returned `Option<String>` and then *fell through to
-    // hashing* whenever it got `None`. Asserting the classification is not
-    // enough on its own: the meaningful assertion is that an installation whose
-    // ownership record could not be read is never classified self-managed,
-    // because that classification is what authorizes replacement.
-    // ------------------------------------------------------------------
+    // An unreadable or unparseable ownership record must never classify as self-managed.
 
     /// A live executable inside a Cargo root, with the root's record replaced by
     /// whatever the test wants to write.
@@ -2382,7 +2373,7 @@ mod tests {
 
     #[test]
     fn a_symlinked_executable_is_unprovable_not_self_managed() {
-        // L-23: hashing through a symlink reported `self_managed` for a file
+        // Hashing through a symlink reported `self_managed` for a file
         // commit would refuse (`LiveDigestVerifier` maps symlink to `Foreign`).
         #[cfg(unix)]
         {
@@ -2405,10 +2396,10 @@ mod tests {
 
     #[test]
     fn a_genuinely_self_managed_installer_layout_stays_self_managed() {
-        // The invariant that stops C018 from over-correcting: an ordinary
+        // The invariant that stops the fix from over-correcting: an ordinary
         // installer-managed `.../bin/cargo-cleanme` with no Cargo evidence
-        // anywhere above it must still be updatable, or the corrective would
-        // have broken every published install to fix a rarer case.
+        // anywhere above it must still be updatable, or the rule would have
+        // broken every published install to fix a rarer case.
         let dir = tempfile::tempdir().unwrap();
         let bin = dir.path().join("local/bin");
         std::fs::create_dir_all(&bin).unwrap();
@@ -2532,7 +2523,7 @@ mod tests {
 
     #[test]
     fn a_recorded_cargo_root_beyond_the_cargo_home_is_still_refused_before_the_registry() {
-        // C017's `--root` success case must not regress: a real Cargo install
+        // 's `--root` success case must not regress: a real Cargo install
         // under `--root` is refused with the manager command and no network.
         let dir = tempfile::tempdir().unwrap();
         let live = cargo_root_install(dir.path(), "0.1.3");
@@ -2622,12 +2613,7 @@ mod tests {
         // installation would quietly become unprovable and, on the pre-fix
         // detection, adoptable.
         //
-        // The bad key has to land *inside* the `[v1]` table. An earlier draft of
-        // this test put it above the header, which made it a root-level key the
-        // parser never looks at: the test passed against code that aborted the
-        // scan on the first bad entry. That is the blind-fixture shape this
-        // subsystem has now paid for five times, so the splice is explicit and
-        // the premise-negative in the closure record is the proof it lands.
+        // The bad key has to land *inside* the `[v1]` table.
         let dir = tempfile::tempdir().unwrap();
         let live = {
             let bin = dir.path().join("bin");
@@ -2694,7 +2680,7 @@ mod tests {
     // the assertions are about planning, ownership, and refusal. Those run
     // everywhere, truthfully.
     //
-    // Windows commit-path evidence therefore comes from C014's live
+    // Windows commit-path evidence therefore comes from the live
     // self-update rehearsal against a real published release, not from a
     // fixture that could not run.
     #[cfg(unix)]

@@ -631,10 +631,10 @@ mod tests {
     /// included, is unchanged — the bracket must survive into the parsed
     /// string, because it is what the canonical rewrite has to escape.
     ///
-    /// Ungated since C024: the Windows lane writes a `\`-spelled pattern into
+    /// Not platform-gated: the Windows lane writes a `\`-spelled pattern into
     /// TOML for exactly this reason, so this is no longer a Unix-only helper.
-    /// C021's lesson stands for helpers that are *still* single-platform — this
-    /// one has a caller on each side of the fence.
+    /// A helper that is still single-platform is a liability; this one has a
+    /// caller on each side of the fence.
     fn toml_string(value: &str) -> String {
         toml::Value::String(value.to_owned()).to_string()
     }
@@ -850,7 +850,7 @@ mod tests {
 
     // Every lane. The escaped spelling and the matching consequences of it are
     // pure string work, so they are asserted where they can be asserted rather
-    // than only on the one platform whose canonical spelling motivated C024.
+    // than only on the one platform whose canonical spelling prompted it.
     // What this cannot cover is `fs::canonicalize`'s own answer on Windows,
     // which is what the lane test below exists for.
     #[test]
@@ -903,11 +903,7 @@ mod tests {
             );
         }
 
-        // The premise of everything above, asserted rather than assumed: the
-        // spelling that C024 shipped — the canonical name spliced in with its
-        // brackets live — misses the tree the user named and prunes two they
-        // never wrote down. If this ever stopped being true the assertions
-        // above would be decoration.
+        // The premise of everything above is asserted rather than assumed.
         let unescaped = format!("{}/real[abc]/*", glob_spelling(&base));
         let unescaped = globset::Glob::new(&unescaped).unwrap().compile_matcher();
         assert!(
@@ -1029,7 +1025,7 @@ mod tests {
         );
     }
 
-    // Windows. The end-to-end lane C024 asked for: a real canonical spelling
+    // Windows. The end-to-end lane that was asked for: a real canonical spelling
     // from `fs::canonicalize`, a real bracket in a real file name, and the
     // production path from a `config.toml` to a compiled matcher.
     //
@@ -1039,7 +1035,7 @@ mod tests {
     // elevation, which a hosted runner does not grant, so `mklink /J` is the
     // alias that can actually be made there. The junction fails loudly if it
     // cannot be made, because a fixture that quietly did not run is the exact
-    // shape C009/C011/C012 were about.
+    // shape this repository has been bitten by before.
     #[cfg(windows)]
     #[test]
     fn a_bracketed_canonical_spelling_is_matched_literally_on_windows() {
@@ -1118,7 +1114,7 @@ mod tests {
             );
         }
 
-        // The premise again, on this platform: the spelling C024 shipped misses
+        // The premise again, on this platform: the shipped spelling misses
         // the tree the user named and matches a sibling they never wrote down.
         let unescaped = format!("{}/real[abc]/*", glob_spelling(&base));
         let unescaped = globset::Glob::new(&unescaped).unwrap().compile_matcher();
@@ -1128,7 +1124,7 @@ mod tests {
 
     #[test]
     fn windows_drive_roots_are_recognised_as_absolute_prefixes() {
-        // L-13: `C:\` trims to `C:`, which `Path::is_absolute` reports as
+        // `C:\` trims to `C:`, which `Path::is_absolute` reports as
         // drive-relative. The canonicalizer must still treat it as a root
         // (already canonical, kept as-is) rather than refusing the rewrite on
         // exactly the platform it matters for. Portable: pure string logic.

@@ -19,7 +19,7 @@ distinction matters.
 - **What it is:** a Cargo subcommand (`cargo cleanme`) that finds inactive Cargo
   build artifacts on a machine and either reports or safely reclaims them.
 - **Shape:** one binary (`src/main.rs`) over one library (`src/lib.rs`) of 16
-  modules, 18 source files, 46,596 lines in `src/` (20,962 of them outside
+  modules, 18 source files, 46,588 lines in `src/` (20,962 of them outside
   every `#[cfg(test)]` scope), no async runtime of its own, and exactly one
   binary dependency that matters for safety (`cargo metadata`).
 - **Version:** 0.2.15 (published; latest published tag `v0.2.15`) ·
@@ -119,11 +119,11 @@ property C045 established — or editing the generated text per shell.
 |---|---|---|
 | Source files | 18 | `src/` |
 | Library modules | 16 | `src/lib.rs` |
-| Total lines in `src/` | 46,269 | `wc -l src/*.rs` |
-| Production lines | 20,689 | total minus every `#[cfg(test)]` scope |
-| Inline `#[test]` functions | 625 | `#[test]` attributes in `src/` |
+| Total lines in `src/` | 46,588 | `wc -l src/*.rs` |
+| Production lines | 20,970 | total minus every `#[cfg(test)]` scope |
+| Inline `#[test]` functions | 627 | `#[test]` attributes in `src/` |
 | Integration test files | 2 | `tests/cli_contract.rs`, `tests/end_to_end.rs` |
-| Contract-checker scripts | 17 | `scripts/` — the set is machine-gated, see §9 |
+| Contract-checker scripts | 20 | `scripts/` — the set is machine-gated, see §9 |
 | GitHub workflows | 6 | `.github/workflows/` |
 | Async runtime | none | the crate never awaits |
 
@@ -151,19 +151,19 @@ the file itself; the integration suites in `tests/` are counted separately in
 
 | Module | total | prod | tests | Module | total | prod | tests |
 |---|---:|---:|---:|---|---:|---:|---:|
-| `cleanup.rs` | 14138 | 5442 | 154 | `output.rs` | 1129 | 556 | 22 
-| `workspace.rs` | 7716 | 2734 | 93 | `progress.rs` | 1020 | 560 | 16 
-| `update.rs` | 3342 | 1499 | 54 | `report.rs` | 395 | 190 | 11 
-| `discovery.rs` | 2754 | 1142 | 43 | `traverse.rs` | 1334 | 984 | 12 
+| `cleanup.rs` | 14258 | 5515 | 154 | `output.rs` | 1129 | 556 | 22 
+| `workspace.rs` | 7712 | 2734 | 93 | `progress.rs` | 1020 | 560 | 16 
+| `update.rs` | 3325 | 1496 | 54 | `report.rs` | 395 | 190 | 11 
+| `discovery.rs` | 2756 | 1144 | 43 | `traverse.rs` | 1334 | 984 | 12 
 | `interactive.rs` | 3610 | 1818 | 76 | `domain.rs` | 513 | 484 | 1 
-| `config.rs` | 1547 | 616 | 21 | `editor.rs` | 292 | 160 | 5 
-| `main.rs` | 2554 | 2020 | 12 | `error.rs` | 16 | 16 | 0 
-| `cli.rs` | 2885 | 991 | 61 | `lib.rs` | 16 | 16 | 0 
+| `config.rs` | 1543 | 616 | 21 | `editor.rs` | 291 | 159 | 5 
+| `main.rs` | 2612 | 2104 | 12 | `error.rs` | 17 | 17 | 0 
+| `cli.rs` | 2812 | 964 | 61 | `lib.rs` | 16 | 16 | 0 
 | `policy.rs` | 1673 | 825 | 26 | | | | 
-| `discovery_state.rs` | 1335 | 636 | 18 | | | | 
+| `discovery_state.rs` | 1572 | 794 | 20 | | | | 
 
 Two observations a reader should carry forward. **Coverage is concentrated**:
-`cleanup.rs` and `workspace.rs` alone hold 247 of the 625 inline tests, and
+`cleanup.rs` and `workspace.rs` alone hold 247 of the 627 inline tests, and
 `main.rs` — where the two pipelines are stitched together — is where the
 orchestration decisions live. And **the biggest files are the biggest risk**:
 `cleanup.rs` is where bytes get deleted.
@@ -758,11 +758,11 @@ things a reviewer should check first in any change.
 
 | Surface | What it is | Deep dive |
 |---|---|---|
-| `tests/cli_contract.rs` | 83 contract tests over the CLI surface, exit codes, and reason codes. | [14 — Testing](14-testing-and-verification.md) |
+| `tests/cli_contract.rs` | 81 contract tests over the CLI surface, exit codes, and reason codes. | [14 — Testing](14-testing-and-verification.md) |
 | `tests/end_to_end.rs` | 4 end-to-end tests over a real fixture. | [14 — Testing](14-testing-and-verification.md) |
 | `tests/common/` | The shared fixture harness. | [14 — Testing](14-testing-and-verification.md) |
-| `src/**/*.rs` inline tests | 625 `#[test]` functions, concentrated in `cleanup.rs` (154) and `workspace.rs` (93). | [14 — Testing](14-testing-and-verification.md) |
-| `scripts/` (17) | The contract-checker set: release contract, release identity, staged-release validation, installer contract, doc citations, fixture portability, selector qualification, post-release smoke contract, and the release/benchmark tooling. The exact set is machine-gated — a new checker cannot ship undocumented. | [14 — Testing](14-testing-and-verification.md) §5 |
+| `src/**/*.rs` inline tests | 627 `#[test]` functions, concentrated in `cleanup.rs` (154) and `workspace.rs` (93). | [14 — Testing](14-testing-and-verification.md) |
+| `scripts/` (20) | The contract-checker set: release contract, release identity, staged-release validation, installer contract, doc citations, fixture portability, selector qualification, post-release smoke contract, and the release/benchmark tooling. The exact set is machine-gated — a new checker cannot ship undocumented. | [14 — Testing](14-testing-and-verification.md) §5 |
 | `.github/workflows/` (6) | `ci.yml`, `post-release-smoke.yml`, `qualify-cargo-selectors.yml`, `release-binaries.yml`, `release-drift.yml`, `validate-staged-release.yml`. | [15 — Distribution](15-distribution-and-release.md) |
 | `packaging/` | `install.sh` and `install.ps1` plus their qualification harness. | [15 — Distribution](15-distribution-and-release.md) |
 | `release/eggpack/` | `distribution.toml` is the authority for the release target matrix. | [15 — Distribution](15-distribution-and-release.md) |
@@ -801,7 +801,7 @@ C018/C019/C021-C025 are now closed). Their findings were real when recorded and
 each is now closed by shipped code; the deep dives that carry them were updated in
 the same pass, so these rows point at completed work rather than at a plan.
 
-**One hundred and eleven** findings are recorded here. The count is re-derivable:
+**One hundred and twelve** findings are recorded here. The count is re-derivable:
 it is the number of numbered rows in the table below.
 
 | # | Finding | Status |
@@ -891,7 +891,7 @@ it is the number of numbered rows in the table below.
 | 83 | **`ResolvedRoot::error` was written and never read.** The field carries the reason a root did not resolve; the cleanup surface made its own `fs::canonicalize` call to learn the same thing, and nobody ever read the field the resolver had already filled in. | **Fixed.** The cleanup surface reads `ResolvedRoot::error` and phrases the refusal from it, so the field has one reader and the filesystem is asked once (see **92**). |
 | 84 | **`merge_walk_counters` merged two of the seven counters.** `directories_visited` and `directories_pruned` were merged; the five prune *reasons* (`platform_system_prunes`, `cargo_home_prunes`, `rustup_home_prunes`, `target_vcs_prunes`, `user_ignore_prunes`) were dropped, so the report said how much was skipped but not why. | **Fixed.** All seven counters merge. `manifests_found` is still deliberately not merged: it counts the manifests the run knows about, and a re-walk rediscovers the same ones. |
 | 85 | **The source-tree-set optimisation landed in one call site only.** `workspace.rs` computed the conventional source directories once per scan; `cleanup.rs` rebuilt the set for every covering root of every unit, in the final ownership proof. | **Fixed.** The set is computed once per unit from the fresh universe and passed in, the way the scan path already did it. `inside_source_tree` — the form that rebuilt the set on every call — is gone; the two functions it wrapped are now the API. |
-| 86 | **The environment lock covered the writers and not the readers.** `progress::test_env::EnvRestore` serialised the *writers*; every `std::env::var` reader — `CARGO_HOME`, `VISUAL`, `EDITOR`, `TERM` — was outside the lock, and `setenv`/`getenv` are not safe against each other. `std::env::set_var` is `unsafe` for exactly this reason. | **Fixed.** The three environment-mutating tests now mutate in a **child process** — the repository's own `M017_ENV_PROBE_ARMED` pattern — so the parent's environment is never rewritten and no reader can race. The guard's lock is gone with it. |
+| 86 | **The environment lock covered the writers and not the readers.** `progress::test_env::EnvRestore` serialised the *writers*; every `std::env::var` reader — `CARGO_HOME`, `VISUAL`, `EDITOR`, `TERM` — was outside the lock, and `setenv`/`getenv` are not safe against each other. `std::env::set_var` is `unsafe` for exactly this reason. | **Fixed.** The three environment-mutating tests now mutate in a **child process** — the repository's own `CLEANME_ENV_PROBE_ARMED` pattern — so the parent's environment is never rewritten and no reader can race. The guard's lock is gone with it. |
 | 87 | **`escape_path_text`'s doc claimed every human surface routes path text through it, and two did not.** The binary's stderr surfaces and `policy.rs`'s example rendering each had their own filter, and the binary's was a *different* filter: it dropped control characters rather than escaping them, so the two surfaces rendered the same path differently. | **Fixed.** The escaper is public, and every human surface — the report, the selection TUI, the binary's stderr, and the policy diagnostics — routes through it. The bound is applied to the *escaped* text, so a path of control characters cannot push the visible text past it by rendering shorter than it is. |
 | 88 | **`is_filesystem_root("")` was true.** The predicate asked only whether the path had a parent, and the empty path has none, so an empty path was refused as a filesystem root. | **Fixed.** The empty path is not a root. The refusal still names a real filesystem root. |
 | 89 | **`duplicate_dry_run` said "the two values are ambiguous" about a boolean flag.** `--dry-run` carries no value: both levels mean the same thing, and the refusal is about the invocation, not the value. The message pointed the operator at a conflict that does not exist. | **Fixed.** The message names the conflict that does exist: the flag was given at two levels, and belongs at one. The value-carrying `duplicate_override` keeps its wording, because there the ambiguity is real. |
@@ -917,6 +917,7 @@ it is the number of numbered rows in the table below.
 | 109 | **Three cases asserted a path spelling that only holds on Linux.** The product reports a root by its *canonical* spelling — the deepest existing ancestor canonicalised and the rest re-appended — but three cases compared that against the caller's own spelling. Where the temporary directory does not resolve to itself, the two differ and the case fails for a reason it does not name: macOS's `/var` is a symlink to `/private/var`, and Windows canonicalises to a `\\?\` verbatim path. A fourth case wrote a literal `my-app/target` where the renderer joins with the platform's separator. | **Fixed.** Each compares against the same resolution the product uses, or builds the expected spelling the way the renderer builds it. The defect was found by the hosted macOS and Windows lanes of the 0.2.11 release candidate, and it is reproduced on Linux by pointing `TMPDIR` at a symlink: the four cases fail without the fix and pass with it, and the whole suite is green under that `TMPDIR`. |
 | 110 | **The hosted lanes never reached the integration suites.** The library's own failures abort `cargo test --all-targets`, so the two failing cases in the library meant the contract suite and the end-to-end suite never ran on macOS or Windows at all — and two further cases in the contract suite were waiting behind them with the same defect. | **Fixed.** The four cases are fixed and the whole suite is green under a symlinked `TMPDIR`, which is the condition that reproduces macOS. The lesson is recorded rather than fixed: a lane that fails early reports only the first failure, so a green lane is the only evidence that the later targets ran. |
 | 111 | **The generated-artifact gate compared bytes exactly, and the hosted Windows lane checks out with CRLF.** The renderer emits LF and git stores LF, but a checkout with `core.autocrlf=true` — which the Windows runner has — puts CRLF in the working tree, so the comparison reported **all thirteen** artifacts as stale, and only there. The `generated-docs` CI job runs on Ubuntu, and the xtask test that mirrors the check runs on every lane, so the gate was green where it was run and red where it was not. | **Fixed.** The comparison is made over the normalised text, so it still fails when the clap model changed and the artifact was not regenerated — which is what it is for — and no longer fails because of the checkout's line endings. The write path deliberately does not normalise, so a CRLF artifact is rewritten as LF rather than kept. A `.gitattributes` (`* text=auto eol=lf`) fixes the root cause as well. The defect is reproduced on Linux by cloning with `core.autocrlf=true`: the check fails against the old comparison and passes against the new one. |
+| 112 | **A proof failure's machine reason code could be derived from the English of its own message.** `cleanup::ProofFailure` carries a `CleanupReasonCode` that a consumer branches on, and a `detail` that is prose. The crate has a public `impl From<String> for ProofFailure` that runs the detail through `proof_skip_code`, which matches substrings such as "became active", "marker" or "vanished" and returns a reason code. Every production site constructs `ProofFailure::new` with an explicit code, so the fallback has **no in-tree caller** and the hazard is latent rather than live. The path itself, however, is reachable: a contributor who writes `Err("ownership could not be re-proven".into())` inside a proof gate gets a reason code derived from the message, and a later edit to that message silently reclassifies the failure. | **Recorded and gated by [C052](../plans/implementation/code-quality/c052-proof-reason-code-out-of-prose.md).** The public impls are kept, because removing a published `impl` is a semver decision, and they are recorded in [§10.1](#101-dead-public-api-recorded-not-removed) rather than removed. `scripts/check-proof-reason-codes.py` fails the build when a `ProofFailure` is built from prose: the prose classifier must have exactly one production caller (the `impl From<String> for ProofFailure`), the fallback must never be called explicitly, and no conversion may appear inside a function whose signature names `ProofFailure`. The four tests that assert the classifier's historical behaviour are unchanged, and no reason code changes. |
 ### 10.1 Dead public API, recorded not removed
 
 `cargo_cleanme` is published on crates.io, so dropping `pub` is a semver-visible
@@ -930,6 +931,7 @@ change. These items have no production callers and are kept deliberately:
 | `cli::Cli::scan_root` | Test-only; `main.rs` destructures `Command::Scan` directly. |
 | `traverse::source_activity` | Test-only; production uses `workspace_member_activity`. |
 | `progress::set_determinate_total` | Zero call sites anywhere. It stores the total without zeroing `determinate_done`, unlike the private `apply_total` — the one path that can leave the displayed total and the done-count mismatched. M020 removed its `set_length` call, so the inconsistency is now state only. |
+| `cleanup::ProofFailure::from<String>` (and the `From<&str>` impl that delegates to it) | Zero in-tree callers. The impls derive a machine reason code by matching English substrings of the message, so a reason code can be reclassified by an edit to the prose. Every production site constructs `ProofFailure::new` with an explicit code. The impls are semver-visible, so they are kept rather than removed, and `scripts/check-proof-reason-codes.py` fails the build if a `ProofFailure` is ever constructed from a string. |
 
 ### 10.2 Corrections verification made to the original findings
 
@@ -960,11 +962,11 @@ each. As of this pass `plans/` contains:
 
 | Artifact | Count | Notes |
 |---|---:|---|
-| ADRs | 9 | 001, 002, 003, 004 (with an amendment), 006, 007, 008 and 009 are accepted; **005 is proposed, not accepted** |
+| ADRs | 10 | 001, 002, 003, 004 (with an amendment), 006, 007, 008, 009 and 010 are accepted; **005 is proposed, not accepted** |
 | Numbered milestone plans | 29 | `001`…`013` across the two subsystems |
-| `M`-prefixed milestone plans | 7 | M014–M020 |
-| Corrective plans | 45 | C001–C046, less **C035 — which is absent on purpose**: it is superseded and must not be merged; it stays as the record of the rejected mechanism. |
-| Closure records | 82 | one `*-status.md` per plan in `plans/closure/`, plus the seven `r0NN` release receipts; five plans have no record yet (C010, C033, C034, C036, C041) |
+| `M`-prefixed milestone plans | 9 | M014–M022 |
+| Corrective plans | 51 | C001–C052, less **C035 — which is absent on purpose**: it is superseded and must not be merged; it stays as the record of the rejected mechanism. |
+| Closure records | 89 | one `*-status.md` per plan in `plans/closure/`, plus the eleven `r0NN` release receipts; ten plans have no record yet (C010, C033, C034, C036, C041, C048, C049, C050, C051, C052) |
 
 The load-bearing decisions are:
 

@@ -133,6 +133,18 @@ echo "release-check: architecture citations resolve"
 python3 scripts/check-doc-citations.py --self-test
 python3 scripts/check-doc-citations.py
 
+echo "release-check: source comments name no planning identifier"
+python3 scripts/check-source-comments.py --self-test
+python3 scripts/check-source-comments.py
+
+echo "release-check: proof failures carry explicit reason codes"
+python3 scripts/check-proof-reason-codes.py --self-test
+python3 scripts/check-proof-reason-codes.py
+
+echo "release-check: published counts match the tree"
+python3 scripts/check-published-counts.py --self-test
+python3 scripts/check-published-counts.py
+
 echo "release-check: release candidate smoke validator"
 python3 scripts/smoke-release-candidate.py target/debug/cargo-cleanme
 

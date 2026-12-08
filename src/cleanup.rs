@@ -1,7 +1,7 @@
-//! Authorized redirected cleanup and full simulation mode (M005B).
+//! Authorized redirected cleanup and full simulation mode.
 //!
 //! Cleanup is workspace-scoped and Cargo-mediated. The destructive unit is one
-//! workspace CleanupUnit (C003): one resolved workspace, its complete resolved
+//! workspace CleanupUnit: one resolved workspace, its complete resolved
 //! `OutputSet`, and every PhysicalOutputGroup that the single `cargo clean`
 //! invocation can affect. A unit is authorized only when *all* of those groups
 //! are artifact directories (`PrivateBounded`, idle `Shared`, or idle
@@ -9,7 +9,7 @@
 //! and stable under final revalidation. `Uncertain` output — a source tree,
 //! a symlink, or a path that could not be identified — is never cleaned. One
 //! active owner protects a shared directory. A private target group can never
-//! carry an uncertain sibling into the same invocation. `--dryrun` runs the
+//! carry an uncertain sibling into the same invocation. `--dry-run` runs the
 //! full decision path but invokes no `cargo clean` command.
 
 use crate::{
@@ -68,17 +68,17 @@ impl CleanMode {
 /// a co-owner and relabel the directory private.
 ///
 /// The alternative — narrowing *discovery* to the anchor — was measured and
-/// rejected (ADR 006): narrowing discovery hides out-of-scope claimants and
+/// rejected: narrowing discovery hides out-of-scope claimants and
 /// silently upgrades `shared` bytes to `private`, the only class that authorizes
 /// deletion.
 ///
-/// **M018 — the one exception, and why it is not one.** `ExcludeRoots` states
+/// **the one exception, and why it is not one.** `ExcludeRoots` states
 /// a *proof* fact rather than narrowing an operator's choice: that root's own
 /// traversal did not complete, so nothing inside it is proof-bearing. It
 /// therefore also places that root outside the **proof boundary** — the Full
-/// cleanup's boundary is the *proven* learned root (ADR 008 §5), and an
+/// cleanup's boundary is the *proven* learned root, and an
 /// unprovable participant inside an unproven root is reported rather than
-/// blocking the whole scope. That is not the ADR 006 shortcut, because the
+/// blocking the whole scope. That is not the shortcut, because the
 /// excluded root's manifests are still discovered, resolved and classified:
 /// the universe does not narrow, so a shared output between a proven root and
 /// an unproven one stays `Shared`. The residual it
@@ -90,7 +90,7 @@ pub enum CleanupSelection {
     All,
     /// `cargo cleanme --full`. Every resolved unit is a candidate, and a
     /// blocking unknown is attributed to the learned roots that contain
-    /// it (C047). Explicit `ROOT` stays [`Self::All`].
+    /// it. Explicit `ROOT` stays [`Self::All`].
     PerLearnedRoot,
     /// An **unresolved** anchor on the process working directory.
     ///
@@ -109,7 +109,7 @@ pub enum CleanupSelection {
     /// Every unit the inner selection admits, **except** those under (or
     /// equal to) these roots.
     ///
-    /// M018: the Full cleanup's proof boundary is the learned root. A learned
+    /// The Full cleanup's proof boundary is the learned root. A learned
     /// root whose own traversal did not complete cannot authorize cleanup for
     /// the workspaces under it, so those workspaces are removed from the
     /// *candidate* set — never from the discovery set. They are still
@@ -125,7 +125,7 @@ pub enum CleanupSelection {
     /// It also places the excluded roots outside the **proof boundary** — the
     /// one place a selection may do that, and the reason is stated in the
     /// type's documentation: the excluded root states a proof fact, and
-    /// ADR 008 §5 makes the Full cleanup's boundary the *proven* learned
+    /// The Full cleanup's boundary is the *proven* learned
     /// root.
     ExcludeRoots {
         /// The selection this exclusion narrows.
@@ -161,7 +161,7 @@ impl CleanupSelection {
                     || anchor.starts_with(workspace_root)
             }
             Self::Roots(roots) => roots.iter().any(|root| root == workspace_root),
-            // M018: the inner selection still decides, and the unproven
+            // The inner selection still decides, and the unproven
             // root's own subtree is removed from the candidate set. The
             // comparison is canonical on both sides so a symlinked prefix
             // (macOS `/var` vs `/private/var`) cannot fail open and leave an
@@ -192,7 +192,7 @@ impl CleanupSelection {
                 })?;
                 Ok(Self::Ancestry(cwd))
             }
-            // M018: the inner selection is the one that can be unresolved.
+            // The inner selection is the one that can be unresolved.
             Self::ExcludeRoots { inner, roots } => Ok(Self::ExcludeRoots {
                 inner: Box::new(inner.resolved()?),
                 roots: roots.clone(),
@@ -203,7 +203,7 @@ impl CleanupSelection {
 
     /// Narrow this selection by removing the units under these roots.
     ///
-    /// M018: the coverage exclusion is a filter *on top of* the declared
+    /// The coverage exclusion is a filter *on top of* the declared
     /// selection, so it can only ever remove candidates. It composes with
     /// every shape, including an already-narrowed one, and it never changes
     /// the proof boundary.
@@ -253,7 +253,7 @@ impl CleanupSelection {
     /// The typed reason this selection removed a unit, when the removal has a
     /// reason of its own.
     ///
-    /// `ExcludeRoots` (M018) removes a unit because its learned root's
+    /// `ExcludeRoots` removes a unit because its learned root's
     /// coverage could not be proven. That is a different fact from "outside
     /// the selection", and the report must not conflate them: one says "you
     /// did not ask for this", the other says "this could not be proven".
@@ -281,7 +281,7 @@ impl CleanupSelection {
     }
 
     /// Whether this selection states that a root's coverage could not be
-    /// proven — the M018 gate's per-root verdict.
+    /// proven — the gate's per-root verdict.
     ///
     /// A **traversal error** carries no path: the upstream walk's error event
     /// has no child path. It is therefore attributed to the root whose walk
@@ -289,11 +289,11 @@ impl CleanupSelection {
     /// was already **judged and disclosed**.
     ///
     /// It was, for a root the Full cleanup's gate skipped with a typed
-    /// reason: the uncertainty inside it is the residual ADR 008 §5 accepts
-    /// in exchange for the per-root rule. It was not, for any other root: a
+    /// reason: the uncertainty inside it is the residual the per-root rule
+    /// accepts. It was not, for any other root: a
     /// root that cannot be walked is indeterminate coverage for the scope
     /// that contains it, and the scope blocks — an unreadable automatic root
-    /// is not absence, and guessing would be the ADR 007 defect in the other
+    /// is not absence, and guessing would be the defect in the other
     /// direction.
     pub fn excludes_coverage_root(&self, root: &Path) -> bool {
         match self {
@@ -324,7 +324,7 @@ fn selection_is_per_learned_root(selection: &CleanupSelection) -> bool {
 }
 
 /// One finite output claim: the directories an unresolved workspace may
-/// have written. ADR 010. An unbounded claim is not this type.
+/// have written. An unbounded claim is not this type.
 struct FiniteClaim {
     workspace_root: PathBuf,
     directories: Vec<PathBuf>,
@@ -692,7 +692,7 @@ impl CleanOutcome {
 
 #[derive(Clone, Debug)]
 pub struct CleanResult {
-    /// Workspace identity: the CleanupUnit's workspace root (C003 §7.5).
+    /// Workspace identity: the CleanupUnit's workspace root.
     pub display_path: PathBuf,
     pub workspace_roots: Vec<PathBuf>,
     /// Complete deduplicated physical covering-root union the single Cargo
@@ -729,29 +729,28 @@ pub enum CleanupReasonCode {
     SkippedOwnershipUnproven,
     SkippedSafety,
     /// The workspace was discovered, resolved, sized and proven, but the
-    /// operator's selection removed it from the candidate set (M014: a
+    /// operator's selection removed it from the candidate set (a
     /// working-directory anchor, or an interactive selection).
     ///
     /// This is deliberately *not* an ownership or safety code: the unit was
     /// eligible and was left untouched on purpose. It exists so that a
     /// selection can never produce a silent no-op the way a configured
-    /// `scan.root` once made the `--known` spelling (M012A defect).
+    /// `scan.root` once made the `--known` spelling (defect).
     SkippedOutsideSelection,
     /// The unit's learned root could not be proven: that root's own traversal
     /// did not complete, so the ownership inside it could not be established
-    /// (M018).
     ///
     /// The unit was still discovered, resolved, sized and classified — it is
     /// excluded from the *candidate* set, never from the discovery set — so a
     /// shared output between a proven root and this one stays `Shared`.
     SkippedIncompleteCoverage,
     /// A Full-cleanup learned root contained a blocking unknown or a
-    /// discovery diagnostic (C047). The unit stayed in the discovery set
+    /// discovery diagnostic. The unit stayed in the discovery set
     /// and was not spawned. Distinct from [`Self::SkippedIncompleteCoverage`],
     /// which means the root's own traversal did not complete.
     SkippedRootBlocked,
     /// The unit's output intersects a directory an unresolved manifest may
-    /// have written (M022 / ADR 010). The unresolved manifest stays
+    /// have written. The unresolved manifest stays
     /// discovered and is not itself cleaned.
     SkippedOutputClaim,
     CargoFailed,
@@ -779,6 +778,10 @@ impl ProofFailure {
     /// this with an explicit code: deriving the code from the message text
     /// (`proof_skip_code`) lets any edit to the prose silently change the
     /// machine contract with no compiler error.
+    /// machine contract with no compiler error. The gate
+    /// `scripts/check-proof-reason-codes.py` fails the build if a proof
+    /// failure is ever constructed from a string.
+    /// machine contract with no compiler error.
     pub fn new(code: CleanupReasonCode, detail: impl Into<String>) -> Self {
         Self {
             code,
@@ -800,7 +803,7 @@ impl ProofFailure {
 
 impl From<String> for ProofFailure {
     // Legacy fallback retained for external callers. Production universe
-    // refresh (L-2) now constructs `ProofFailure::new` with an explicit code
+    // refresh now constructs `ProofFailure::new` with an explicit code
     // at each site, so no production path derives the code from prose.
     // Proof gates with a known site must use `ProofFailure::new` instead.
     fn from(detail: String) -> Self {
@@ -966,12 +969,12 @@ pub struct CleanReport {
     pub mode: CleanMode,
     pub counters: ScanCounters,
     /// Whole-scope safety block raised before sizing or per-unit proof.
-    /// ADR 007: the block is boundary-scoped — only in-boundary unprovables
+    /// The block is boundary-scoped — only in-boundary unprovables
     /// raise it. Out-of-boundary poison arrives as `out_of_scope`
     /// diagnostics and never blocks.
     pub scope_blocked: Option<ScopeBlock>,
     /// Structured participants retained for diagnostics and audit consumers.
-    /// ADR 007: boundary-relevant only; out-of-boundary unprovables travel
+    /// Boundary-relevant only; out-of-boundary unprovables travel
     /// in `diagnostics` with the `out_of_scope` category.
     pub unresolved_ownership: Vec<UnresolvedOwnershipParticipant>,
     /// Count of manifests that did not resolve outside the selected scope.
@@ -985,7 +988,7 @@ pub struct CleanReport {
     pub units_considered: usize,
     pub effective_policy: Option<CleanupPolicy>,
     pub selector: Option<CleanupSelector>,
-    /// Proven learned roots a Full cleanup blocked (C047). Not a JSON
+    /// Proven learned roots a Full cleanup blocked. Not a JSON
     /// field. The exit code and the log line read it; the envelope does not.
     pub roots_blocked: usize,
 }
@@ -1024,7 +1027,7 @@ pub struct CleanupPolicy {
 /// print it, and they used to disagree about the command they recommended:
 /// one said `cargo cleanme ROOT` and the other said `cargo cleanme clean
 /// ROOT`. The canonical bounded-root spelling is `cargo cleanme ROOT`; the
-/// `clean ROOT` form is accepted and **hidden** (ADR 008 §4), so a hint that
+/// `clean ROOT` form is accepted and **hidden**, so a hint that
 /// recommends the hidden spelling teaches an operator a command they cannot
 /// find in `--help`.
 const NESTED_WORKSPACE_HINT: &str = "a nested crate that believes it is in a workspace needs an \
@@ -1078,7 +1081,7 @@ fn append_unresolved_listing(out: &mut String, unresolved: &[UnresolvedOwnership
 impl CleanReport {
     /// The human cleanup report.
     ///
-    /// Two shapes (M020):
+    /// Two shapes:
     ///
     /// - **Quiet** — the default — names only what the run acted on: one line
     ///   per cleaned directory and one tally at the bottom. The workspaces the
@@ -1089,7 +1092,7 @@ impl CleanReport {
     ///   census, the ownership class, the per-unit detail, and the per-unit
     ///   reason.
     ///
-    /// Both shapes keep ADR 007's safety disclosures — the scope block, the
+    /// Both shapes keep safety disclosures — the scope block, the
     /// unresolved-participant listing, and the out-of-scope count. Those say
     /// *what the report means*, not how long it is, and dropping them would
     /// turn "boundary clean" into "system clean".
@@ -1112,8 +1115,8 @@ impl CleanReport {
     /// Returns `true` when the caller must stop there: a blocked scope with no
     /// results has nothing to report beyond the block itself.
     fn append_disclosures(&self, out: &mut String, list_passengers: bool) -> bool {
-        // ADR 007: poison outside the selected scope never blocks, but
-        // silence about it would recreate the M012A defect in a new place —
+        // Poison outside the selected scope never blocks, but
+        // silence about it would recreate the defect in a new place —
         // "boundary clean" must not read as "system clean". Renders on both
         // the blocked and the clean path.
         if self.out_of_scope_unresolved > 0 {
@@ -1140,7 +1143,7 @@ impl CleanReport {
             }
             return self.results.is_empty();
         } else if list_passengers && !self.unresolved_ownership.is_empty() {
-            // ADR 007: reported-but-never-blocking participants stay named on
+            // Reported-but-never-blocking participants stay named on
             // the verbose surface. The quiet surface does not list them.
             out.push_str("  reported unprovable participant(s), not blocking:\n");
             append_unresolved_listing(out, &self.unresolved_ownership);
@@ -1349,7 +1352,7 @@ impl CleanReport {
         let mut after = 0u64;
         let mut delta = 0u64;
         // Deterministic size-descending with stable path tie-break; the final
-        // report lists every workspace CleanupUnit (C003 §7.5).
+        // report lists every workspace CleanupUnit.
         let mut ordered: Vec<&CleanResult> = self.results.iter().collect();
         ordered.sort_by(|a, b| {
             b.before_bytes
@@ -1394,7 +1397,7 @@ impl CleanReport {
                 options.path(&r.display_path),
                 r.ownership.label(),
             ));
-            // C003 §7.5: one row per workspace CleanupUnit; every physical
+            // One row per workspace CleanupUnit; every physical
             // output root the single Cargo invocation affects stays visible.
             if r.output_roots.len() > 1 {
                 out.push_str(&format!(
@@ -1540,7 +1543,7 @@ fn output_text(output: &ProcessOutput) -> String {
 
 /// Check whether a physical group is authorized for destructive cleanup.
 ///
-/// Rules (ADR 001 + C002 §7.1):
+/// Rules:
 /// - `PrivateBounded`, `Shared`, and `ExternalUnproven` are artifact classes.
 ///   `Uncertain` never proceeds. An allow-list entry cannot turn `Uncertain`
 ///   into an artifact class.
@@ -1552,7 +1555,7 @@ fn output_text(output: &ProcessOutput) -> String {
 /// - Symlink authorization roots are invalid.
 /// - Authorization does not imply ownership; it only lifts the location
 ///   boundary for already-private groups.
-/// - Empty allowed list preserves M004-style containment.
+/// - Empty allowed list preserves containment.
 /// - `cleanup.allowed_output_roots` is authorization only; it MUST NOT
 ///   convert `ExternalUnproven` into a private group.
 pub fn is_authorized(
@@ -1571,7 +1574,7 @@ pub fn is_authorized(
 ///
 /// Same rules as [`is_authorized`], but expressed over the ownership class and
 /// covering roots so a workspace CleanupUnit can gate every affected group
-/// independently (C003 §7.2).
+/// independently.
 ///
 /// Precondition: `covering`, `clean_root`, and `allowed_roots` entries are
 /// canonicalized (no `..`, no symlinked prefixes). `Path::starts_with` is
@@ -1779,7 +1782,7 @@ fn resolve_authorization_roots(
 
 /// Skip detail for non-private ownership classes.
 ///
-/// States both facts required by C002 §7.1: external output ownership is
+/// States both facts required by external output ownership is
 /// unproven and configured authorization does not establish exclusivity.
 pub fn ownership_skip_detail(ownership: OutputOwnershipClass) -> String {
     match ownership {
@@ -1831,7 +1834,7 @@ impl BlockReason {
     }
 }
 
-/// First blocking reason for a whole CleanupUnit, or `Ok(())` (C003 §7.2).
+/// First blocking reason for a whole CleanupUnit, or `Ok(())`.
 ///
 /// A workspace is destructively cleanable only if *every* physical output
 /// group the Cargo invocation can affect is an idle artifact directory:
@@ -2086,7 +2089,7 @@ struct ResolvedUniverse {
     cleanup_phase: ScanPhase,
     counters: ScanCounters,
     diagnostics: Vec<ScanDiagnostic>,
-    /// Discovery-phase diagnostics inside the proof boundary (ADR 007).
+    /// Discovery-phase diagnostics inside the proof boundary.
     /// Pathless diagnostics count as inside (fail-closed: unattributable
     /// incompleteness blocks). Only this count can raise a block.
     boundary_discovery_diagnostics: usize,
@@ -2098,7 +2101,7 @@ struct ResolvedUniverse {
     units: Vec<workspace::CleanupUnit>,
     unselected: Vec<workspace::CleanupUnit>,
     unresolved_ownership: Vec<UnresolvedOwnershipParticipant>,
-    /// In-boundary unbounded claims (ADR 007, narrowed by ADR 010). Finite
+    /// In-boundary unbounded claims. Finite
     /// claims do not increment this. `unresolved_ownership` still lists
     /// every in-boundary participant, finite claims included.
     blocking_unresolved: usize,
@@ -2131,7 +2134,7 @@ fn discover_and_resolve_universe(
 ) -> Result<ResolvedUniverse, AppError> {
     // Validate every root before doing anything observable: an invalid
     // invocation must not spawn a process, and the runtime capability verdict
-    // must not be able to mask a malformed root (M10).
+    // must not be able to mask a malformed root.
     for root in roots {
         validate_cleanup_root(root)?;
     }
@@ -2156,13 +2159,13 @@ fn discover_and_resolve_universe(
     // Discovery (manifest-first, no Cargo yet).
     observer.phase(cleanup_phase);
     let discovery_start = std::time::Instant::now();
-    // M018: the walk is **per root**, so a traversal error can be attributed
+    // The walk is **per root**, so a traversal error can be attributed
     // to the root that produced it. A traversal error carries no path — the
     // upstream walk's error event has no child path — so the root is the only
     // attribution available, and the Full cleanup's proof boundary is the
     // learned root. One walk per root is also the question the per-root
     // verdict asks; a single walk over the whole root set could only answer
-    // "did *something* fail", which is the whole-system question ADR 008
+    // "did *something* fail", which is the whole-system question
     // withdrew.
     let mut manifests: Vec<PathBuf> = Vec::new();
     let mut diagnostics: Vec<ScanDiagnostic> = Vec::new();
@@ -2343,12 +2346,12 @@ pub fn clean_with_roots_policy_selector_guarded(
     let (unbounded_participants, finite_claims) = classify_output_claims(&blocking_participants);
     let mut root_blocks: Vec<LearnedRootBlock> = Vec::new();
 
-    // ADR 007: only in-boundary discovery uncertainty blocks. Out-of-scope
+    // Only in-boundary discovery uncertainty blocks. Out-of-scope
     // diagnostics stay visible in the diagnostics list; they never block.
     // Report the actual read-only resolution outcome instead of returning
     // misleading zero workspace/unit counts before Cargo was attempted.
     // A Full cleanup attributes a diagnostic to the learned root whose walk
-    // produced it (C047). Only a diagnostic that belongs to no root blocks
+    // produced it. Only a diagnostic that belongs to no root blocks
     // the run.
     if per_root {
         match attribute_learned_root_blocks(
@@ -2402,12 +2405,12 @@ pub fn clean_with_roots_policy_selector_guarded(
         return Ok(report);
     }
 
-    // ADR 007 edge: reported notes never block proceeding units — but a run
+    // Edge: reported notes never block proceeding units — but a run
     // that proves zero units against unproven participants proves nothing.
-    // Exiting 0 there would be the M012A silent no-op: no rows, no block, no
+    // Exiting 0 there would be the silent no-op: no rows, no block, no
     // failure, and an operator script reading "success". Fail closed with
     // the standard unproven-ownership block. Units merely unselected
-    // (outside the anchor) do not count: the M014 elsewhere case reports
+    // (outside the anchor) do not count: the elsewhere case reports
     // skipped rows and stays exit 0.
     if units.is_empty()
         && unselected.is_empty()
@@ -2429,7 +2432,7 @@ pub fn clean_with_roots_policy_selector_guarded(
         return Ok(report);
     }
 
-    // C047: a blocked learned root's units are reported and not spawned.
+    // A blocked learned root's units are reported and not spawned.
     // The other proven roots continue. If every candidate is removed, the
     // run is the existing scope block — exit 1, zero spawns, no rows.
     let mut units = units;
@@ -2490,13 +2493,13 @@ pub fn clean_with_roots_policy_selector_guarded(
     }
 
     // Cleanup phase is determinate only after complete ownership coverage is
-    // established (C004). Announce the CleanupUnit total through the observer.
+    // established. Announce the CleanupUnit total through the observer.
     observer.units_total(cleanup_phase, units.len() as u64);
 
     // Units removed by the operator's selection are reported, never dropped.
     // They were discovered, resolved, sized and classified exactly like the
     // candidates; they simply were not asked for. Silence here would be the
-    // M012A silent-no-op defect in a new place.
+    // Silent-no-op defect in a new place.
     //
     // One row per excluded unit, not one synthetic summary row: the report's
     // row identity is a workspace path, and the operator's next question after
@@ -2641,7 +2644,7 @@ pub fn clean_with_roots_policy_selector_guarded(
             continue;
         }
         if let Some(CleanupSelector::Package(spec)) = selector.as_ref() {
-            // L-1: fail closed on a desynced index instead of panicking.
+            // Fail closed on a desynced index instead of panicking.
             let Some(ws) = workspaces.get(unit.workspace_idx) else {
                 skipped(
                     &mut report,
@@ -2751,7 +2754,7 @@ pub fn clean_with_roots_policy_selector_guarded(
             observer.unit_completed(cleanup_phase);
             continue;
         }
-        // C028: late admission-premise recheck. The omitted roots were the
+        // Late admission-premise recheck. The omitted roots were the
         // boundary assumption of the ownership universe built above; if one
         // reappeared (or became unreadable), or an admitted root changed,
         // the proof would cover the wrong set. Block the pending and all
@@ -2771,7 +2774,7 @@ pub fn clean_with_roots_policy_selector_guarded(
             report.counters = counters.clone();
             return Ok(report);
         }
-        // C003 §7.3: single final CleanupUnit proof shared by
+        // Single final CleanupUnit proof shared by
         // Preview/Simulate/Execute, re-validated against the complete bounded
         // ownership universe. Simulate runs every non-mutating gate Execute
         // runs and only diverges by not spawning Cargo.
@@ -2779,7 +2782,7 @@ pub fn clean_with_roots_policy_selector_guarded(
         // on the first candidate that reaches the proof. Lazy so a run where
         // every unit is skipped by policy still spawns nothing.
         let hoisted = hoisted.get_or_insert_with(|| {
-            // ADR 007: the refresh re-applies the boundary rule against the
+            // The refresh re-applies the boundary rule against the
             // fresh workspaces. Scan-time out-of-boundary and passenger
             // unknowns stay tolerated; only a fresh in-boundary `MergeAll`
             // invalidates the run.
@@ -2793,7 +2796,7 @@ pub fn clean_with_roots_policy_selector_guarded(
                 recency_seconds,
             )
         });
-        // M-2: a universe that could not be re-proven invalidates every
+        // A universe that could not be re-proven invalidates every
         // candidate, like scan-time incompleteness (exit 1 via scope_blocked),
         // not N per-unit skips (exit 0). Per-candidate refresh failures below
         // stay per-unit skips.
@@ -2898,13 +2901,13 @@ pub fn clean_with_roots_policy_selector_guarded(
         // Simulate runs it too so simulation predicts the spawn path instead
         // of diverging from it.
         {
-            // M018: the re-discovery walks per root, for the same reason the
+            // The re-discovery walks per root, for the same reason the
             // initial discovery does — a traversal error carries no path, so
             // the root that produced it is the only attribution available.
             // A diagnostic inside the proof boundary blocks the remaining
             // scope; one outside it does not: that root was already skipped
             // and disclosed, and the uncertainty inside it is the residual
-            // ADR 008 §5 accepts in exchange for the per-root rule.
+            // Accepts in exchange for the per-root rule.
             let mut now: Vec<PathBuf> = Vec::new();
             let mut incomplete = false;
             for root in &roots {
@@ -2974,7 +2977,7 @@ pub fn clean_with_roots_policy_selector_guarded(
             report.counters = counters.clone();
             return Ok(report);
         }
-        // ADR 010: re-read the claim immediately before the spawn. A config
+        // Re-read the claim immediately before the spawn. A config
         // or environment change that the snapshot did not already catch
         // blocks every unit not yet spawned. An intersection holds this
         // unit and leaves the others to the same check.
@@ -3028,7 +3031,7 @@ pub fn clean_with_roots_policy_selector_guarded(
                 // Proof was generated immediately before spawn and is consumed
                 // here with no intervening mutation window beyond the spawn
                 // itself (fail-closed TOCTOU minimization, not elimination).
-                // C028: the premise is re-examined before *every* spawn, not
+                // The premise is re-examined before *every* spawn, not
                 // just before the first proof, so a root that reappears
                 // mid-run blocks the remaining candidates instead of letting
                 // them run against a stale boundary.
@@ -3052,7 +3055,7 @@ pub fn clean_with_roots_policy_selector_guarded(
                 // covering root in that window would redirect `cargo clean`
                 // outside the proven boundary, so re-prove here with the
                 // same gate and skip instead of spawning on any failure.
-                // M-4: `prove_covering_roots` maps unreadable roots to
+                // `prove_covering_roots` maps unreadable roots to
                 // `SkippedUncertain` (via `covering_inspect_failure`), not
                 // `Changed`, so the code still distinguishes the response.
                 if let Err(failure) = prove_covering_roots(&proof.covering) {
@@ -3060,7 +3063,7 @@ pub fn clean_with_roots_policy_selector_guarded(
                     observer.unit_completed(cleanup_phase);
                     continue;
                 }
-                // M-6: an invalid marker is part of the proof (step 11); re-prove
+                // An invalid marker is part of the proof (step 11); re-prove
                 // at the last moment so a marker replaced with a non-Cargo
                 // signature in the proof→spawn window skips instead of
                 // spawning. A marker that is simply absent does not skip:
@@ -3163,7 +3166,7 @@ pub fn clean_with_roots_policy_selector_guarded(
                         detail,
                     });
                 } else {
-                    // C003 §7.4: one post-clean measurement of the complete
+                    // One post-clean measurement of the complete
                     // deduplicated covering-root union these invocations could
                     // affect, compared against the same union before they ran.
                     match measure_union(&proof.covering) {
@@ -3326,7 +3329,7 @@ pub struct CandidateListing {
     /// A whole-scope block raised during resolution, if any.
     ///
     /// The interactive session must refuse to present a selection when this is
-    /// set. Offering rows from an unproven universe would be the ADR 006 shape
+    /// set. Offering rows from an unproven universe would be the shape
     /// in a new costume: the operator would be choosing from a list whose
     /// classification is exactly the thing that failed.
     pub scope_blocked: Option<ScopeBlock>,
@@ -3339,7 +3342,7 @@ pub struct CandidateListing {
 }
 
 /// Resolve the cleanup units a selection may choose from, without cleaning any
-/// of them (M014 work package D).
+/// of them (work package D).
 ///
 /// This runs the identical discovery and ownership-resolution pipeline the
 /// engine runs — [`discover_and_resolve_universe`] — so the offered rows are the
@@ -3347,7 +3350,7 @@ pub struct CandidateListing {
 ///
 /// It is **not** a promise about what the subsequent cleanup run will do. The
 /// engine re-discovers, re-resolves, and re-proves ownership per spawn against
-/// the complete universe (C003 §7.3, C006), and it applies policy gates this
+/// the complete universe, and it applies policy gates this
 /// listing does not model. Listing early is for the operator's benefit; it can
 /// never stand in for the final proof.
 pub fn list_cleanup_candidates(
@@ -3360,7 +3363,7 @@ pub fn list_cleanup_candidates(
 ) -> Result<CandidateListing, AppError> {
     let universe =
         discover_and_resolve_universe(roots, recency_seconds, mode, runner, observer, selection)?;
-    // ADR 007: the listing applies the identical boundary gates as the
+    // The listing applies the identical boundary gates as the
     // engine — candidates are the selected units, and the scope blocks only
     // on in-boundary poison. Out-of-scope poison never blocks the offer.
     // A Full cleanup offers only units outside a blocked learned root, so
@@ -3554,7 +3557,7 @@ fn proof_skip_code(detail: &str) -> CleanupReasonCode {
     }
 }
 
-/// Ownership class reported for a skipped CleanupUnit (C003 §7.2).
+/// Ownership class reported for a skipped CleanupUnit.
 ///
 /// The first non-private affected group decides how the skip is classified;
 /// otherwise the unit reports the strongest class it carries.
@@ -3576,9 +3579,9 @@ fn observe_unit_groups(observer: &dyn ProgressObserver, unit: &workspace::Cleanu
     }
 }
 
-/// ADR 007: the proof boundary is the selected scope, not the discovered
+/// The proof boundary is the selected scope, not the discovered
 /// universe. Discovery still covers everything (narrowing it would promote
-/// `Shared` to `PrivateBounded` per ADR 006), but only unprovable
+/// `Shared` to `PrivateBounded`), but only unprovable
 /// participants *inside* the boundary can block a dispatch.
 ///
 /// `All` selects everything (explicit roots and `--full` keep today's
@@ -3611,15 +3614,15 @@ fn boundary_admits(selection: &CleanupSelection, manifest: &Path) -> bool {
         CleanupSelection::WorkingDirectory => true,
         CleanupSelection::Ancestry(anchor) => under(manifest, anchor),
         CleanupSelection::Roots(roots) => roots.iter().any(|root| under(manifest, root)),
-        // M018: the excluded root is outside the proof boundary as well as
-        // out of the candidate set. ADR 008 §5 makes the Full cleanup's proof
+        // The excluded root is outside the proof boundary as well as
+        // out of the candidate set. The per-root rule makes the Full cleanup's proof
         // boundary the **proven** learned root: "It blocks each learned root
         // whose own traversal did not complete, and reports those roots with
         // a typed reason." The excluded root's uncertainty is therefore
-        // reported, not blocking — the treatment ADR 007 already gives every
+        // reported, not blocking — the treatment already gives every
         // out-of-boundary unprovable.
         //
-        // This is not the ADR 006 shortcut: the excluded root's manifests are
+        // This is not the shortcut: the excluded root's manifests are
         // still discovered, resolved and classified, so the universe does not
         // narrow and a shared output between a proven root and an unproven one
         // stays `Shared`. An idle shared directory is still cleanable. What the exclusion narrows
@@ -3710,7 +3713,7 @@ fn unresolved_may_be_active(
     }
 }
 
-/// Count of unresolved participants that block the boundary under ADR 007.
+/// Count of unresolved participants that block the boundary.
 /// Single predicate shared by the early return, the block sites, the
 /// listing, and the refresh, so the four cannot disagree about what blocks.
 fn unbounded_blocking_count(
@@ -3729,9 +3732,9 @@ fn unbounded_blocking_count(
 /// A diagnostic that carries a path is judged by that path. A diagnostic with
 /// **no path** — a traversal error — cannot be attributed to a subtree: the
 /// upstream walk's error event has no child path. It is attributed to the
-/// **root whose walk produced it**, which is why the walk is per root (M018).
+/// **root whose walk produced it**, which is why the walk is per root.
 /// A root outside the proof boundary does not block: its uncertainty was
-/// disclosed and that root was skipped, which is the per-root rule ADR 008 §5
+/// disclosed and that root was skipped, which is the per-root rule
 /// adopted in place of the withdrawn whole-system rule.
 ///
 /// A diagnostic that belongs to no root's walk cannot be attributed at all,
@@ -3765,19 +3768,19 @@ fn boundary_discovery_diagnostic_count(
 
 /// Resolve the cleanup candidate set for one scope: the bounded ownership
 /// universe (every resolved workspace) plus one CleanupUnit per workspace that
-/// has reportable affected output (C003 §7.1).
+/// has reportable affected output.
 ///
-/// C003: the destructive candidate is the workspace unit, not the physical
+/// The destructive candidate is the workspace unit, not the physical
 /// group; distinct target/build groups belong to one unit because one
 /// `cargo clean` invocation can affect both.
 struct CleanupScope {
     workspaces: Vec<ResolvedWorkspace>,
     units: Vec<workspace::CleanupUnit>,
     /// Units that were discovered, resolved, sized and proven, but removed from
-    /// the candidate set by the operator's selection (M014).
+    /// the candidate set by the operator's selection.
     ///
     /// They are reported with `SkippedOutsideSelection` rather than dropped:
-    /// a selection that silently discarded units would recreate the M012A
+    /// a selection that silently discarded units would recreate the
     /// silent-no-op defect, where a configured `scan.root` made the `--known`
     /// spelling report a successful run it never performed.
     unselected: Vec<workspace::CleanupUnit>,
@@ -3807,7 +3810,7 @@ fn resolve_cleanup_scope(
     let coverage_unresolved = coverage.unresolved;
     counters.unresolved_ownership = coverage_unresolved.len() as u64;
     let workspaces = coverage.workspaces;
-    // ADR 007: only in-boundary `MergeAll` participants block. Out-of-scope
+    // Only in-boundary `MergeAll` participants block. Out-of-scope
     // poison becomes `out_of_scope` informational diagnostics; in-boundary
     // passengers and scope notes are reported, never blocking. Grouping,
     // classification, and unit construction still run whole-universe over
@@ -3832,10 +3835,10 @@ fn resolve_cleanup_scope(
                 ),
             });
         }
-        // A finite claim does not stop unit construction (ADR 010). An
+        // A finite claim does not stop unit construction. An
         // unbounded claim still does, except on a Full cleanup, where the
         // block is per learned root and the other roots still need units
-        // (C047). Discovery and grouping stay whole either way.
+        // . Discovery and grouping stay whole either way.
         let (unbounded, _) = classify_output_claims(&blocking);
         if !unbounded.is_empty() && !selection_is_per_learned_root(selection) {
             unresolved = blocking.into_iter().chain(reported).collect();
@@ -3866,7 +3869,7 @@ fn resolve_cleanup_scope(
     let all_units = workspace::build_cleanup_units(&workspaces, &outcomes);
     // Selection happens HERE, after `build_groups` has classified ownership
     // across the complete resolved universe. Applying it any earlier — to the
-    // roots, or to discovery — would be the ADR 006 defect: an out-of-scope
+    // roots, or to discovery — would be the forbidden narrowing: an out-of-scope
     // workspace that shares an output root would become invisible, and its
     // bytes would be promoted from `Shared` to `PrivateBounded`.
     let mut units = Vec::with_capacity(all_units.len());
@@ -3905,7 +3908,7 @@ impl CargoRunner for WorkspaceCleanupAdapter<'_> {
 /// Validated pre-spawn CleanupUnit proof consumed immediately to build the
 /// Cargo command.
 ///
-/// C003 §7.3: the proof binds the complete frozen state of ONE workspace
+/// The proof binds the complete frozen state of ONE workspace
 /// CleanupUnit — canonical workspace root + root manifest, canonical member
 /// set, canonical target, canonical build/capability, the complete
 /// deduplicated physical covering-root union the invocation can affect,
@@ -4078,7 +4081,7 @@ fn collapse_roots(roots: Vec<PathBuf>) -> Result<Vec<PathBuf>, AppError> {
 ///
 /// A symlink or unresolvable root has no `physical_path`, so the complete
 /// physical graph cannot see it. Resolving the logical path keeps the
-/// cross-workspace overlap check in C003 §7.3 sound for those roots instead of
+/// cross-workspace overlap check sound for those roots instead of
 /// silently ignoring them; when nothing can be resolved, the logical path is
 /// compared lexically against canonical covering roots.
 fn provable_output_paths(root: &OutputRoot) -> Vec<PathBuf> {
@@ -4223,10 +4226,12 @@ impl ProofUniverse {
     }
     /// The refreshed universe, or the typed reason it could not be re-proven.
     ///
-    /// L-2: the error is constructed with `ProofFailure::new` at the failure
+    /// The error is constructed with `ProofFailure::new` at the failure
     /// site, never derived from message text via `proof_skip_code`, so prose
     /// edits cannot silently reclassify the machine contract. The legacy
-    /// `From<String>` fallback remains for external callers only.
+    /// `From<String>` fallback remains for external callers only, and
+    /// `scripts/check-proof-reason-codes.py` fails the build if a proof
+    /// failure is ever constructed from a string.
     fn get(&self) -> Result<&[ResolvedWorkspace], ProofFailure> {
         match (&self.fresh, &self.failure) {
             (Some(fresh), _) => Ok(fresh),
@@ -4249,13 +4254,13 @@ fn refresh_combined_universe(
     blocked_roots: &[PathBuf],
     recency_seconds: u64,
 ) -> Result<Vec<ResolvedWorkspace>, ProofFailure> {
-    // M018: the refresh walks per root, for the same reason the initial
+    // The refresh walks per root, for the same reason the initial
     // discovery does — a traversal error carries no path, so the root that
     // produced it is the only attribution available. The refresh applies the
     // same boundary rule: a diagnostic inside the proof boundary invalidates
     // the refresh, one outside it does not. That root was already skipped and
-    // disclosed, and the uncertainty inside it is the residual ADR 008 §5
-    // accepts in exchange for the per-root rule.
+    // disclosed, and the uncertainty inside it is the residual the per-root
+    // rule accepts.
     let mut manifests: Vec<PathBuf> = Vec::new();
     for root in roots {
         let policy = crate::domain::EffectiveScanPolicy {
@@ -4321,7 +4326,7 @@ fn refresh_combined_universe(
         .proof_cargo_locate_nanos
         .saturating_add(refreshed_counters.cargo_locate_nanos);
     if !coverage.unresolved.is_empty() {
-        // ADR 007: the refresh re-applies the boundary rule against the
+        // The refresh re-applies the boundary rule against the
         // fresh workspaces instead of carrying a scan-time tolerated list.
         // Out-of-boundary unknowns stay ignored; in-boundary passengers and
         // scope notes stay reported; only a fresh in-boundary `MergeAll`
@@ -4344,9 +4349,9 @@ fn refresh_combined_universe(
                     .any(|blocked| path_is_within(&participant.manifest, blocked))
             })
             .collect();
-        // A finite claim does not invalidate the refresh (ADR 010). An
+        // A finite claim does not invalidate the refresh. An
         // unbounded claim does, unless it sits in a learned root this run
-        // already blocked (C047) — that root's units are not spawned.
+        // already blocked — that root's units are not spawned.
         if !unbounded_outside_blocked.is_empty() {
             return Err(ProofFailure::new(
                 CleanupReasonCode::SkippedOwnershipUnproven,
@@ -4461,7 +4466,7 @@ fn refresh_proof_universe_with_limit(
 }
 
 /// Single final CleanupUnit proof shared by Preview/Simulate/Execute
-/// (C003 §7.2-7.3).
+/// .
 ///
 /// Runs every non-mutating pre-spawn gate Execute runs before the actual Cargo
 /// clean spawn, over the complete bounded ownership universe:
@@ -4708,7 +4713,7 @@ fn final_cleanup_proof_roots(
     let mut fresh_covering: Vec<PathBuf> = Vec::new();
     let mut proof_ownership = OutputOwnershipClass::PrivateBounded;
     for gi in &fresh_affected {
-        // L-1: fail closed on a desynced graph index instead of panicking.
+        // Fail closed on a desynced graph index instead of panicking.
         let Some(g) = fresh_groups.get(*gi) else {
             return Err(ProofFailure::new(
                 CleanupReasonCode::SkippedSafety,
@@ -5510,9 +5515,7 @@ fn measure_union(covering: &[PathBuf]) -> io::Result<u64> {
     Ok(total)
 }
 
-// Legacy compatibility: keep old single-target Ownership checks for reference?
-// M005B replaces them with workspace/output groups; direct deletion remains
-// prohibited (no `remove_dir_all` in production).
+// Direct deletion remains prohibited (no `remove_dir_all` in production).
 
 #[cfg(test)]
 mod tests {
@@ -5590,8 +5593,8 @@ mod tests {
         );
         // The hint recommends a command the operator can actually type. The
         // canonical bounded-root spelling is `cargo cleanme ROOT`; the
-        // `cargo cleanme clean ROOT` form is accepted and **hidden** (ADR
-        // 008 §4), so recommending it teaches a command `--help` never shows.
+        // `cargo cleanme clean ROOT` form is accepted and **hidden**, so
+        // recommending it teaches a command `--help` never shows.
         assert!(
             detail.contains("e.g. `cargo cleanme ROOT`"),
             "the hint must recommend the canonical spelling: {detail}"
@@ -5684,7 +5687,7 @@ mod tests {
 
     #[test]
     fn outside_selection_is_reported_rather_than_silently_dropped() {
-        // The M012A lesson: a selection that silently discarded units would be
+        // The lesson: a selection that silently discarded units would be
         // indistinguishable from "nothing was eligible". The typed code is the
         // only thing that separates the two for an operator reading JSON.
         assert_eq!(
@@ -6303,7 +6306,7 @@ mod tests {
     fn the_candidate_listing_is_the_engines_own_unit_set() {
         // The interactive list must offer exactly the units the engine would
         // act on. A parallel copy of the resolution pipeline would be a second
-        // ownership proof free to drift from the first — the ADR 006 failure
+        // ownership proof free to drift from the first — the forbidden shortcut
         // wearing a UI: a row could be offered that the engine refuses, or a
         // unit the engine would consider could be absent from the list the
         // operator chose from.
@@ -6371,7 +6374,7 @@ mod tests {
             .results
             .iter()
             // Selection-excluded rows are deliberately excluded from the
-            // engine's unit set: they are rows the M014 filter added, not
+            // engine's unit set: they are rows the selection filter added, not
             // units the pipeline found.
             .filter(|r| r.reason_code != CleanupReasonCode::SkippedOutsideSelection)
             .map(|r| {
@@ -6466,12 +6469,12 @@ mod tests {
         );
     }
 
-    /// M018: two learned roots — one fully readable, one whose coverage could
+    /// Two learned roots — one fully readable, one whose coverage could
     /// not be proven — whose workspaces **share one output root**.
     ///
     /// The shared output is the whole point. If the unproven root were dropped
     /// from *discovery* (the forbidden shortcut), the readable root's unit
-    /// would be classified `PrivateBounded` and cleaned. M018's exclusion
+    /// would be classified `PrivateBounded` and cleaned. The exclusion
     /// removes the unproven root from the *candidate* set only, so the shared
     /// classification survives and the bytes are not touched.
     fn coverage_gate_fixture() -> (TempDir, PathBuf, PathBuf, PathBuf) {
@@ -6517,7 +6520,7 @@ mod tests {
         (d, root, readable, unproven)
     }
 
-    /// M018: a fixture whose *unproven* root has a real unreadable region, so
+    /// A fixture whose *unproven* root has a real unreadable region, so
     /// the walk produces a real traversal error rather than a simulated one.
     ///
     /// The traversal error carries no path — the upstream walk's error event
@@ -6565,11 +6568,11 @@ mod tests {
         (d, readable, unproven)
     }
 
-    /// M018: an unproven root's unreadable region blocks **that root**, not
+    /// An unproven root's unreadable region blocks **that root**, not
     /// the whole scope.
     ///
-    /// This is ADR 008 §5's per-root rule, and it is the difference between
-    /// a usable Full cleanup and the whole-system refusal the ADR withdrew.
+    /// This is the per-root rule, and it is the difference between
+    /// a usable Full cleanup and the whole-system refusal that was withdrawn.
     /// The traversal error carries no path, so it is attributed to the root
     /// whose walk produced it; a root outside the proof boundary does not
     /// block.
@@ -6647,7 +6650,7 @@ mod tests {
         );
     }
 
-    /// M018: an unreadable region inside the **proof boundary** still blocks.
+    /// An unreadable region inside the **proof boundary** still blocks.
     ///
     /// The per-root attribution must not become a general relaxation: a root
     /// that is *not* excluded is inside the boundary, and its unreadable
@@ -6690,7 +6693,7 @@ mod tests {
         );
     }
 
-    /// M018: a unit under a root whose coverage could not be proven is
+    /// A unit under a root whose coverage could not be proven is
     /// removed from the candidate set with a typed reason of its own, and the
     /// reason names both the cause and what the operator can do.
     ///
@@ -6757,7 +6760,7 @@ mod tests {
         );
     }
 
-    /// M018: the shared-output hazard (the ADR 006 measurement).
+    /// The shared-output hazard (the measured case).
     ///
     /// A workspace in the readable root shares its output root with a
     /// workspace in the unproven root. The unproven root's workspace stays in
@@ -6820,7 +6823,7 @@ mod tests {
         );
     }
 
-    /// M018: the exclusion narrows a selection without ever widening it, and
+    /// The exclusion narrows a selection without ever widening it, and
     /// it composes with every declared shape.
     #[test]
     fn the_coverage_exclusion_removes_candidates_and_names_the_cause() {
@@ -6875,7 +6878,7 @@ mod tests {
         );
     }
 
-    /// M018: the fail-closed shape dispatches nothing.
+    /// The fail-closed shape dispatches nothing.
     ///
     /// A Full cleanup that proved nothing has no roots, and the engine
     /// refuses an empty scope outright — so there is no `cargo clean` to
@@ -6939,10 +6942,10 @@ mod tests {
         }
     }
 
-    /// ADR 007 edge: a refused root manifest names no owner (scope note),
+    /// Edge: a refused root manifest names no owner (scope note),
     /// so it never blocks *proceeding* units — but here there are no units
     /// at all. Offering nothing from an unproven universe without a block
-    /// would read as success (the M012A silent no-op), so the listing
+    /// would read as success (the silent no-op), so the listing
     /// refuses. The note stays named in `unresolved_ownership`.
     #[test]
     fn empty_proof_universe_blocks_listing() {
@@ -7062,7 +7065,7 @@ mod tests {
         );
     }
 
-    /// ADR 007: an in-boundary scope note never blocks. A nested manifest
+    /// An in-boundary scope note never blocks. A nested manifest
     /// Cargo cannot resolve inside an otherwise healthy workspace is
     /// reported, never blocking: the healthy unit proceeds in every mode.
     /// Fails against the old whole-scope rule, which blocked everything on
@@ -7260,9 +7263,9 @@ mod tests {
         );
     }
 
-    /// M015/F, environment: a build-dir move between discovery and spawn is
+    /// /F, environment: a build-dir move between discovery and spawn is
     /// caught by the full snapshot check and missed by a target-only naive
-    /// check. The detector — not the wiring, which is M016 — is proven here.
+    /// check. The detector, not the wiring, is proven here.
     #[test]
     fn build_dir_move_detected_by_full_env_check_but_missed_by_target_only_naive() {
         use std::ffi::OsString;
@@ -7301,7 +7304,7 @@ mod tests {
         );
     }
 
-    /// M015/F, TOCTOU predicate: growth and shrinkage both fail the
+    /// /F, TOCTOU predicate: growth and shrinkage both fail the
     /// stability check the H-2 gate runs, while the naive always-stable stub
     /// passes growth through. Fails if the wired check ever stops comparing.
     #[test]
@@ -7329,7 +7332,7 @@ mod tests {
         );
     }
 
-    /// M015/F, TOCTOU engine: a manifest planted by A's own cleanup (via the
+    /// /F, TOCTOU engine: a manifest planted by A's own cleanup (via the
     /// clean hook) is visible to B's H-2 rediscovery, which blocks the
     /// remaining scope instead of cleaning against a stale claimant set.
     /// Without the rediscovery, B would clean.
@@ -7541,7 +7544,7 @@ mod tests {
         assert_eq!(report.diagnostics, 1, "{report:?}");
     }
 
-    /// M017/ADR 007: an in-boundary scope note never blocked the boundary —
+    /// An in-boundary scope note never blocked the boundary —
     /// the defect fix. Two output-disjoint workspaces plus a refused orphan:
     /// both clean with real spawns, the note is reported in
     /// `unresolved_ownership`, and there is no block (exit 0). Fails against
@@ -7639,7 +7642,7 @@ mod tests {
         );
     }
 
-    /// M017 flagship: the codified defect. Poison outside the
+    /// Flagship: the codified defect. Poison outside the
     /// working-directory anchor must not block cleaning inside it.
     /// Discovery still sees the whole scope (grouping is combined), but the
     /// out-of-anchor orphan becomes an `out_of_scope` diagnostic, never a
@@ -7696,7 +7699,7 @@ mod tests {
         );
     }
 
-    /// M017: Simulate predicts the spawns without spawning; CargoPreview runs
+    /// Simulate predicts the spawns without spawning; CargoPreview runs
     /// Cargo's own dry-run per proven unit. Neither blocks on the note, with
     /// zero real cleans.
     #[test]
@@ -7732,7 +7735,7 @@ mod tests {
         }
     }
 
-    /// M017/ADR 007 passenger rule (carried forward from ADR 004): a refused
+    /// The passenger rule (carried forward): a refused
     /// orphan naming a resolved parent rides along without blocking. Both
     /// units proceed with real spawns; the passenger is named in
     /// `unresolved_participants`, never as a unit row.
@@ -7788,7 +7791,7 @@ mod tests {
         );
     }
 
-    /// M017 hostile twin: cross-root redirect through resolution. A shares
+    /// Hostile twin: cross-root redirect through resolution. A shares
     /// B's proven target, so both units skip as shared with zero spawns —
     /// and, with the in-boundary orphan a scope note, nothing blocks.
     /// A dispatch-everything naive would clean both sides of the shared
@@ -7975,7 +7978,7 @@ mod tests {
         );
     }
 
-    /// M017 hostile twin: nested-output prefix overlap skips at the unit gate
+    /// Hostile twin: nested-output prefix overlap skips at the unit gate
     /// with zero spawns — same shape as the redirect twin.
     #[test]
     fn nested_outputs_skip_at_unit_gate_with_zero_spawns() {
@@ -8017,11 +8020,11 @@ mod tests {
         }
     }
 
-    /// ADR 010: a metadata failure whose output is the conventional
+    /// A metadata failure whose output is the conventional
     /// `target` does not block a sibling whose output does not intersect
     /// it. The failed workspace is not a unit. This used to assert a
     /// whole-boundary block with zero spawns; that assertion pinned the
-    /// defect M022 closes.
+    /// defect this closes.
     #[test]
     fn metadata_failure_with_a_disjoint_claim_cleans_the_sibling() {
         for mode in [
@@ -8078,7 +8081,7 @@ mod tests {
         }
     }
 
-    /// M017 hostile twin (unix): a symlinked output has no provable physical
+    /// Hostile twin (unix): a symlinked output has no provable physical
     /// identity, so its workspace produces no unit at all (pre-existing
     /// grouping behavior: unmeasurable groups are not units, same as empty
     /// outputs) — while the healthy sibling still cleans. No whole-scope
@@ -8136,7 +8139,7 @@ mod tests {
         }
     }
 
-    /// M017 hostile twin, end to end: a manifest planted by A's own cleanup
+    /// Hostile twin, end to end: a manifest planted by A's own cleanup
     /// is visible to B's H-2 rediscovery, which blocks the remaining scope.
     /// Partial success: A cleaned, B never dispatched.
     #[test]
@@ -8182,7 +8185,7 @@ mod tests {
         assert!(text.contains("universe changed"), "{text}");
     }
 
-    /// M017 gate-8 control (carried forward from M016): B's target moves under
+    /// The gate-8 control (carried forward): B's target moves under
     /// A's after the scan, so the per-unit proof reads the fresh combined
     /// universe and refuses both. A stale-universe skip would clean A (and
     /// maybe B); this test distinguishes the engine from the naive skip at
@@ -8218,7 +8221,7 @@ mod tests {
         }
     }
 
-    /// M017 passenger + TOCTOU (carried forward from M016): A's target moves
+    /// The passenger and TOCTOU control (carried forward): A's target moves
     /// under B's after the scan while A carries a refused passenger. Neither
     /// unit may clean — in particular the passenger's host must never clean
     /// alone on a stale attribution — and the passenger stays named in
@@ -8286,7 +8289,7 @@ mod tests {
         }
     }
 
-    /// M017 §4 rule 4, engine level: an output-environment change before
+    /// Rule 4, engine level: an output-environment change before
     /// dispatch blocks the remaining units before any further spawn.
     ///
     /// The check reads the real process environment, which parallel tests
@@ -8306,7 +8309,7 @@ mod tests {
                 "--exact",
                 "--nocapture",
             ])
-            .env("M017_ENV_PROBE_ARMED", "1")
+            .env("CLEANME_ENV_PROBE_ARMED", "1")
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&out.stdout);
@@ -8358,7 +8361,7 @@ mod tests {
                 self.inner.run_with_env(cwd, args, env)
             }
         }
-        if std::env::var("M017_ENV_PROBE_ARMED").is_err() {
+        if std::env::var("CLEANME_ENV_PROBE_ARMED").is_err() {
             return;
         }
         let d = tempfile::tempdir().unwrap();
@@ -8407,7 +8410,7 @@ mod tests {
         );
     }
 
-    /// M017: the listing offers the selected rows and sets no block when
+    /// The listing offers the selected rows and sets no block when
     /// nothing in-boundary is held. The session can offer exactly what the
     /// engine would act on.
     #[test]
@@ -8641,7 +8644,7 @@ mod tests {
     #[test]
     fn private_bounded_inside_workspace_is_authorized() {
         // Conventional/local redirected-inside-workspace fixture remains
-        // preview/simulate/execute eligible (C002 §9).
+        // preview/simulate/execute eligible.
         let d = tempfile::tempdir().unwrap();
         let root = d.path().join("root");
         let proj = root.join("proj");
@@ -8694,7 +8697,7 @@ mod tests {
 
     #[test]
     fn external_unproven_outside_root_never_authorized_by_allowed_root() {
-        // C002 §7.1: allowed_output_roots is authorization only; it MUST NOT
+        // Allowed_output_roots is authorization only; it MUST NOT
         // convert ExternalUnproven into a private group.
         let d = tempfile::tempdir().unwrap();
         let root = d.path().join("root");
@@ -9147,7 +9150,7 @@ mod tests {
         assert!(runner.base.clean_calls().is_empty());
     }
 
-    /// C028: the late admission-premise guard blocks before any Cargo spawn
+    /// The late admission-premise guard blocks before any Cargo spawn
     /// when a skipped root reappears, and stays quiet when the premise holds.
     #[test]
     fn violated_admission_premise_blocks_with_zero_cargo_spawns() {
@@ -9228,7 +9231,7 @@ mod tests {
         );
     }
 
-    /// ADR 007: an empty manifest Cargo itself refuses is byte-incapable —
+    /// An empty manifest Cargo itself refuses is byte-incapable —
     /// a scope note, not a MergeAll unknown. The healthy sibling simulates
     /// normally; the refused manifest is reported, never blocking. Fails
     /// against the old whole-scope rule, which is the codified defect.
@@ -9319,7 +9322,7 @@ mod tests {
         // Simulate two manifests: one good, one bad. Use discovery directly
         // with both manifests via clean_with on parent ROOT containing both.
         // clean_with discovers manifests under ROOT; bad manifest will fail
-        // locate, so C004 must block the whole cleanup scope.
+        // locate, so the failure must block the whole cleanup scope.
         let runner = PerPathFailRunner {
             good_root: good.clone(),
             good_target: target.clone(),
@@ -9604,7 +9607,7 @@ mod tests {
     #[test]
     fn real_temp_project_preview_and_execute_with_redirected_target() {
         // Real Cargo integration: private redirected output inside workspace
-        // (hence PrivateBounded) and inside the bounded root. C002 keeps this
+        // (hence PrivateBounded) and inside the bounded root. The policy keeps this
         // eligible; an external artifact directory outside the workspace is
         // cleanable when it is idle and carries the cache marker.
         let d = tempfile::tempdir().unwrap();
@@ -10041,7 +10044,7 @@ mod tests {
         assert_eq!(pinned.as_deref(), Some(want.as_path()), "{env:?}");
     }
 
-    // --- C002 §9 simulation parity: Simulate and Execute pre-spawn gates match.
+    // --- Simulation parity: Simulate and Execute pre-spawn gates match.
 
     fn touch_future(path: &Path) {
         let future = SystemTime::now() + Duration::from_secs(3600);
@@ -10206,7 +10209,7 @@ mod tests {
         }
     }
 
-    // --- C002 §9 final preflight/races: staged mutations skip before clean.
+    // --- Final preflight/races: staged mutations skip before clean.
 
     /// Runner that mutates filesystem on the second metadata call (i.e.
     /// between initial scan and final proof) to simulate a race.
@@ -10562,7 +10565,7 @@ mod tests {
         // covered by `frozen_env_sets_target_and_build_dir` (Unknown +
         // distinct build → Err, never clean) without touching global env.
         // Global `CARGO_BUILD_BUILD_DIR` is never set in tests because it
-        // races with parallel real-Cargo tests (see C002 closure).
+        // races with parallel real-Cargo tests.
     }
 
     #[test]
@@ -10861,7 +10864,7 @@ mod tests {
         }
     }
 
-    // --- C002 §9 progress: cleanup determinate totals through real path.
+    // --- Progress: cleanup determinate totals through real path.
 
     #[test]
     fn cleanup_progress_is_determinate_through_observer_path() {
@@ -10936,7 +10939,7 @@ mod tests {
         assert_eq!(observer.completed_count(ScanPhase::Analysis), 1);
     }
 
-    // --- C003 §9: workspace CleanupUnit matrix, one-invocation/one-result,
+    // --- Workspace CleanupUnit matrix, one-invocation/one-result,
     // cross-workspace ownership races, union accounting, and proof stats.
 
     #[derive(Clone)]
@@ -10956,7 +10959,7 @@ mod tests {
         fail_metadata_from: Option<usize>,
     }
 
-    /// M016: a locate refusal with a Cargo-shaped reason, matched by
+    /// A locate refusal with a Cargo-shaped reason, matched by
     /// canonical manifest path. Lets engine tests build refused unknowns
     /// with parent-naming reasons (passengers) instead of only the generic
     /// lookup failure (scope notes).
@@ -11506,7 +11509,7 @@ mod tests {
 
     #[test]
     fn distinct_private_target_and_build_is_one_cleanable_unit() {
-        // C003 §9: private target + private build, distinct siblings => one
+        // Private target + private build, distinct siblings => one
         // cleanable unit, one Cargo invocation, one result, in every mode.
         for mode in [
             CleanMode::CargoPreview,
@@ -11557,7 +11560,7 @@ mod tests {
 
     #[test]
     fn one_invocation_one_result_progress_total_and_no_sibling_row() {
-        // C003 §9 "One invocation / one result": distinct target/build must
+        // "One invocation / one result": distinct target/build must
         // produce exactly one Cargo call, one result, and a cleanup progress
         // total of one for the workspace (not two physical groups).
         use crate::progress::{ScanPhase, TestObserver};
@@ -11598,7 +11601,7 @@ mod tests {
 
     #[test]
     fn private_target_with_external_unproven_build_skips_entire_unit() {
-        // C003-F1: a private target group cannot carry an ExternalUnproven
+        // F1: a private target group cannot carry an ExternalUnproven
         // build directory into the same Cargo clean invocation, even when the
         // build directory is inside the bounded root and would pass location
         // authorization.
@@ -11634,7 +11637,7 @@ mod tests {
 
     #[test]
     fn private_target_with_shared_build_skips_entire_unit() {
-        // C003-F1: a private target group cannot carry a Shared build directory
+        // F1: a private target group cannot carry a Shared build directory
         // owned by another discovered workspace into the same invocation.
         for mode in [
             CleanMode::CargoPreview,
@@ -11693,7 +11696,7 @@ mod tests {
 
     #[test]
     fn uncertain_build_identity_skips_entire_unit() {
-        // C003-F1: an output root whose physical identity cannot be proven makes
+        // F1: an output root whose physical identity cannot be proven makes
         // the whole workspace unprovable; the unit is skipped, never partially
         // cleaned.
         for mode in [
@@ -11904,7 +11907,7 @@ mod tests {
 
     #[test]
     fn equal_and_nested_target_build_are_one_unit_and_one_invocation() {
-        // C003 §9: target == build, build nested under target, and target nested
+        // Target == build, build nested under target, and target nested
         // under build each collapse to one deduplicated physical union and one
         // Cargo invocation.
         for shape in ["equal", "build_under_target", "target_under_build"] {
@@ -11946,7 +11949,7 @@ mod tests {
 
     #[test]
     fn cross_workspace_overlap_race_into_target_skips_candidate() {
-        // C003-F3: B is re-resolved into A's target region after the initial
+        // F3: B is re-resolved into A's target region after the initial
         // analysis; the complete fresh graph classifies the region shared and A
         // is skipped before any Cargo clean.
         for mode in [
@@ -12018,7 +12021,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn cross_workspace_symlink_into_candidate_output_fails_closed() {
-        // C003 §9: B becomes a symlink pointing into A's output. The fresh
+        // B becomes a symlink pointing into A's output. The fresh
         // physical graph cannot represent that overlap, so the explicit
         // cross-workspace check must still fail closed.
         use std::os::unix::fs::symlink;
@@ -12115,7 +12118,7 @@ mod tests {
 
     #[test]
     fn universe_workspace_that_cannot_reresolve_fails_closed() {
-        // C003 §10 + M-2: failure to re-resolve any workspace that could
+        // + M-2: failure to re-resolve any workspace that could
         // affect the bounded ownership graph blocks the whole scope (exit 1
         // via `scope_blocked`), like scan-time incompleteness, instead of
         // per-unit skips (exit 0). Safety intact either way; the signal is
@@ -12161,7 +12164,7 @@ mod tests {
 
     #[test]
     fn initial_shared_overlap_is_decided_conservatively_without_proof() {
-        // C003 §9: overlap present in the initial complete graph is not relied
+        // Overlap present in the initial complete graph is not relied
         // upon as fresh state; the unit is skipped from the initial graph alone
         // and no ownership proof is consumed.
         for mode in [
@@ -12200,7 +12203,7 @@ mod tests {
 
     #[test]
     fn candidate_target_or_build_change_still_skips() {
-        // C002 behavior preserved: the candidate workspace changing its own
+        // Behavior preserved: the candidate workspace changing its own
         // target/build between analysis and proof still fails closed.
         let (_d, root, target, build) = sibling_ws_fixture("candidate-change");
         let other = root.join("other-target");
@@ -12220,7 +12223,7 @@ mod tests {
 
     #[test]
     fn union_accounting_counts_each_output_root_once() {
-        // C003 §9 accounting: pre-clean bytes equal the deduplicated union of
+        // Accounting: pre-clean bytes equal the deduplicated union of
         // every target/build group in the unit, post-clean measures the same
         // union, and the observed decrease is the saturating difference.
         let d = tempfile::tempdir().unwrap();
@@ -12258,7 +12261,7 @@ mod tests {
 
     #[test]
     fn post_clean_disappearing_sibling_is_measured_normally() {
-        // C003 §7.4: if one output root disappears and another remains, measure
+        // If one output root disappears and another remains, measure
         // the surviving union normally.
         let (_d, root, target, build) = sibling_ws_fixture("disappearing-sibling");
         let build_root = build.clone();
@@ -12279,7 +12282,7 @@ mod tests {
 
     #[test]
     fn post_clean_measurement_uncertainty_fabricates_no_decrease() {
-        // C003 §7.4: post-clean measurement uncertainty is diagnostic and must
+        // Post-clean measurement uncertainty is diagnostic and must
         // not fabricate recovered bytes.
         let (_d, root, target, build) = sibling_ws_fixture("uncertain-measurement");
         let build_root = build.clone();
@@ -12299,7 +12302,7 @@ mod tests {
         assert!(report.diagnostics >= 1);
     }
 
-    /// C023 §7 layer 2: the *final preflight* proof must refuse on its own,
+    /// Layer 2: the *final preflight* proof must refuse on its own,
     /// against a universe rebuilt immediately before the spawn, even when
     /// classification has already said the group is private.
     ///
@@ -12574,7 +12577,7 @@ mod tests {
 
     #[test]
     fn stats_account_for_final_ownership_universe_proof_work() {
-        // C003-F4: cleanup --stats must include the final-proof Cargo
+        // F4: cleanup --stats must include the final-proof Cargo
         // re-resolution work, not only the initial scan counters.
         let d = tempfile::tempdir().unwrap();
         let root_a = ws_root(d.path(), "a");
@@ -12731,7 +12734,7 @@ mod tests {
         }
     }
 
-    /// ADR 007: a scope note nested in the second root never blocks the
+    /// A scope note nested in the second root never blocks the
     /// first. Both healthy units proceed in every mode; the note is
     /// reported. Fails against the old whole-scope rule, which held a
     /// healthy root hostage to junk nested in a sibling.
@@ -13110,7 +13113,7 @@ mod tests {
 
     #[test]
     fn package_selector_with_valid_workspace_index_evaluates_spec() {
-        // L-1: the `workspace_idx` lookup is fail-closed (`.get()`); this
+        // The `workspace_idx` lookup is fail-closed (`.get()`); this
         // exercises the path through the public entry without panicking.
         //
         // The runner here answers `--version` with a string that is not a
@@ -13412,7 +13415,7 @@ mod tests {
     }
 
     // ---------------------------------------------------------------------
-    // M020: the quiet human surface.
+    // The quiet human surface.
     // ---------------------------------------------------------------------
 
     /// A report over one scope root, with no disclosures and no failures.
@@ -13461,7 +13464,7 @@ mod tests {
         }
     }
 
-    /// M020: the quiet cleanup report names only what the run acted on.
+    /// The quiet cleanup report names only what the run acted on.
     ///
     /// The skipped workspaces are counted, not listed. *Fails if:* the quiet
     /// surface re-admits a skipped row.
@@ -13491,7 +13494,7 @@ mod tests {
         assert!(text.contains("(3 skipped)"), "{text}");
     }
 
-    /// M020: the tally states the space saved, in words a person can act on.
+    /// The tally states the space saved, in words a person can act on.
     ///
     /// *Fails if:* the tally is dropped, or if it regresses to the scope
     /// census.
@@ -13515,7 +13518,7 @@ mod tests {
         );
     }
 
-    /// M020: Execute and simulation never share a wording.
+    /// Execute and simulation never share a wording.
     ///
     /// "reclaimed" is a substring of "would be reclaimed", so the pair is
     /// only discriminating in the direction it is written: Execute asserts
@@ -13590,7 +13593,7 @@ mod tests {
         );
     }
 
-    /// M020: `--verbose` restores the detail the quiet surface withholds.
+    /// `--verbose` restores the detail the quiet surface withholds.
     ///
     /// *Fails if:* the flag is parsed but not plumbed, or if the quiet surface
     /// keeps the detail.
@@ -13609,11 +13612,11 @@ mod tests {
         assert!(verbose.contains("combined scope:"), "{verbose}");
     }
 
-    /// M020: the safety disclosures survive the quiet surface.
+    /// The safety disclosures survive the quiet surface.
     ///
-    /// ADR 007: "boundary clean" must not read as "system clean". The
+    /// "boundary clean" must not read as "system clean". The
     /// disclosures say what the report *means*; dropping them because the
-    /// report got shorter would be the M012A defect in a new place. *Fails
+    /// report got shorter would be the same defect in a new place. *Fails
     /// if:* the quiet surface drops a disclosure.
     #[test]
     fn the_safety_disclosures_survive_the_quiet_surface() {
@@ -13678,11 +13681,11 @@ mod tests {
         (broken, healthy)
     }
 
-    /// C047: an unbounded unknown blocks the learned root that contains it.
+    /// An unbounded unknown blocks the learned root that contains it.
     /// The other proven root is cleaned once.
     ///
     /// *Fails if:* the unknown still vetoes every proven root, which is the
-    /// M018 hole this corrective closes.
+    /// hole the per-root rule closes.
     #[test]
     fn an_unbounded_unknown_blocks_only_its_learned_root() {
         let d = tempfile::tempdir().unwrap();
@@ -13998,7 +14001,7 @@ mod tests {
         );
     }
 
-    /// M022 hostile cases. They run in a child with a private Cargo home and
+    /// Hostile cases. They run in a child with a private Cargo home and
     /// no output-placement environment, so the operator's own Cargo config
     /// cannot decide the claim.
     #[test]
@@ -14011,7 +14014,7 @@ mod tests {
                 "--exact",
                 "--nocapture",
             ])
-            .env("M022_CLAIM_PROBE", "1")
+            .env("CLEANME_CLAIM_PROBE", "1")
             .env("CARGO_HOME", home.path())
             .env_remove("CARGO_TARGET_DIR")
             .env_remove("CARGO_BUILD_TARGET_DIR")
@@ -14042,7 +14045,7 @@ mod tests {
 
     #[test]
     fn output_claim_probe() {
-        if std::env::var("M022_CLAIM_PROBE").is_err() {
+        if std::env::var("CLEANME_CLAIM_PROBE").is_err() {
             return;
         }
         // Disjoint conventional targets, on every boundary: one clean of

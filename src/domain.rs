@@ -72,7 +72,7 @@ pub enum DiagnosticCategory {
     InvalidEntry,
     PlatformRoot,
     CandidateUncertain,
-    /// ADR 007: an unprovable participant outside the selected proof
+    /// An unprovable participant outside the selected proof
     /// boundary. Reported, never blocking. Informational by construction.
     OutOfScope,
 }
@@ -221,7 +221,7 @@ pub struct ResolutionCoverage {
 
 /// The coverage verdict for one walk root.
 ///
-/// M018: the Full cleanup's proof boundary is the learned root. A root is
+/// The Full cleanup's proof boundary is the learned root. A root is
 /// *proven* when its own traversal completed with no traversal error and no
 /// unusable-root condition, and *unproven* otherwise. The verdict is per root
 /// because the granularity of the underlying failure is the whole root:
@@ -250,7 +250,7 @@ pub struct RootCoverage {
 
 /// A learned root whose coverage could not be proven.
 ///
-/// M018: the Full cleanup cleans the learned roots it can prove and reports
+/// The Full cleanup cleans the learned roots it can prove and reports
 /// the ones it cannot. An unproven root's workspaces stay in the discovery
 /// universe — discovered, resolved, sized and classified like every other
 /// unit — but they are removed from the *candidate* set, so a shared output
@@ -315,7 +315,7 @@ pub struct EligibleOutputGroup {
 /// Fail-fast gate instrumentation. Counts workspaces/groups exiting at each gate.
 ///
 /// Timing fields (`*_nanos`) accumulate wall time spent in each phase/process
-/// (C002 §7.7). They are `u64` nanosecond counts to preserve `Eq`.
+/// . They are `u64` nanosecond counts to preserve `Eq`.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ScanCounters {
     pub directories_visited: u64,
@@ -346,7 +346,7 @@ pub struct ScanCounters {
     pub cargo_metadata_nanos: u64,
     pub source_activity_nanos: u64,
     pub output_sizing_nanos: u64,
-    /// C003 §7.6: final-proof ownership-universe re-resolution work, kept
+    /// Final-proof ownership-universe re-resolution work, kept
     /// separate from the initial discovery counters so `--stats` cannot hide it.
     pub proof_workspaces_refreshed: u64,
     pub proof_metadata_peak_concurrency: u64,
@@ -429,7 +429,7 @@ impl ScanCounters {
 
     /// Merge final-proof counters into the dedicated proof fields.
     ///
-    /// C003-F4: final ownership-universe re-resolution work is real work that
+    /// F4: final ownership-universe re-resolution work is real work that
     /// `--stats` must account for. It is merged into separate `proof_*` fields
     /// (never into the initial-scan counters) so the extra bounded Cargo cost
     /// at the destructive boundary stays visible.

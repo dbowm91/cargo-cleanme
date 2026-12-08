@@ -167,7 +167,7 @@ pub fn automatic_root_is_maintainable(path: &Path, home: Option<&Path>) -> bool 
         if !canonical.starts_with(&canonical_temp_root) {
             // Conventional shared-temp aliases the platform temp root does
             // not cover (`/tmp` vs `$TMPDIR=/var/folders/...` on macOS).
-            // A candidate already under the temp root is governed by the
+            // A candidate already under the temp root is covered by the
             // entry above; this adds only genuinely distinct locations.
             forbidden.extend([
                 PathBuf::from("/tmp"),
@@ -225,7 +225,7 @@ pub enum ReconciliationMode {
     /// The traversal was incomplete: produce a generation that **retains**
     /// every prior learned root and adds the roots this pass observed.
     ///
-    /// M018: the Full cleanup's proof boundary is the learned root, so it
+    /// The Full cleanup's proof boundary is the learned root, so it
     /// needs a generation to judge coverage against even when the platform
     /// walk did not finish. Nothing is expired — absence was not proven — and
     /// the generation is consumed **in memory**: the caller does not publish
@@ -248,12 +248,12 @@ pub fn reconcile_full(
         ReconciliationMode::IncompleteDiscard => {
             return Reconciliation::NoPublication("Full traversal was incomplete");
         }
-        // M018: fall through. An incomplete traversal proves no absence, so
+        // Fall through. An incomplete traversal proves no absence, so
         // nothing is expired below and nothing is narrowed; the generation is
         // the prior generation plus the roots this pass observed.
         ReconciliationMode::IncompleteRetain => {}
     }
-    // M018: an incomplete pass retains every prior root, so the expiry rules
+    // An incomplete pass retains every prior root, so the expiry rules
     // below — which are all rules about *absence* — do not run at all.
     let retain_all = mode == ReconciliationMode::IncompleteRetain;
     let mut next = prior.clone();
@@ -319,13 +319,13 @@ pub fn reconcile_full(
     }
     for old in &prior.learned_roots {
         if retain_all {
-            // M018: an incomplete traversal proves no absence, so no root is
+            // An incomplete traversal proves no absence, so no root is
             // expired here — not by uncertainty, not by absence, not by age —
             // and no root is narrowed either. A prior root is retained
             // exactly as it was, even when a newly observed root sits under
             // it: narrowing the retained set would hide the out-of-scope
             // claimants of a shared output and promote `shared` bytes to
-            // `private`, which is the ADR 006 defect.
+            // `private`, which is the narrowing this design forbids.
             if let Some(observed) = learned.iter_mut().find(|r| r.path == old.path) {
                 // The same root was observed again this pass: keep the
                 // fresher observation.
@@ -352,12 +352,12 @@ pub fn reconcile_full(
         if !automatic_root_is_maintainable(&old.path, home) {
             continue;
         }
-        // Narrow absence pruning (C028): a learned-root directory positively
+        // Narrow absence pruning: a learned-root directory positively
         // confirmed nonexistent (`ENOENT` via `symlink_metadata`, never
         // `Path::exists`) is removed independent of project-recency
         // retention, but only after a complete Full pass whose coverage does
         // not intersect the path with uncertainty. "Exists but no project was
-        // found" keeps ADR 002 age behavior; symlinks, files, permission
+        // found" keeps the age-based retention rule; symlinks, files, permission
         // failures and indeterminate errors are never positive absence.
         //
         // The "coverage does not intersect the path with uncertainty" half of
@@ -1151,7 +1151,7 @@ mod tests {
 
     #[test]
     fn zero_retention_disables_expiration_and_nested_roots_collapse() {
-        // C028 absence pruning removes positively nonexistent paths
+        // Absence pruning removes positively nonexistent paths
         // independent of retention, so the retention half of this case needs
         // roots that actually exist: fiction under `/work` would now be
         // pruned for absence rather than retained for age.
@@ -1247,9 +1247,9 @@ mod tests {
         );
     }
 
-    /// C028: a learned root positively confirmed nonexistent (`ENOENT`) is
+    /// A learned root positively confirmed nonexistent (`ENOENT`) is
     /// pruned by a complete certain Full independent of retention, while an
-    /// existing-but-empty root keeps ADR 002 age behavior.
+    /// existing-but-empty root keeps the age-based retention rule.
     #[test]
     fn complete_certain_full_prunes_only_positively_absent_learned_roots() {
         let dir = tempfile::tempdir().unwrap();

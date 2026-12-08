@@ -86,7 +86,7 @@ on publication would hide a real defect.
 
 ## The gate, and its self-tests
 
-`scripts/release-check.sh` has **24 steps**: count the labelled task banners
+`scripts/release-check.sh` has **27 steps**: count the labelled task banners
 (the top-level `echo "release-check: …"` lines), not the indented
 preflight refusals or the final result. The count is gated by
 `scripts/check-published-counts.py`, which re-derives it from the script
@@ -103,7 +103,7 @@ this repository shipped (see
 **But the inventory is not uniform, and the uniform claim is a trap.** Of the
 **17** scripts in `scripts/`, **11** implement `--self-test`. Six do not:
 
-- `release-check.sh` itself — it *invokes* twelve self-tests, and provides none
+- `release-check.sh` itself — it *invokes* fifteen self-tests, and provides none
 - `gen-release-workflow-shape.py`
 - `release-benchmark.py`
 - `smoke-release-candidate.py`

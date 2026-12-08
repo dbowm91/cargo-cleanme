@@ -935,7 +935,7 @@ architecture-citation guard, the release-candidate smoke, and finally
 `cargo package --locked` and `cargo publish --locked --dry-run`
 (`scripts/release-check.sh:32-137`).
 
-`scripts/` holds **17 scripts**. **11 of them implement `--self-test`** — a mode
+`scripts/` holds **20 scripts**. **14 of them implement `--self-test`** — a mode
 that feeds the guard a known-bad sample and requires a rejection. The other six
 do not: `gen-release-workflow-shape.py` (a pure derivation with no defect class
 to demonstrate), `post-release-smoke.sh` (a networked rehearsal, not a guard),

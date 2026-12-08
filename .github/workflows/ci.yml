@@ -163,3 +163,30 @@ jobs:
           toolchain: 1.89
       - run: cargo +1.89 check --locked --all-targets
       - run: cargo +1.89 test --locked --all-targets
+  source-hygiene:
+    # Three guards that keep the tree's own bookkeeping honest: the source
+    # comments carry no ticket, every proof failure carries an explicit
+    # reason code, and every published count matches the tree it describes.
+    # They read only the checkout, so they run once rather than on every
+    # lane. The full history is needed: the published-release count is
+    # compared against the repository's own tags.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Source comment guard is itself a real guard
+        run: python3 scripts/check-source-comments.py --self-test
+      - name: No source comment names a planning identifier
+        run: python3 scripts/check-source-comments.py
+      - name: Proof reason-code guard is itself a real guard
+        run: python3 scripts/check-proof-reason-codes.py --self-test
+      - name: Every proof failure carries an explicit reason code
+        run: python3 scripts/check-proof-reason-codes.py
+      - name: Published-count guard is itself a real guard
+        run: python3 scripts/check-published-counts.py --self-test
+      - name: Published counts match the tree
+        run: python3 scripts/check-published-counts.py
