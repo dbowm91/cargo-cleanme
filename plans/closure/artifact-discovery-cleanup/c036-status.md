@@ -211,10 +211,9 @@ findings".
 
 ## Verification commands
 
-## Verification commands
-
-The ladder was run in the order `AGENTS.md` section 3 gives, against the
-working tree that became this record's commit. Every step passed.
+The ladder was run in the order `AGENTS.md` section 3 gives, and then run again
+against commit `b2b4f11`, the tree this record landed in. Every step passed,
+both times, with the same results.
 
 | Step | Command | Result |
 |---|---|---|
@@ -235,8 +234,6 @@ carries them.
 
 ## The MSRV lane
 
-## The MSRV lane
-
 CI runs a separate lane on toolchain **1.89**
 (`cargo +1.89 check --locked --all-targets` and
 `cargo +1.89 test --locked --all-targets`). It was run here, against a
@@ -249,14 +246,13 @@ CARGO_TARGET_DIR=/tmp/cc-msrv-351b-target cargo +1.89 test --locked --all-target
 
 `check` was clean, and `test` reported **708 passed, 0 failed**: 613 library
 tests, 12 binary tests, 79 CLI contract tests and 4 end-to-end tests. The lane
+was run against commit `b2b4f11` and reported the same figures. The lane
 runs without `--all-features`, exactly as `AGENTS.md` section 3 specifies, so
 the two `xtask` tests behind the `dev-tools` feature are not exercised on 1.89.
 
 The worktree is outside the system temporary root on purpose: the suite has a
 fixture-portability defect that fails when it is run from a git worktree under
 the system temporary root (see "Unresolved findings").
-
-## The live Full-cleanup rehearsal
 
 ## The live Full-cleanup rehearsal
 
