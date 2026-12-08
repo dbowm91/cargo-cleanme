@@ -112,6 +112,9 @@ cargo test --all-targets --all-features
 python3 scripts/check-fixture-portability.py --self-test && python3 scripts/check-fixture-portability.py
 python3 scripts/check-doc-citations.py --self-test && python3 scripts/check-doc-citations.py
 python3 scripts/check-selector-qualification.py --self-test && python3 scripts/check-selector-qualification.py
+python3 scripts/check-source-comments.py --self-test && python3 scripts/check-source-comments.py
+python3 scripts/check-proof-reason-codes.py --self-test && python3 scripts/check-proof-reason-codes.py
+python3 scripts/check-published-counts.py --self-test && python3 scripts/check-published-counts.py
 cargo run --quiet --features dev-tools --bin generate-docs -- --check
 ```
 
@@ -127,6 +130,12 @@ qualification matrix, `scripts/check-selector-qualification.py` and
 `--profile` and `--package` are usable at all. It is enforced in CI
 (`.github/workflows/ci.yml`) and in `scripts/release-check.sh`; a change to
 any of those files passes the rest of the ladder and fails it.
+
+The three gates added after that paragraph (`check-source-comments.py`,
+`check-proof-reason-codes.py` and `check-published-counts.py`) were added by
+C049 and C052. Each ships with a `--self-test` that feeds it a known-bad
+sample and requires a failure, and each is enforced in CI and in
+`scripts/release-check.sh`.
 
 Focused test: `cargo test --all-features --test cli_contract <test_name>`
 (`tests/` holds `cli_contract.rs` and `end_to_end.rs`, plus inline unit tests in
@@ -372,9 +381,13 @@ closure records.
   scan` is the full machine reconciliation, and made the root manpage render
   from that same `long_about` so the two surfaces cannot drift again. **Its
   D29 was added on 2026-10-21**: the published-release count is
-  hand-maintained prose in three documents with no gate over it, and it has
-  now drifted three times. The three copies were corrected in the same pass;
-  the *gate* is not built, so the drift is expected to recur until it is.
+  hand-maintained prose with no gate over it, and it had drifted three times.
+  The copies were corrected in the same pass, and the *gate* was built later,
+  by C049: `scripts/check-published-counts.py` resolves the published-release
+  count against the tree's `v*` tags and fails when the prose disagrees with
+  them. Two copies carry the count today, and both are the two the gate reads.
+  crates.io is the other authority and is not reachable from this tree, so a
+  yank the tags do not record is still invisible to the gate.
 
 ## 9. Repository map
 
