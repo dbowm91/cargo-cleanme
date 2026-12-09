@@ -145,15 +145,15 @@ run it as a routine check.
 
 ### The published-release count
 
-**Twenty-four** releases are published, `v0.1.0` through `v0.2.16`. The published
-count is the tag count, and `v0.2.16` joins the series with its tag. **`v0.2.0`
-is yanked**; the other twenty-three are installable. The current source version
-is `0.2.16`, **published**.
+**Twenty-five** releases are published, `v0.1.0` through `v0.2.17`. The published
+count is the tag count, and `v0.2.17` joins the series with its tag. **`v0.2.0`
+is yanked**; the other twenty-four are installable. The current source version
+is `0.2.17`, the **release candidate** (publication pending).
 
 Two ways to get this wrong, both of which have shipped as bugs in this
-repository's own docs: saying "twenty-three releases are published" (that is the
-*installable* count — 0.2.0 is published, just yanked) and saying "twenty-four
-are installable" (it is twenty-three). The published count is always **one
+repository's own docs: saying "twenty-four releases are published" (that is the
+*installable* count — 0.2.0 is published, just yanked) and saying "twenty-five
+are installable" (it is twenty-four). The published count is always **one
 higher** than the installable count once a yanked release is in the series, and
 the two errors above are what you get when you swap them. State both numbers,
 or neither.

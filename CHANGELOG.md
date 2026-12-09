@@ -6,6 +6,29 @@ All notable changes to cargo-cleanme are documented here. The format follows
 stance: the `0.x` line may make breaking changes in any release, and the
 command-line, JSON, and release-asset contracts are the stable surface.
 
+## [0.2.17] - 2026-12-09
+
+### Fixed
+
+- **The updater's dry run returns on Windows again.** `update --dry-run` asks
+  crates.io whether a newer release is published, and on `x86_64-pc-windows-msvc`
+  the v0.2.16 binary never answered: the post-release smoke sat in that step
+  until its 60-minute timeout, twice, while the previous release answered the
+  same question on the same runner in 0.35 seconds. The self-update transport
+  is pinned back to the stack that release used, and the answer now comes back
+  in about a second. The mechanism behind the hang was never identified, so
+  the pin is a remedy rather than a diagnosis, and it is expected to hold
+  until the mechanism is known.
+
+### Changed
+
+- **The updater is qualified on Windows before a release is published.** The
+  post-release smoke runs after the artifact is out, so it found the Windows
+  hang when the release was already public. A new dispatch-only workflow builds
+  the tree on `windows-latest` and requires the version-authority lookup to
+  return within a bound, so a transport that cannot answer is caught before
+  publication rather than after it.
+
 ## [0.2.16] - 2026-12-09
 
 ### Fixed

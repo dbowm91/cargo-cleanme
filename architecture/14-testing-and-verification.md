@@ -102,7 +102,7 @@ from `src/`, never copied between documents.
 |---|---:|---:|---:|---:|
 | `src/cleanup.rs` | 157 | 5861 (`tests`) | 14773 | 8913 |
 | `src/workspace.rs` | 95 | 2893 (`tests`) | 8012 | 5120 |
-| `src/update.rs` | 54 | 1498 (`tests`) | 3331 | 1828 |
+| `src/update.rs` | 54 | 1504 (`tests`) | 3331 | 1828 |
 | `src/discovery.rs` | 43 | 1150 (`tests`) | 2760 | 1611 |
 | `src/interactive.rs` | 76 | 1820 (`tests`) | 3610 | 1791 |
 | `src/config.rs` | 21 | 620 (`tests`) | 1545 | 926 |
@@ -213,7 +213,7 @@ Two further seams remove the remaining side effects:
 Production impls, for contrast: `SystemCargoRunner` (`workspace.rs:72`),
 `SystemCleanupRunner` (`cleanup.rs:1485`, impls `CargoRunner` at `:1479` and `CleanupRunner` at
 `:1488`), `WorkspaceCleanupAdapter<'_>` (`cleanup.rs:4157`), `ProofRefreshMeter<'_>`
-(`cleanup.rs:4390`), `HttpEnvironment` (`update.rs:966`), `IndicatifRenderer`
+(`cleanup.rs:4390`), `HttpEnvironment` (`update.rs:972`), `IndicatifRenderer`
 (`progress.rs:210`), `NoopObserver` (`progress.rs:57`).
 
 | Test fake | File:line | Failure mode simulated |
@@ -224,7 +224,7 @@ Production impls, for contrast: `SystemCargoRunner` (`workspace.rs:72`),
 | `TwoWsRunner` | `workspace.rs:4703` (impl 4710) | Two independent workspaces; pins *two locates, two metadatas* — no cross-workspace reuse |
 | `FailFirstRunner` | `workspace.rs:4772` (impl 4777) | One workspace's locate fails; proves the failure does not poison an unrelated one |
 | `RecordingRunner` | `workspace.rs:7216` (impl 7219) | Records `(cwd, args)` so a test asserts argument *construction*, not the fake's result |
-| `FixtureEnvironment` | `update.rs:1508` (impl 1678) | Replaces network, `curl` discovery, process globals; drives `staging` and a fixed `version` (`update.rs:1511`). Records **its own** staging paths (`created_staging`, `update.rs:1523`) so leak evidence is invocation-scoped rather than a scan of the temp directory — see [§7](#7-the-false-green-problem) |
+| `FixtureEnvironment` | `update.rs:1514` (impl 1684) | Replaces network, `curl` discovery, process globals; drives `staging` and a fixed `version` (`update.rs:1517`). Records **its own** staging paths (`created_staging`, `update.rs:1529`) so leak evidence is invocation-scoped rather than a scan of the temp directory — see [§7](#7-the-false-green-problem) |
 | `TestObserver` | `progress.rs:65` (impl 107) | Records semantic events (`phases`, `visited`, `pruned`, `manifests`, `workspaces`, `cargo_failures`) — deliberately not refresh counts, which are renderer-side |
 | `FakeCleanupRunner` | `cleanup.rs:6096` (impls 6106 / 6129 / 6214) | The workhorse. Records every call; `remove_on_execute` and `unresolved_manifest` toggle Execute's delete and the unresolved-manifest block |
 | `ChangingTargetRunner` | `cleanup.rs:9475` (impls 9481 / 9501) | `target` changes between calls — the first-generation race |
@@ -836,9 +836,9 @@ more reusable, **the test could not fail for its own reason and could not pass f
 reason either** — it was not a weak check, it was a check about the wrong thing. C021 proved the
 mechanism deterministically before changing anything (a foreign same-prefix directory makes the
 old scan fail on a subject that leaked nothing), then rebuilt the evidence on the paths each
-fixture itself created (`update.rs:1415`), and added two controls: a fixture that deliberately
+fixture itself created (`update.rs:1421`), and added two controls: a fixture that deliberately
 leaves *its own* staging directory behind, which the new check must reject, and a live foreign
-same-prefix directory, which the new check must ignore (`update.rs:2686`). Neither control is
+same-prefix directory, which the new check must ignore (`update.rs:2692`). Neither control is
 optional — without the first the check could not fail, and without the second it could not be
 distinguished from the old one.
 
@@ -869,7 +869,7 @@ Now guarded:
 | Docs/completions drift | `generated-docs` job |
 | Documentation citing lines that no longer exist | `check-doc-citations.py`, in `ci.yml` `checks` |
 | **Documentation inventory that silently lost a script** | `check-doc-citations.py` §5 parity rule — added by C021 |
-| **A test whose observation surface is wider than its subject** | C021's fixture-owned staging evidence (`leaked_staging`, `src/update.rs:1625`) plus the foreign-path concurrency control at `src/update.rs:3086` |
+| **A test whose observation surface is wider than its subject** | C021's fixture-owned staging evidence (`leaked_staging`, `src/update.rs:1631`) plus the foreign-path concurrency control at `src/update.rs:3092` |
 | Performance regression | `benchmark` job vs `release/baseline-benchmark.json` |
 
 **Residual risks in the present tree.**
@@ -1108,7 +1108,7 @@ review.
 |---|---:|---:|---:|---|
 | `cleanup.rs` | 14773 | 157 | 157 / 5855 |Appropriate. Most safety-critical module has the most tests; the race fakes show the hard cases were found and pinned — and it is also the module that carried the long-standing red, R7, now corrected by C037 |
 | `workspace.rs` | 8012 | 95 | 95 / 2891 |Appropriate, and the fakes are argument-focused rather than result-focused — the right instinct |
-| `update.rs` | 3325 | 54 | 54 / 1496 |Reasonable unit coverage, but this is the module whose defects (C011, C016, C017) escaped to production. Unit tests cannot see a transport that cannot reach its authority. Its transaction-hygiene evidence was briefly a false green too — see R6 |
+| `update.rs` | 3331 | 54 | 54 / 1502 |Reasonable unit coverage, but this is the module whose defects (C011, C016, C017) escaped to production. Unit tests cannot see a transport that cannot reach its authority. Its transaction-hygiene evidence was briefly a false green too — see R6 |
 | `interactive.rs` | 3610 | 76 | 76 / 1818 |Good for a new module, and the only one that put the terminal behind a pure seam. Its *surface* — a real selection session — is covered nowhere outside the module, because the integration suite has no terminal |
 | `discovery.rs` | 2760 | 43 | 43 / 1148 |Permission traversal has a premise-checked Unix fixture; 1,001 synthetic errors prove per-root aggregation stays bounded |
 | `cli.rs` | 2872 | 63 | 63 / 977 |Good |
@@ -1162,7 +1162,7 @@ versioned DTOs are exactly as unpinned as before.
 8. **New exit codes in `main.rs`** — add a subprocess assertion in `cli_contract.rs` beside the existing ones (`:1045` for `1`, `:966` for `2`, `:2448` for `0`, `:502` for the scope label). The three exit-code *values* are pinned; the distinct *routes* to `2` are not, and nothing distinguishes a usage error from a config error by exit status.
 9. **Touching `traverse.rs`?** 18 tests (module opens at `:1005`), and `source_activity` (`:698`) has no production caller — its only call sites are `traverse.rs:1462` and `:1477`, both inside its own test module. If you are adding a caller, say so; if not, its test proves nothing about the system. If you are touching the recency short-circuit, note that the existing case resolves on the *directory's* mtime, not the file's (R8) — a new case must make the file the deciding entry.
 10. **New behaviour in `policy.rs`** — 26 tests, and this module decides the Routine/Full scope boundary, a documented invariant. Cheap to cover, still thinner than the module's importance.
-11. **Reactivating or adding a `.crates.toml` provenance path** — C017 was exactly this: a schema no current Cargo writes, misread as self-managed, which *replaced a binary Cargo owned*. The classification lives in `src/update.rs`, and its tests run against `FixtureEnvironment` (`update.rs:1508`), which cannot reproduce real Cargo's on-disk state.
+11. **Reactivating or adding a `.crates.toml` provenance path** — C017 was exactly this: a schema no current Cargo writes, misread as self-managed, which *replaced a binary Cargo owned*. The classification lives in `src/update.rs`, and its tests run against `FixtureEnvironment` (`update.rs:1514`), which cannot reproduce real Cargo's on-disk state.
 12. **Any change to the three event-specific scripts** (`validate-staged-release.py`, `post-release-smoke.sh`, `verify-release-attestation.py`) — they have wiring but no receipts, so nothing records whether they ever ran. That is R1 in [§7](#7-the-false-green-problem), and the C013 lesson is that verifiers fail exactly when they start being useful.
 13. **Does a new or edited test observe wider than its subject?** If an assertion inspects a shared surface — the process-wide temp directory, a global registry, one lock file — ask whose state it can see. `staging_is_cleaned_up_on_success_and_on_failure` scanned every `cargo-cleanme-update-test-*` path in `/tmp` while sibling tests minted names from the same prefix; the subject's own state was never actually checked. Bind the evidence to the fixture or transaction, and add the two controls C021 did: one that makes the check **fail** on a deliberate leak of its own state, and one that makes it **pass** while a foreign same-prefix path is live.
 14. **Adding a checker without a `--self-test`?** There is no exception left. C022 removed the last one (`check-installer-contract.py`), and §5 note 5 records what its self-test has to assert to be worth running: the mutation changed the fixture, the checker rejected it, **and** it rejected it for the intended diagnostic. That third assertion is the one this repository most often gets wrong — a check that keeps rejecting for an unrelated reason looks identical to a working guard until you delete the invariant and watch the case stay green.
