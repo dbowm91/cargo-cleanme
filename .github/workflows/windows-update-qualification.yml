@@ -53,7 +53,7 @@ jobs:
           BOUND: ${{ inputs.bound_seconds }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $binary = Join-Path (Get-Location) 'targeteleasecargo-cleanme.exe'
+          $binary = 'target/release/cargo-cleanme.exe'
           if (-not (Test-Path $binary)) { throw "the release binary was not built at $binary" }
           $bound = [int]$env:BOUND
           Write-Host "qualifying $binary with a ${bound}s bound"
@@ -78,7 +78,7 @@ jobs:
           # error rather than with one of these two.
           if ($output -match 'already at the latest stable version') {
             Write-Host 'outcome: already current'
-          } elseif ($output -match 'newer version' -or $output -match 'candidate') {
+          } elseif ($output -match 'available for') {
             Write-Host 'outcome: a candidate is available'
           } else {
             throw "the dry run returned in ${elapsed}s without reporting a version-authority outcome: $output"
