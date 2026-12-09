@@ -1,0 +1,85 @@
+# Windows update qualification
+
+# The updater's network path is the one part of this crate that no fixture can
+# qualify: it asks crates.io which version is published, and that answer
+# decides whether a mutation is allowed at all. A change to the transport, or
+# to the dependency set that carries it, therefore changes the qualified
+# network path and needs its own end-to-end qualification.
+#
+# This is the surface that was missing. The v0.2.16 release replaced the
+# transport stack (eggup 0.1.2 to 0.2.2) with no pre-publication check that
+# the new stack could still reach the version authority on every target, and
+# the only qualification that existed -- the post-release smoke -- runs
+# *after* the release is public, so it found the defect after the artifact
+# was already out. The v0.2.16 Windows lane hung in
+# `update --dry-run` for the whole 60-minute job timeout, twice, and the
+# candidate build for the fix had to be qualified before publication because
+# the smoke cannot be relied on to catch this before it ships.
+#
+# It is dispatched rather than automatic on purpose. A lane that contacts a
+# third party on every commit would make ordinary CI depend on that party's
+# uptime, and this repository's CI is hermetic by design. The release
+# procedure runs it explicitly, at the point where the qualification is
+# worth its cost: before the crate is published.
+#
+# No publication credentials and no write scope: the qualification reads the
+# public registry and nothing else.
+
+on:
+  workflow_dispatch:
+    inputs:
+      bound_seconds:
+        description: How long the version-authority lookup may take, in seconds
+        required: false
+        default: '150'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    name: The version-authority lookup returns on Windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build the tree's updater
+        run: cargo build --release --locked
+      - name: The version-authority lookup returns
+        shell: pwsh
+        env:
+          BOUND: ${{ inputs.bound_seconds }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $binary = Join-Path (Get-Location) 'targeteleasecargo-cleanme.exe'
+          if (-not (Test-Path $binary)) { throw "the release binary was not built at $binary" }
+          $bound = [int]$env:BOUND
+          Write-Host "qualifying $binary with a ${bound}s bound"
+          $started = Get-Date
+          $job = Start-Job -ScriptBlock {
+            param($path)
+            & $path update --dry-run --no-progress 2>&1 | Out-String
+          } -ArgumentList $binary
+          if (-not (Wait-Job $job -Timeout $bound)) {
+            Stop-Job $job
+            Remove-Job $job -Force
+            throw "the version-authority lookup did not return within ${bound}s on Windows; the updater hangs"
+          }
+          $output = Receive-Job $job
+          Remove-Job $job -Force
+          $elapsed = [int]((Get-Date) - $started).TotalSeconds
+          Write-Host "returned after ${elapsed}s"
+          Write-Host $output
+          # Two outcomes are documented for a dry run: the running build is
+          # already the published one, or a candidate exists. A transport that
+          # cannot reach the authority says neither, and says so with an
+          # error rather than with one of these two.
+          if ($output -match 'already at the latest stable version') {
+            Write-Host 'outcome: already current'
+          } elseif ($output -match 'newer version' -or $output -match 'candidate') {
+            Write-Host 'outcome: a candidate is available'
+          } else {
+            throw "the dry run returned in ${elapsed}s without reporting a version-authority outcome: $output"
+          }

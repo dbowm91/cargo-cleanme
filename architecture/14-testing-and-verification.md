@@ -14,7 +14,7 @@ library's scan entry point in-process. Between them they cover ownership proof, 
 authorization, the three clean modes, workspace resolution, real Cargo failure presentation,
 repeated stale-root admission, interactive selection, and the versioned JSON contract.
 
-**(b) Structural contracts invisible at runtime.** 20 scripts in `scripts/` and 6 GitHub
+**(b) Structural contracts invisible at runtime.** 20 scripts in `scripts/` and 7 GitHub
 workflows. No product code path can detect a file left out of the published crate's `include`
 allowlist, completions drifted from `cli.rs`, a tag pointing at the wrong commit, or release
 bytes differing from qualified bytes. These are properties of the repository *as an artifact* —

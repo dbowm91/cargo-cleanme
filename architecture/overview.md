@@ -124,7 +124,7 @@ property C045 established — or editing the generated text per shell.
 | Inline `#[test]` functions | 642 | `#[test]` attributes in `src/` |
 | Integration test files | 2 | `tests/cli_contract.rs`, `tests/end_to_end.rs` |
 | Contract-checker scripts | 20 | `scripts/` — the set is machine-gated, see §9 |
-| GitHub workflows | 6 | `.github/workflows/` |
+| GitHub workflows | 7 | `.github/workflows/` |
 | Async runtime | none | the crate never awaits |
 
 Runtime dependencies: `clap` 4.5, `crossterm` 0.28, `directories` 6,
@@ -763,7 +763,7 @@ things a reviewer should check first in any change.
 | `tests/common/` | The shared fixture harness. | [14 — Testing](14-testing-and-verification.md) |
 | `src/**/*.rs` inline tests | 642 `#[test]` functions, concentrated in `cleanup.rs` (157) and `workspace.rs` (95). | [14 — Testing](14-testing-and-verification.md) |
 | `scripts/` (20) | The contract-checker set: release contract, release identity, staged-release validation, installer contract, doc citations, fixture portability, selector qualification, post-release smoke contract, and the release/benchmark tooling. The exact set is machine-gated — a new checker cannot ship undocumented. | [14 — Testing](14-testing-and-verification.md) §5 |
-| `.github/workflows/` (6) | `ci.yml`, `post-release-smoke.yml`, `qualify-cargo-selectors.yml`, `release-binaries.yml`, `release-drift.yml`, `validate-staged-release.yml`. | [15 — Distribution](15-distribution-and-release.md) |
+| `.github/workflows/` (7) | `ci.yml`, `post-release-smoke.yml`, `qualify-cargo-selectors.yml`, `release-binaries.yml`, `release-drift.yml`, `validate-staged-release.yml`, `windows-update-qualification.yml`. | [15 — Distribution](15-distribution-and-release.md) |
 | `packaging/` | `install.sh` and `install.ps1` plus their qualification harness. | [15 — Distribution](15-distribution-and-release.md) |
 | `release/eggpack/` | `distribution.toml` is the authority for the release target matrix. | [15 — Distribution](15-distribution-and-release.md) |
 | `completions/`, `man/` | **Generated** — do not hand-edit. Regenerate with `cargo run --quiet --features dev-tools --bin generate-docs`. | [15 — Distribution](15-distribution-and-release.md) |
