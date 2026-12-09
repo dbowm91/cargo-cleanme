@@ -33,6 +33,16 @@ on:
         required: false
         default: '150'
         type: string
+      exercise:
+        description: What to exercise - a source build, or the published release asset
+        required: false
+        default: 'source'
+        type: string
+      tag:
+        description: The release tag to exercise; defaults to the ref the run was dispatched from
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -51,11 +61,36 @@ jobs:
         shell: pwsh
         env:
           BOUND: ${{ inputs.bound_seconds }}
+          EXERCISE: ${{ inputs.exercise }}
+          TAG: ${{ inputs.tag }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $binary = 'target/release/cargo-cleanme.exe'
-          if (-not (Test-Path $binary)) { throw "the release binary was not built at $binary" }
           $bound = [int]$env:BOUND
+          $binary = 'target/release/cargo-cleanme.exe'
+          if ($env:EXERCISE -eq 'published-asset') {
+            # The bytes that ship are not the bytes a source build produces:
+            # the release asset is built by the pinned release builder, not
+            # by this runner. This mode downloads the published asset for
+            # the tag, proves it against its published sidecar, and asks it
+            # the same question. A source build that passes is evidence
+            # about the source; only this mode is evidence about the
+            # artifact.
+            $asset = 'cargo-cleanme-x86_64-pc-windows-msvc.exe'
+            $tag = if ($env:TAG) { $env:TAG } else { $env:GITHUB_REF_NAME }
+            $base = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag"
+            $binary = Join-Path $env:RUNNER_TEMP $asset
+            Invoke-WebRequest -Uri "$base/$asset" -OutFile $binary
+            $sidecar = "$binary.sha256"
+            Invoke-WebRequest -Uri "$base/$asset.sha256" -OutFile $sidecar
+            $expected = ((Get-Content $sidecar -Raw) -split '\s+')[0].ToLower()
+            $actual = (Get-FileHash -Path $binary -Algorithm SHA256).Hash.ToLower()
+            if ($expected -ne $actual) {
+              throw "the published asset digest $actual does not match its sidecar $expected"
+            }
+            Write-Host "exercising the published $asset for $tag, sha256 $actual"
+          } else {
+            if (-not (Test-Path $binary)) { throw "the release binary was not built at $binary" }
+          }
           Write-Host "qualifying $binary with a ${bound}s bound"
           $started = Get-Date
           $job = Start-Job -ScriptBlock {
