@@ -1,13 +1,13 @@
 # C055 — Cargo package staging and unproven-root reporting: closure record
 
-Status: **closing — implemented and verified in the working tree; not yet
-published.** The milestone stays **open** until a published release carries
-it (`AGENTS.md` §6). This record does not authorize a release.
+Status: **closing — implemented and verified; the hosted lanes are green;
+not yet published.** The milestone stays **open** until a published release
+carries it (`AGENTS.md` §6). This record does not authorize a release.
 
 Plan: `plans/implementation/artifact-discovery-cleanup/c055-cargo-package-staging-and-unproven-root-reporting-corrective.md`
 Repository baseline: `main` at `49be99d` (published v0.2.15)
 Date: 2026-12-09
-Implementation commit: **uncommitted** — the working tree is the implementation.
+Implementation commit: **`6b70e4b`** — `fix(src): C055 - the staging area, the unproven root, and the scope-dependent verdict`.
 
 ## What this closes
 
@@ -239,7 +239,11 @@ Run in the order `AGENTS.md` §3 sets, **after** the documentation corrections b
 
 One gate outside the ladder was also run: `python3 scripts/check-release-contract.py` — "5 contracted targets, 11 release assets, wrappers aligned", exit `0`.
 
-**Not run**, and therefore not claimed: `scripts/release-check.sh` (the 27-step pre-release gate, which needs a clean tree, the `eggpack` binary and toolchain 1.89); and the **hosted CI lanes** for ubuntu, macOS and Windows. The hosted lanes are recorded under *Known limitations* below.
+**Not run**, and therefore not claimed: `scripts/release-check.sh` (the 27-step pre-release gate). It is a **pre-release** gate and this is not a release — `AGENTS.md` §3 says the ladder above is the ordinary gate and that the full one is not routine verification — so it was deliberately not run, and nothing here depends on it.
+
+**The hosted lanes ran and were green.** Run **`48244126802`** on the commit `6b70e4b`, push event, every job reporting its own result: `checks (ubuntu-latest)`, `checks (macos-latest)` and `checks (windows-latest)` — success; `msrv` — success; `generated-docs` — success; `source-hygiene` — success; `installers (ubuntu-latest)`, `installers (macos-latest)` and `installers (windows-latest)` — success; `benchmark` — success. The two other workflows on the same commit were green as well: the *Release drift guard* (run `48244127676`) and the *Cargo selector qualification* (run `48244126838`).
+
+That is the evidence the plan's closure requirement 6 asks for: the staging-area fixture and the permission-denied fixture ran on all three platforms, and the library's real-`cargo package` case passed on Windows and macOS as well as on ubuntu. The local gate (`scripts/check-fixture-portability.py`) stays the proxy that proves a fixture can run where it reports success; the hosted lanes are the proof that it does.
 
 **The MSRV lane was run locally**, on toolchain 1.89, with the same two commands the hosted `msrv` job runs and the same `--locked` flag, against this tree. It is the only lane this change has executed on a second compiler, and the real-`cargo package` case passes on 1.89 as well as on 1.100. What the hosted job adds over the local run is the hosted host, and nothing else about the commands.
 
@@ -295,10 +299,14 @@ Two **Open** rows were given fresh evidence, because the rows describe the live 
   because I6 puts the reason-code and diagnostic-category vocabulary outside
   this plan's scope. The operator cannot see in the report that a staging area
   was found and exempted. Making it visible needs its own plan.
-- **The hosted lanes were not run.** The staging layout and the
-  permission-denied shape are platform-shaped, and the corpus's own gate
-  (`scripts/check-fixture-portability.py`) is the local proxy. The ubuntu,
-  macOS and Windows CI lanes for this change have **not** executed.
+- **The hosted lanes ran, and the evidence is one commit wide.** The
+  staging layout and the permission-denied shape are platform-shaped, and
+  the corpus's own gate (`scripts/check-fixture-portability.py`) is the
+  local proxy. The ubuntu, macOS and Windows CI lanes for this change have
+  now executed on the commit `6b70e4b` (run `48244126802`) and every job
+  reported success. What that evidence does **not** cover is a later
+  change to the same shapes: it is a green lane for this commit, not a
+  standing guarantee.
 - **The corpus's bare `:N` citations are not machine-gated and were not
   re-derived corpus-wide.** `AGENTS.md` §6 says so, and the corpus-wide
   re-derivation belongs to C036 (the documentation-drift corrective). The
@@ -320,7 +328,9 @@ Two **Open** rows were given fresh evidence, because the rows describe the live 
 
 ## Disposition
 
-**Conditionally closed.** The three defects are fixed in the working tree and
-the evidence above is in hand. The milestone stays **open** until a published
-release carries it. The D2 shape and the missing staging diagnostic are
-recorded above as the two things this corrective deliberately did not decide.
+**Conditionally closed.** The three defects are fixed and committed at
+`6b70e4b`, the local ladder is green, and the hosted ubuntu, macOS and
+Windows lanes are green on that commit. The milestone stays **open** until
+a published release carries it. The D2 shape and the missing staging
+diagnostic are recorded above as the two things this corrective
+deliberately did not decide.
