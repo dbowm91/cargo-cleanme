@@ -92,16 +92,22 @@ preflight refusals or the final result. The count is gated by
 `scripts/check-published-counts.py`, which re-derives it from the script
 and compares it with the number published here and in `AGENTS.md`.
 
-It invokes **twelve** `--self-test` modes
+It invokes **fifteen** `--self-test` modes
 (`scripts/release-check.sh:72, 79, 86, 90, 97, 103, 110, 112, 119, 126, 129,
-133`). That ordering is the point: a guard that has quietly stopped detecting
+133, 137, 141, 145`). That ordering is the point: a guard that has quietly stopped detecting
 its defect shape is worse than no guard, so the gate proves each one can still
 fail before trusting it to pass. Two of those guards exist because of a defect
 this repository shipped (see
 [test-evidence](../test-evidence/SKILL.md)).
 
+**A tagged run executes fourteen of them, not fifteen.** The identity check is
+the one that changes: given a release tag it runs
+`check-release-identity.py --tag` instead, and its `--self-test` line is
+skipped. The published count is the number of `--self-test` invocations the
+script carries, which is the number the tree can be checked against.
+
 **But the inventory is not uniform, and the uniform claim is a trap.** Of the
-**17** scripts in `scripts/`, **11** implement `--self-test`. Six do not:
+**20** scripts in `scripts/`, **14** implement `--self-test`. Six do not:
 
 - `release-check.sh` itself — it *invokes* fifteen self-tests, and provides none
 - `gen-release-workflow-shape.py`
@@ -110,7 +116,7 @@ this repository shipped (see
 - `validate-staged-release.py`
 - `post-release-smoke.sh`
 
-`packaging/tests/test_installers.py` **does** have one, and it is the twelfth
+`packaging/tests/test_installers.py` **does** have one, and it is the tenth
 invocation. An earlier version of this skill said "each static guard runs its
 own `--self-test` first", which was false for six of them. If you close one of
 the six gaps, close it with a self-test — a guard that stopped guarding is
@@ -150,6 +156,13 @@ are installable" (it is twenty-two). The published count is always **one
 higher** than the installable count once a yanked release is in the series, and
 the two errors above are what you get when you swap them. State both numbers,
 or neither.
+
+The count is the **tag count**. `scripts/check-published-counts.py` compares
+this paragraph with the repository's `v*` tags, so the release commit has to
+publish the count its own tag creates — and the tag is pushed **before** the
+branch, because the CI lane a tag push triggers checks out the whole history
+and would otherwise see one tag fewer. The gate is
+`scripts/check-published-counts.py`; the tags are the authority.
 
 ## Non-obvious traps
 

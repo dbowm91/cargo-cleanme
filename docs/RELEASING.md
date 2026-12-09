@@ -18,18 +18,28 @@ The order matters. Publication is last because it is the only irreversible step.
 1. Land the release content on `main` and get CI green.
 2. Bump `version` in `Cargo.toml`, update `CHANGELOG.md`, and land that as its
    own commit. The version in the tree must equal the version you will publish.
-3. Run the complete local gate (below). It must be green on a clean tree.
-4. Tag the release commit and push the tag.
-5. Dispatch `Eggpack candidate builds`
+3. Tag the release commit.
+4. Run the complete local gate (below) with the tag as its argument. It must be
+   green on a clean tree. **The tag comes before the gate, not after it** —
+   `scripts/check-release-identity.py --tag` refuses a tag that does not exist,
+   and `scripts/check-published-counts.py` compares the published-release count
+   with the repository's `v*` tags, so the count the release publishes has to
+   agree with the tag being cut.
+5. Push the tag, then push the branch. **That order is load-bearing.** A tag
+   push triggers the CI lane, and the published-count guard reads the whole
+   history, so the lane a tag push triggers sees the tag it just pushed. The
+   tagged commit therefore has to publish the count its own tag creates, and a
+   branch push that lands before the tag sees one tag fewer and fails.
+6. Dispatch `Eggpack candidate builds`
    (`.github/workflows/release-binaries.yml`) against that exact tag. The
    `Release drift guard` workflow (`.github/workflows/release-drift.yml`) is a
    different workflow: it runs on pushes and pull requests to `main` and checks
    that the generated release workflow has not drifted.
-6. Inspect the **draft** release Eggpack staged. Verify the inventory and every
+7. Inspect the **draft** release Eggpack staged. Verify the inventory and every
    asset digest. This is a human review gate.
-7. Publish the draft.
-8. Publish the crate to crates.io.
-9. Run the external smoke below, from outside the repository.
+8. Publish the draft.
+9. Publish the crate to crates.io.
+10. Run the external smoke below, from outside the repository.
 
 ## The complete local gate
 
@@ -39,7 +49,7 @@ cargo install --git https://github.com/eggstack/eggpack --rev <revision> --locke
 scripts/release-check.sh
 ```
 
-`release-check.sh` runs **24 labelled steps**, in order — each one announced by a
+`release-check.sh` runs **27 labelled steps**, in order — each one announced by a
 `release-check: …` header as it starts. This document does not restate that
 list: a partial enumeration of a gate looks authoritative and is not, and the
 script is the list. Read `scripts/release-check.sh` for what it runs.
@@ -52,13 +62,14 @@ check, whose `--self-test` was added in C022 — before it, this paragraph was a
 claim the gate did not honour.
 
 Not every script in `scripts/` has a `--self-test`, and the gate does not
-pretend otherwise. **Eleven of the seventeen** implement one; the six that do
+pretend otherwise. **Fourteen of the twenty** implement one; the six that do
 not are `release-check.sh` itself, `gen-release-workflow-shape.py`,
 `release-benchmark.py`, `smoke-release-candidate.py`,
 `validate-staged-release.py`, and `post-release-smoke.sh`.
-`release-check.sh` is the interesting one: it *invokes* twelve other
+`release-check.sh` is the interesting one: it *invokes* fifteen other
 self-tests rather than providing one, because it is a composite gate rather
-than a checker. `packaging/tests/test_installers.py` does have one, and the
+than a checker. A run given a release tag executes **fourteen** of them: the
+identity check then runs in its tagged form, and its `--self-test` is skipped. `packaging/tests/test_installers.py` does have one, and the
 gate runs it. **A new guard must ship with a `--self-test`** — a guard that
 stopped guarding is worse than no guard.
 
@@ -428,9 +439,12 @@ python3 scripts/check-release-identity.py --tag v0.1.2 \
 The publishing order that makes the deviation impossible:
 
 1. Commit the release content, including the version bump and changelog.
-2. `bash scripts/release-check.sh v0.1.2` on a **clean** tree at the release
-   commit. It refuses a dirty tree.
-3. Tag that exact commit: `git tag v0.1.2`.
+2. Tag that exact commit: `git tag v0.1.2`.
+3. `bash scripts/release-check.sh v0.1.2` on a **clean** tree at the release
+   commit. It refuses a dirty tree. The gate comes **after** the tag, not
+   before it: the identity check refuses a tag that does not exist, and the
+   published-count check compares the count the release publishes with the
+   repository's tags.
 4. Verify the tag: `python3 scripts/check-release-identity.py --tag v0.1.2`.
 5. Dispatch Eggpack at `v0.1.2`, qualify, and stage the draft.
 6. Publish the crate **from a detached checkout of the tag**, not from `main`:
