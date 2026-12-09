@@ -1708,7 +1708,7 @@ moved it into `output.rs` specifically to give it a testable seam, and it now
 has four contract cases at `output.rs:1108-1131`, `1136-1147`, `1150-1186`, `1190-1207` (the last of
 which asserts the *whole* stream — newline included — parses as exactly one JSON
 document). `main.rs` calls it from one place (`main.rs:188-191`), and
-`UpdatePlan` is defined at `update.rs:269` and tested inside `update.rs`'s own
+`UpdatePlan` is defined at `update.rs:275` and tested inside `update.rs`'s own
 module.
 
 The document remains the only machine-readable surface that bypasses

@@ -71,9 +71,9 @@ verification ladder — is inventoried in
 
 ## 2. Distribution channels
 
-`Provenance` (`src/update.rs:163-189`) has exactly four variants, and each
+`Provenance` (`src/update.rs:169-195`) has exactly four variants, and each
 channel maps to one of them. The classification is computed by
-`classify_provenance_in` (`src/update.rs:459`), which is a positive-evidence
+`classify_provenance_in` (`src/update.rs:465`), which is a positive-evidence
 decision: it never infers ownership from a filename or a directory shape.
 
 | Channel | Mechanism | Platforms | Install location | `Provenance` |
@@ -98,7 +98,7 @@ chooses `/usr/local/bin` (elevated) or `$HOME/.local/bin` (normal user)
 `VerifiableSelfManaged`. The source comment on that fall-through names the
 installers directly: it "keeps the published installer's `/usr/local/bin` and
 `~/.local/bin` on the self-managed path", because "'no Cargo evidence anywhere'
-must remain eligible" (`src/update.rs:543-548`). **If either installer were
+must remain eligible" (`src/update.rs:549-554`). **If either installer were
 changed to install into `$CARGO_HOME/bin`, every installation it created would
 immediately become un-updatable.** That is a cross-component coupling invisible
 from either side alone.
@@ -106,22 +106,22 @@ from either side alone.
 **The classification is by positive record, not by location.** A binary sitting
 inside `<cargo root>/bin` is `CargoManaged` only if Cargo's own metadata records
 this package and this binary name there; if the root records nothing, the result
-is `UnprovableOwnership`, not `CargoManaged` (`src/update.rs:492-535`). The
+is `UnprovableOwnership`, not `CargoManaged` (`src/update.rs:498-541`). The
 same applies to the ancestor scan that covers `cargo install --root DIR`
-(`src/update.rs:538-552`). A directory that merely *looks* like an install root
+(`src/update.rs:544-558`). A directory that merely *looks* like an install root
 is not evidence.
 
 The load-bearing property is therefore **distinguishability**, and it holds with
 four outcomes rather than two. Self-update is entitled to replace only a
 `VerifiableSelfManaged` installation, and only after re-proving the destination
 by its exact prior digest under the mutation lock
-(`src/update.rs:180-183`; `LiveDigestVerifier` at `src/update.rs:239`, and
-its `verify` implementation at `src/update.rs:244`). A `CargoManaged`
+(`src/update.rs:186-189`; `LiveDigestVerifier` at `src/update.rs:245`, and
+its `verify` implementation at `src/update.rs:250`). A `CargoManaged`
 installation must be refused with the corrective command printed instead —
 `cargo install cargo-cleanme --locked --force`
-(`src/update.rs:205-216`) — because replacing it in place would make
+(`src/update.rs:211-222`) — because replacing it in place would make
 `cargo install --list` and Cargo's uninstall bookkeeping lie. `UnprovableOwnership`
-is refused too, with its own remediation (`src/update.rs:222-225`).
+is refused too, with its own remediation (`src/update.rs:228-231`).
 
 That distinction is not cosmetic. The `v0.1.3 → v0.1.4` rehearsal (C017) found a
 `CargoManaged` binary that was misdetected and silently replaced, and it shipped

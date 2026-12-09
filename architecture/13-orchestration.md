@@ -181,7 +181,7 @@ or `UpdateError::NewerThanPublished` — is reported in prose and exits **0**
 (`:150``, `:181``), so schedulers do not alert on "already up to date", matching
 `docs/TROUBLESHOOTING.md` calling that state success. Every other
 `UpdateError` still converts via `From<UpdateError> for AppError`
-(`src/update.rs:355`) to `AppError::Provenance` or `AppError::Update`,
+(`src/update.rs:361`) to `AppError::Provenance` or `AppError::Update`,
 both exit 2. Before M012B the benign variants shared that exit-2 path, which is
 what the previous revision of this file recorded as a defect.
 
