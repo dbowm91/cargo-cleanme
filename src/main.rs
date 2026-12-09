@@ -517,8 +517,8 @@ fn run_cleanup(
         &selection,
     );
     renderer.finish_and_clear();
-    let report = cleanup?;
-    emit_cleanup_result(&report, &resolved, options, mode, wall_start)
+    let mut report = cleanup?;
+    emit_cleanup_result(&mut report, &resolved, options, mode, wall_start)
 }
 
 fn build_policy(
@@ -581,6 +581,7 @@ fn empty_clean_report(
         effective_policy,
         selector,
         roots_blocked: 0,
+        unproven_roots: Vec::new(),
     }
 }
 
@@ -632,7 +633,7 @@ fn emit_blocked_or_empty(
         // path. Here nothing was traversed, so the only notices are the
         // omission ones — counted the way the stderr counts them, one per
         // (reason, noun) group, so the JSON agrees with the stderr lines.
-        let report = empty_clean_report(
+        let mut report = empty_clean_report(
             mode,
             resolved.omitted_diagnostics.len(),
             Some(block),
@@ -640,7 +641,7 @@ fn emit_blocked_or_empty(
             Some(policy),
             selector,
         );
-        emit_cleanup(&report, resolved, &resolved.roots, options, "")?;
+        emit_cleanup(&mut report, resolved, &resolved.roots, options, "")?;
         return Ok(BlockedOrEmptyDecision::Exit(1));
     }
     if resolved.roots.is_empty() {
@@ -651,7 +652,7 @@ fn emit_blocked_or_empty(
         // the blocked scope above and with the engine path: the omission
         // notices, counted the way the stderr counts them (one per group), so
         // the JSON agrees with the stderr lines.
-        let empty = empty_clean_report(
+        let mut empty = empty_clean_report(
             mode,
             resolved.omitted_diagnostics.len(),
             None,
@@ -669,14 +670,14 @@ fn emit_blocked_or_empty(
             // guidance and belongs on stderr.
             eprintln!("cargo-cleanme: {FULL_COLD_START_NOTE}");
         }
-        emit_cleanup(&empty, resolved, &[], options, empty_note)?;
+        emit_cleanup(&mut empty, resolved, &[], options, empty_note)?;
         return Ok(BlockedOrEmptyDecision::Exit(0));
     }
     Ok(BlockedOrEmptyDecision::Continue { policy, selector })
 }
 
 fn emit_cleanup_result(
-    report: &cargo_cleanme::cleanup::CleanReport,
+    report: &mut cargo_cleanme::cleanup::CleanReport,
     resolved: &ResolvedCleanup,
     options: RunOptions,
     mode: cargo_cleanme::cleanup::CleanMode,
@@ -1428,12 +1429,17 @@ fn admit_automatic(
 /// The scope label comes from the resolved scope, so a JSON consumer never has
 /// to infer operation/scope/mode from argv spelling.
 fn emit_cleanup(
-    report: &cargo_cleanme::cleanup::CleanReport,
+    report: &mut cargo_cleanme::cleanup::CleanReport,
     resolved: &ResolvedCleanup,
     roots: &[std::path::PathBuf],
     options: RunOptions,
     empty_note: &str,
 ) -> Result<(), AppError> {
+    // The learned roots whose coverage could not be proven decide the exit
+    // code, so the report carries them into the machine contract. The
+    // resolution knows them and the engine does not, so this is the one
+    // place both are in scope.
+    report.unproven_roots = resolved.unproven_roots.clone();
     if options.format == OutputFormat::Json {
         // Like scan: serialization failure is a usage error (exit 2), never a
         // panic (exit 101).
@@ -2366,6 +2372,20 @@ mod tests {
             cleanup_exit_code(&roots_blocked, &[]),
             1,
             "a blocked learned root is exit 1 even when other units were cleaned"
+        );
+        // The envelope has to explain the exit code it sits beside. Without
+        // the unproven roots it would report a clean run and no failure.
+        let mut report = empty_report();
+        report.unproven_roots = unproven.clone();
+        let json = serde_json::to_value(cargo_cleanme::output::cleanup(&report, "full", None))
+            .expect("the envelope serializes");
+        assert_eq!(
+            json["result"]["summary"]["unproven_roots"], 1,
+            "the summary counts the roots that decided the exit code: {json}"
+        );
+        assert_eq!(
+            json["result"]["unproven_roots"][0]["root"], "/work/unproven",
+            "the root is named: {json}"
         );
         for code in [
             CleanupReasonCode::SkippedRootBlocked,

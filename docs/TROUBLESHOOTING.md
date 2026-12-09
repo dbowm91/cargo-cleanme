@@ -33,6 +33,8 @@ cargo cleanme ~/projects/my-app --dry-run
 
 The default recent-activity window is 300 seconds. Recently used projects are protected. Wait for the window to pass rather than changing timestamps.
 
+A target directory that holds a checked-in package directory is not build output: it is never cleaned, and the report says so. Cargo's own `cargo package` staging area is not such a package — Cargo wrote it and Cargo removes it with the rest of the target directory — so it does not withhold the directory.
+
 ## Cleanup is blocked or exits 1
 
 Check the report and stderr for discovery errors or unresolved manifests inside the selected proof boundary. An unresolved manifest outside that boundary is reported but does not block the selected cleanup. A known output location may hold only overlapping cleanup units; an unknown location can block the boundary.
@@ -43,7 +45,7 @@ For a manifest Cargo cannot resolve, try:
 cargo locate-project --workspace --manifest-path /path/to/Cargo.toml
 ```
 
-Fix the manifest or workspace configuration, then preview the same scope again. A Full cleanup rechecks learned roots. It may clean proven roots and still exit `1` if another root cannot be proven. If no roots are learned, run [the machine reconciliation](USAGE.md#commands-and-scopes) first; that guide explains the cold-start note and exit behavior.
+Fix the manifest or workspace configuration, then preview the same scope again. A Full cleanup rechecks learned roots. It may clean proven roots and still exit `1` if another root cannot be proven; in `--format json` those roots are listed in `result.unproven_roots` and counted in `result.summary.unproven_roots`, so the envelope explains the exit code. The log line carries the count (`unproven_roots=N`) and never the path. If no roots are learned, run [the machine reconciliation](USAGE.md#commands-and-scopes) first; that guide explains the cold-start note and exit behavior.
 
 ## A filter seems to have no effect
 

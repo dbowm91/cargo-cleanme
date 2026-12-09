@@ -1568,6 +1568,30 @@ pub(crate) fn inside_source_tree_dirs(covering: &Path, source_dirs: &[PathBuf]) 
     source_dirs.iter().any(|dir| contains(dir, covering))
 }
 
+/// True when `path` is exactly a resolved workspace's own output directory.
+///
+/// Cargo's metadata names the target directory a workspace owns, so a path
+/// that matches it is build output by construction rather than by
+/// inference. Both spellings are compared: the physical path is what the
+/// measurement walked, the logical path is what the operator wrote.
+///
+/// This is the exemption a nested independent workspace needs. Its own
+/// target directory can sit inside another workspace's source tree — under
+/// a `tests/` directory, say — and that overlap is incidental: the
+/// enclosing workspace's `cargo clean` cannot reach it, and the directory
+/// holds build output rather than sources. The two checks that name the
+/// *victim* package, the conventional-directory name and the on-disk
+/// containment check, still refuse such a root.
+pub(crate) fn is_workspace_output_path(path: &Path, workspaces: &[ResolvedWorkspace]) -> bool {
+    workspaces.iter().any(|workspace| {
+        [&workspace.output.target, &workspace.output.build]
+            .iter()
+            .any(|root| {
+                root.physical_path.as_deref() == Some(path) || root.logical_path.as_path() == path
+            })
+    })
+}
+
 /// True when `covering` sits inside a conventional source directory of a
 /// package that is visible on disk, whether or not that package resolved.
 ///
@@ -1980,7 +2004,13 @@ fn classify_group(
             // An output root that lives *inside* a crate's source tree is
             // that crate's source, not a build artifact. The on-disk form
             // still sees a package whose metadata never resolved.
-            || inside_source_tree_dirs(c, source_dirs)
+        //
+        // A resolved workspace's own output directory is exempt from this
+        // clause: Cargo's metadata named it, so it is build output by
+        // construction. The two checks that name the victim package still
+        // refuse it, so a `target-dir` pointed into a source tree stays
+        // refused.
+            || (!is_workspace_output_path(c, workspaces) && inside_source_tree_dirs(c, source_dirs))
             || inside_package_source_on_disk(c)
     });
     // A covering root that lives *inside* a package directory. The
@@ -2426,6 +2456,12 @@ fn size_and_assemble_group_outcomes(
         // discovery cannot see the package: it does not descend into an
         // output root, so the victim is exactly the package the resolved
         // universe does not contain.
+        //
+        // Cargo's own `cargo package` staging area is not such a package: it
+        // is a copy Cargo made under the target directory, and Cargo removes
+        // it with the rest of that directory. The measurement tells the two
+        // apart, so a target directory that holds build output and a staging
+        // area stays eligible.
         //
         // The traversal that sized the root visited every entry under it, so
         // this costs nothing extra.
@@ -5819,6 +5855,149 @@ mod tests {
                 .iter()
                 .any(|d| d.message.contains("holds the package directory")),
             "the operator has to be told why nothing is cleaned: {diags:?}"
+        );
+    }
+
+    /// Cargo's own `cargo package` staging area does not cost the operator
+    /// the whole output root.
+    ///
+    /// `cargo package` stages the crate it is about to publish under
+    /// `<target-dir>/package/<name>-<version>/` and writes the manifest it
+    /// normalized beside the manifest it read. The staging tree is Cargo's
+    /// own output, and `cargo clean` removes it with the rest of the target
+    /// directory, so it holds no checked-in sources.
+    #[test]
+    fn a_cargo_package_staging_area_does_not_disqualify_the_output_root() {
+        let d = tempfile::tempdir().unwrap();
+        let ws_root = std::fs::canonicalize(d.path()).unwrap().join("ws");
+        std::fs::create_dir_all(ws_root.join("src")).unwrap();
+        std::fs::write(
+            ws_root.join("Cargo.toml"),
+            b"[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(ws_root.join("src/lib.rs"), b"fn main() {}\n").unwrap();
+        // The staging tree Cargo would leave behind.
+        let staging = ws_root.join("target/package/app-0.1.0");
+        std::fs::create_dir_all(staging.join("src")).unwrap();
+        std::fs::write(
+            staging.join("Cargo.toml"),
+            b"[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            staging.join("Cargo.toml.orig"),
+            b"[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(staging.join("src/lib.rs"), b"fn main() {}\n").unwrap();
+        std::fs::write(ws_root.join("target/artifact.bin"), vec![1u8; 512]).unwrap();
+        let old = SystemTime::now() - Duration::from_secs(3600);
+        backdate_tree(&ws_root, old);
+
+        let ws = workspace_with_output(
+            &ws_root,
+            vec![ws_root.clone()],
+            Some(ws_root.join("target")),
+            false,
+        );
+        let groups = build_groups(std::slice::from_ref(&ws));
+        assert_eq!(groups.len(), 1, "{groups:?}");
+        assert_eq!(
+            groups[0].ownership,
+            OutputOwnershipClass::PrivateBounded,
+            "Cargo's own staging area is not a source tree"
+        );
+        let start = SystemTime::now() + Duration::from_secs(1);
+        let cutoff = start.checked_sub(Duration::from_secs(300)).unwrap();
+        let mut counters = ScanCounters::default();
+        let mut diags = Vec::new();
+        let noop = NoopObserver;
+        let outcomes = analyze_groups_detailed(
+            std::slice::from_ref(&ws),
+            groups,
+            start,
+            cutoff,
+            Duration::from_secs(300),
+            &mut counters,
+            &mut diags,
+            &noop,
+        );
+        assert_eq!(outcomes.len(), 1);
+        assert!(
+            outcomes[0].measured.is_some(),
+            "a staging area must not cost the operator the root: {outcomes:?}"
+        );
+        assert_eq!(outcomes[0].skip, None, "the root is eligible");
+        assert!(
+            !diags
+                .iter()
+                .any(|d| d.message.contains("holds the package directory")),
+            "nothing is refused, so nothing is reported: {diags:?}"
+        );
+    }
+
+    /// A nested workspace's own target directory is cleanable in the
+    /// enclosing scope.
+    ///
+    /// A crate that declares its own `[workspace]` table is an independent
+    /// workspace, and the target directory it names is its own Cargo output.
+    /// When that target directory happens to sit inside the enclosing
+    /// workspace's `tests/` directory, the enclosing scope used to refuse it
+    /// while a scoped run cleaned it — one directory, two verdicts. The
+    /// enclosing workspace's `cargo clean` cannot reach that directory, so
+    /// refusing it withheld reclaimable bytes for nothing.
+    #[test]
+    fn a_nested_workspaces_own_target_directory_is_cleanable_in_the_enclosing_scope() {
+        let d = tempfile::tempdir().unwrap();
+        let ws_root = std::fs::canonicalize(d.path()).unwrap().join("ws");
+        let nested_root = ws_root.join("tests/nested");
+        std::fs::create_dir_all(ws_root.join("src")).unwrap();
+        std::fs::create_dir_all(nested_root.join("src")).unwrap();
+        std::fs::create_dir_all(nested_root.join("target")).unwrap();
+        std::fs::write(
+            ws_root.join("Cargo.toml"),
+            b"[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(ws_root.join("src/lib.rs"), b"fn main() {}\n").unwrap();
+        std::fs::write(
+            nested_root.join("Cargo.toml"),
+            b"[workspace]\n\n[package]\nname = \"nested\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(nested_root.join("src/lib.rs"), b"fn main() {}\n").unwrap();
+        std::fs::write(nested_root.join("target/artifact.bin"), vec![1u8; 512]).unwrap();
+        let old = SystemTime::now() - Duration::from_secs(3600);
+        backdate_tree(&ws_root, old);
+
+        let ws = workspace_with_output(
+            &ws_root,
+            vec![ws_root.clone()],
+            Some(ws_root.join("target")),
+            false,
+        );
+        let nested = workspace_with_output(
+            &nested_root,
+            vec![nested_root.clone()],
+            Some(nested_root.join("target")),
+            false,
+        );
+        let groups = build_groups(&[ws, nested]);
+        let nested_group = groups
+            .iter()
+            .find(|g| g.display == nested_root.join("target"))
+            .unwrap_or_else(|| {
+                panic!("the nested workspace's own target directory is a group: {groups:?}")
+            });
+        assert_eq!(
+            nested_group.ownership,
+            OutputOwnershipClass::PrivateBounded,
+            "the nested workspace's own target directory is its Cargo output, not the enclosing workspace's source tree"
+        );
+        assert!(
+            !nested_group.source_overlap,
+            "the overlap with the enclosing workspace's tests directory is incidental"
         );
     }
 

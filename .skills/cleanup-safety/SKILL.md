@@ -50,7 +50,7 @@ This skill is about *how to change it without weakening it*.
    same invocation; such a unit is skipped **whole**.
 6. **The discovery universe may only ever grow.** ADR 009 widened the
    maintenance scope by adding the working directory — *added*, never
-   substituted for the Routine roots (`src/main.rs:1202-1213`). A wider
+   substituted for the Routine roots (`src/main.rs:1203-1214`). A wider
    universe can only reclassify `shared` bytes to `private`; it can never
    promote an unproven shared output. Any change that **narrows** the
    universe re-opens exactly the hazard invariant 1 exists to prevent, so
@@ -125,7 +125,7 @@ Every `Cargo.toml` under the selected cleanup root must be accounted for by
 direct successful resolution or by successful workspace metadata listing it as a
 member/root. What happens to the ones that remain is a **three-way split**
 (ADR 007 §1–§4, amended by ADR 010 on 2026-11-09, implemented by
-`split_unresolved_for_boundary`, `src/cleanup.rs:3909-3945`, and
+`split_unresolved_for_boundary`, `src/cleanup.rs:3918-3954`, and
 `classify_output_claims`, `src/cleanup.rs:453-489`):
 
 | Where the unresolved manifest is | What happens |
@@ -141,7 +141,7 @@ anchor, the explicit roots, or, on `--full`, each proven learned root.
 Cleaning a healthy boundary while poison exists elsewhere is the *intended*
 behaviour, precisely so that a boundary clean can never be read as a system
 clean. The regression test is `out_of_anchor_poison_does_not_block_anchor`
-(`src/cleanup.rs:8015`) — it **fails by construction** against the old
+(`src/cleanup.rs:8033`) — it **fails by construction** against the old
 whole-scope rule, which is what makes it worth keeping.
 
 Read-only scans stay partial-result tolerant; cleanup does not. That asymmetry
@@ -155,9 +155,9 @@ is intentional.
 Note the consequence for tests: asserting "zero clean spawns" under a blocked
 boundary is the strongest available assertion, and `cleanup.rs` has several —
 `metadata_failure_blocks_boundary_with_zero_spawns`
-(`src/cleanup.rs:6266`) and
+(`src/cleanup.rs:6282`) and
 `violated_admission_premise_blocks_with_zero_cargo_spawns`
-(`src/cleanup.rs:9520`). Prefer that over asserting an error message.
+(`src/cleanup.rs:9538`). Prefer that over asserting an error message.
 
 ## The Full cleanup gate is per-root, not whole-scope
 
@@ -171,15 +171,15 @@ rules is not comparable to the verdict it stands in for.
 The gate returns a verdict, not a refusal (`src/policy.rs:551-620`):
 
 - A **proven** root is a cleanup candidate.
-- An **unproven** root is disclosed on stderr (`src/main.rs:600-605`) and its
+- An **unproven** root is disclosed on stderr (`src/main.rs:601-606`) and its
   workspaces leave the *candidate* set — each is still discovered and
   classified, and each appears in the report with the typed reason
   `skipped_incomplete_coverage` (`src/cleanup.rs:250-269`).
 - If **no** root could be proven, the operation **blocks** with the standard
-  unproven-ownership scope block (`src/main.rs:922-949`). It never exits 0
+  unproven-ownership scope block (`src/main.rs:923-950`). It never exits 0
   with zero rows.
 - If **some** root was unproven, the exit code is **1**
-  (`src/main.rs:955-971`), so an unattended script cannot read a partial Full
+  (`src/main.rs:956-972`), so an unattended script cannot read a partial Full
   cleanup as a complete one.
 
 The typed reason is not optional. "We could not read this root" and "you did

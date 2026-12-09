@@ -7,7 +7,7 @@ the one architecture deep dive your change touches.
 
 A single Rust crate that finds Cargo build output and cleans it **through
 Cargo**, never by deleting directories. One binary over one library of 16
-modules, 18 source files, 47,232 lines in `src/`. No async runtime of its own.
+modules, 18 source files, 47,828 lines in `src/`. No async runtime of its own.
 `cargo metadata` is the only binary dependency that matters for safety.
 
 The working tree is **0.2.15, the published version**; `CHANGELOG.md` has no
@@ -173,7 +173,7 @@ run is worse than no record, because the next milestone trusts it.
 
 - **One spawn boundary.** Every external `cargo` invocation goes through the
   `CargoRunner` / `CleanupRunner` traits (`src/workspace.rs:29` for
-  `cargo metadata`, `src/cleanup.rs:1467` for `cargo clean`) so tests can
+  `cargo metadata`, `src/cleanup.rs:1475` for `cargo clean`) so tests can
   substitute fakes. Do not add a bare `Command::new("cargo")` — that seam is the
   project's main testability mechanism and its main risk.
 - **`config.toml` is a compile-time input.** `src/config.rs:12` embeds it with
@@ -255,10 +255,10 @@ source of truth for module line counts and the inline-test total; verify each
 against `src/`, fix the overview first, then align the deep dives.
 
 The same rule applies to **per-platform test counts**, which have disagreed
-across three documents: they are 631 declared, 629 on Linux, 575 on Windows,
-625 on macOS. Those three figures count `src/` — the **lib target and the bin
+across three documents: they are 642 declared, 640 on Linux, 586 on Windows,
+636 on macOS. Those three figures count `src/` — the **lib target and the bin
 target together** — while a CI lane prints one number per target, so the Linux
-lane's library line reads 617 and the Windows lane's 564. Derive them with a
+lane's library line reads 628 and the Windows lane's 575. Derive them with a
 brace-tracking parser that evaluates each
 test's *effective* gate set against `rustc --print cfg --target <triple>`, and
 cross-check against `cargo test --lib --bins -- --list`. **Count the tests a gate
@@ -281,7 +281,15 @@ library binary carried exactly the 564 derived lib tests and none of the 55
 excluded ones, and the cross-compiled bin binary carried 11 of its 12. The
 hosted Windows lane has since **executed** the same set rather than merely
 carrying it: run `48172184015` reported 564 library and 11 binary tests, the
-575 this section claims.
+575 this section then claimed.
+
+That evidence describes the **2026-12-08** tree and has **not** been re-run
+since. The current tree derives 575 library and 11 binary tests on Windows —
+the same 56 gates, one more library test than then — so the Windows figure is
+now *derived* rather than executed; the cross-compile has to be repeated before
+that number is executed again. The macOS figure was re-checked by execution on
+2026-12-09: the host's own `cargo test --lib --bins -- --list` carries exactly
+the derived 636 names.
 
 ## 7. Planning and decision records
 

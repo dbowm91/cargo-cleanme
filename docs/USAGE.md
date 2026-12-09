@@ -69,6 +69,8 @@ A shared output directory is eligible only when every known workspace using it i
 
 An unresolved manifest inside the selected proof boundary can block cleanup or hold affected units. An unresolved manifest outside the boundary is reported but does not block the selected cleanup. A bounded cleanup does not claim the rest of the machine is clear.
 
+A target directory that holds a checked-in package directory is not build output and is never cleaned. Cargo's own `cargo package` staging area is not such a package: Cargo wrote it under the target directory and Cargo removes it with the rest of that directory, so it does not withhold the directory from cleanup.
+
 `cleanup.allowed_output_roots` authorizes already-proven private output outside the requested root. It cannot prove ownership or make uncertain output eligible.
 
 ## Configuration
@@ -105,7 +107,7 @@ The log line is limited to 384 bytes, excludes paths, and may omit optional fiel
 | `1` | An incomplete scan or cleanup report, blocked or partial cleanup, a failed cleanup unit, or an editor that exits unsuccessfully. |
 | `2` | Invalid invocation, configuration, or a fatal error before a report, including update failures. |
 
-A Full cleanup can clean proven roots and still exit `1` if another learned root could not be proven. Use the process exit code, not only the bounded log line. If the editor launches but exits unsuccessfully, `config edit` exits `1` and reports the editor's status in its message; it does not propagate that status. Failure to resolve or launch the editor is fatal and exits `2`.
+A Full cleanup can clean proven roots and still exit `1` if another learned root could not be proven. Use the process exit code, not only the bounded log line. In JSON, those roots are listed in `result.unproven_roots` and counted in `result.summary.unproven_roots`, so the envelope explains the exit code. If the editor launches but exits unsuccessfully, `config edit` exits `1` and reports the editor's status in its message; it does not propagate that status. Failure to resolve or launch the editor is fatal and exits `2`.
 
 ## See also
 

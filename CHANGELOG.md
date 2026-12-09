@@ -6,6 +6,35 @@ All notable changes to cargo-cleanme are documented here. The format follows
 stance: the `0.x` line may make breaking changes in any release, and the
 command-line, JSON, and release-asset contracts are the stable surface.
 
+## [Unreleased]
+
+### Fixed
+
+- **A `cargo package` staging area no longer disqualifies a target directory.**
+  Cargo stages the crate it is about to publish under
+  `<target-dir>/package/<name>-<version>/` and removes that staging tree with
+  the rest of the target directory. The tool used to treat any manifest under
+  a measured target directory as checked-in sources, so a staging area made the
+  whole directory ineligible and unsized. Cargo's staging area is now
+  distinguished from a genuine package directory, and a target directory that
+  holds only build output and a staging area is measured and cleaned. A
+  genuinely nested source directory is still refused, and an unfamiliar or
+  half-written staging shape still fails closed.
+- **A nested workspace's own target directory is cleanable in the enclosing
+  scope.** A crate that declares its own `[workspace]` table is an
+  independent workspace, and the target directory it names is its own Cargo
+  output. When that directory happens to sit inside the enclosing workspace's
+  source tree, the enclosing scope used to refuse it while a scoped run
+  cleaned it. The enclosing workspace's `cargo clean` cannot reach it, so the
+  refusal withheld reclaimable bytes for nothing.
+- **An unproven learned root is now in the JSON envelope.** A Full cleanup
+  that skips a learned root it could not prove exits `1`, but the envelope
+  reported `scope_blocked: false`, `skipped: 0`, and `failed: 0`, and only
+  a stderr line disclosed the reason. The envelope now carries
+  `result.unproven_roots` — each skipped root with its reason — and
+  `result.summary.unproven_roots` counts them. The log format keeps its
+  discipline: a count, never a path.
+
 ## [0.2.15] - 2026-11-13
 
 ### Changed

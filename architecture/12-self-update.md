@@ -10,7 +10,7 @@ dependency, and the only one that writes to its own executable path.
 > **Citation health, read this before trusting a line number in this file.**
 >
 > Every source citation here is fully qualified — `src/update.rs:403`,
-> `src/main.rs:84`, `src/output.rs:900` — so `scripts/check-doc-citations.py`
+> `src/main.rs:84`, `src/output.rs:979` — so `scripts/check-doc-citations.py`
 > gates **all** of them: the file exists, the line is in range, and the range is
 > ordered. The previous revision of this file carried 257 bare `` `:N` ``
 > references that the guard could not see, and C021 measured them to be 191–503
@@ -59,7 +59,7 @@ set (`eggup-acquisition`, `eggup-core`, `eggup-eggfetch`, `Cargo.toml:92-94`) is
 disjoint from the scan path's.
 
 **The dependency arrow points one way.** `src/output.rs` depends on `update`
-(`src/output.rs:963`, `src/output.rs:1001`), never the reverse: the updater's JSON
+(`src/output.rs:1042`, `src/output.rs:1080`), never the reverse: the updater's JSON
 document is produced by `output::update_json`, not by `update.rs`. `update.rs`
 knows nothing about JSON. The consequence is that the *machine contract* for
 `update --format json` lives in the reporting module, not here — see §2.
@@ -116,8 +116,8 @@ established as 'not Cargo's'?" — and returns `true` for `Uninterpretable` alon
 (`src/update.rs:1270`).
 
 **The JSON surface is not in this module.** The document `update --format json`
-prints is built by `output::update_json` (`src/output.rs:963-991`) and written
-by `output::update_json_stream` (`src/output.rs:985-987`), which
+prints is built by `output::update_json` (`src/output.rs:1042-1070`) and written
+by `output::update_json_stream` (`src/output.rs:1064-1066`), which
 `src/main.rs:195-202` prints with a single `print!`. A *third* document is
 composed inline in `src/main.rs` for the no-op outcomes: the shared
 `update_nothing_to_do_json` helper (`src/main.rs:128-150`)
@@ -711,7 +711,7 @@ dry run still proves version comparison and target resolution.
 Consequence worth stating: a dry run on a **Cargo-managed** installation
 *succeeds*, because the gate is explicitly skipped for `check_only`. The JSON's
 `provenance` field carries `"cargo_managed"`
-(`src/output.rs:967`, via `Provenance::code`), so the information is available,
+(`src/output.rs:1046`, via `Provenance::code`), so the information is available,
 but the exit code is 0. Only a real run refuses — and a real run refuses
 *before* the network.
 

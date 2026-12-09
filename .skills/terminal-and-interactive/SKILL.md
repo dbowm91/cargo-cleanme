@@ -119,7 +119,7 @@ The other two interactive exits, for contrast:
   were run` (`src/main.rs:480-486`). A deliberate operator decision is a
   success, not a failure.
 - **A blocked scope** → the listing is refused outright
-  (`src/main.rs:798-806`) → exit **2**, with the blocked-scope detail. Offering
+  (`src/main.rs:799-807`) → exit **2**, with the blocked-scope detail. Offering
   rows from an unproven universe would be the ADR 006 shape in a new costume:
   the operator would be picking from a list whose classification is exactly what
   failed.
@@ -240,14 +240,14 @@ things to know if you build one:
   through a translating pty will hide exactly the defect you are looking for.
 - To backdate a fixture project, backdate the **directories** as well as the
   files. The activity guard keys on directory mtimes too
-  (`src/traverse.rs:698-704`), so backdating only the files leaves the fixture
+  (`src/traverse.rs:750-756`), so backdating only the files leaves the fixture
   looking active.
 
 ## The progress renderer is the other TTY surface
 
 - `should_show_progress` (`src/progress.rs:163`) is the single gate: the flag,
   the `TERM=dumb` check, and whether stderr is attended.
-- `--format json` gets **no progress at all** (`src/main.rs:1699-1701`), because
+- `--format json` gets **no progress at all** (`src/main.rs:1705-1707`), because
   the gate tests the *format* rather than the *stream*. Progress is on stderr,
   so a `jq` consumer is unaffected — but a minutes-long JSON scan gives the
   operator nothing.

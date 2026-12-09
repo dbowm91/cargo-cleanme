@@ -983,6 +983,14 @@ pub struct CleanReport {
     /// Proven learned roots a Full cleanup blocked. Not a JSON
     /// field. The exit code and the log line read it; the envelope does not.
     pub roots_blocked: usize,
+    /// Learned roots whose coverage could not be proven.
+    ///
+    /// They decide the exit code, so the machine contract carries them: an
+    /// envelope that reports a clean run beside an exit code of 1 leaves an
+    /// unattended script with nothing to read. A root with no workspace
+    /// under it has no row of its own, so this is the only place the fact
+    /// appears.
+    pub unproven_roots: Vec<crate::domain::UnprovenRoot>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2554,6 +2562,7 @@ pub fn clean_with_roots_policy_selector_guarded(
         effective_policy: Some(policy.clone()),
         selector: selector.clone(),
         roots_blocked: 0,
+        unproven_roots: Vec::new(),
     };
     // The blocked report carries the counters measured up to the point the
     // block was raised, exactly as the successful path does at the end.
@@ -5252,9 +5261,16 @@ fn final_cleanup_proof_roots(
     // unit, so the set is computed once here rather than once per covering
     // root — the set is rebuilt per workspace member, and this is the proof
     // path.
+    //
+    // A resolved workspace's own output directory is exempt from the
+    // source-tree clause, exactly as it is in the classification: Cargo's
+    // metadata named it, so it is build output by construction. The
+    // on-disk containment check still refuses a root that lives inside the
+    // victim package's own source directories.
     let fresh_source_dirs = workspace::source_tree_dirs(&fresh_universe);
     if unit.covering.iter().any(|c| {
-        workspace::inside_source_tree_dirs(c, &fresh_source_dirs)
+        (!workspace::is_workspace_output_path(c, &fresh_universe)
+            && workspace::inside_source_tree_dirs(c, &fresh_source_dirs))
             || workspace::inside_package_source_on_disk(c)
     }) {
         return Err(ProofFailure::new(
@@ -7551,6 +7567,7 @@ mod tests {
             effective_policy: None,
             selector: None,
             roots_blocked: 0,
+        unproven_roots: Vec::new(),
             out_of_scope_unresolved: 0,
         };
         let text = report.render(&crate::report::HumanOptions::default());
@@ -7609,6 +7626,7 @@ mod tests {
             effective_policy: None,
             selector: None,
             roots_blocked: 0,
+        unproven_roots: Vec::new(),
             out_of_scope_unresolved: 0,
         };
         let text = report.render(&crate::report::HumanOptions::default());
@@ -9934,6 +9952,7 @@ mod tests {
             effective_policy: None,
             selector: None,
             roots_blocked: 0,
+            unproven_roots: Vec::new(),
             out_of_scope_unresolved: 0,
         };
         for i in 0..7 {
@@ -12794,6 +12813,137 @@ mod tests {
         }
     }
 
+    /// A Cargo packaging staging area in the output root reaches Cargo.
+    ///
+    /// The spawn-time re-proof measures the region again, immediately before
+    /// the spawn. A staging area must not turn that re-proof into a refusal:
+    /// it is Cargo's own output, the sizing measured the root as eligible,
+    /// and the two measurements must agree.
+    #[test]
+    fn a_staging_area_in_the_output_root_reaches_cargo() {
+        for mode in [
+            CleanMode::CargoPreview,
+            CleanMode::Simulate,
+            CleanMode::Execute,
+        ] {
+            let d = tempfile::tempdir().unwrap();
+            let root = ws_root(d.path(), "proj");
+            let out = cargo_output(&root.join("target"), 4096);
+            // The staging tree `cargo package` leaves behind.
+            let staging = out.join("package/proj-0.1.0");
+            fs::create_dir_all(staging.join("src")).unwrap();
+            fs::write(
+                staging.join("Cargo.toml"),
+                b"[package]\nname='proj'\nversion='0.1.0'\n",
+            )
+            .unwrap();
+            fs::write(
+                staging.join("Cargo.toml.orig"),
+                b"[package]\nname='proj'\nversion='0.1.0'\n",
+            )
+            .unwrap();
+            fs::write(staging.join("src/main.rs"), "fn main() {}\n").unwrap();
+            backdate(d.path(), SystemTime::now() - Duration::from_secs(3600));
+            let mut runner = StagedCargo::new();
+            runner.add(&root, out.clone(), None);
+
+            let report = clean_with(d.path(), 0, &[], mode, &runner, &NoopObserver).unwrap();
+            let row = report
+                .results
+                .iter()
+                .find(|r| r.display_path == canonical(&root))
+                .unwrap_or_else(|| {
+                    panic!("{mode:?}: the root must be reported: {:?}", report.results)
+                });
+            assert!(
+                matches!(
+                    row.outcome,
+                    CleanOutcome::Cleaned | CleanOutcome::Simulated | CleanOutcome::Previewed
+                ),
+                "{mode:?}: a staging area must not cost the operator the root: {row:?}"
+            );
+            if matches!(mode, CleanMode::CargoPreview | CleanMode::Execute) {
+                // A simulation spawns nothing by design. The other two modes
+                // reach Cargo, so the re-proof let the root through.
+                assert!(
+                    !runner.clean_calls().is_empty(),
+                    "{mode:?}: the root must reach Cargo: {:?}",
+                    report.results
+                );
+            }
+        }
+    }
+
+    /// Cargo removes its own packaging staging area.
+    ///
+    /// The premise of the staging rule is that `cargo clean` takes the
+    /// staging tree with it, so the root is reclaimable. This case runs the
+    /// real Cargo through the runner seam: `cargo package` stages the crate,
+    /// and `cargo clean --dry-run --verbose` reports the staging files among
+    /// the ones it would remove.
+    #[test]
+    fn cargo_clean_removes_the_packaging_staging_area() {
+        let d = tempfile::tempdir().unwrap();
+        let root = ws_root(d.path(), "staged");
+        fs::write(
+            root.join("Cargo.toml"),
+            b"[package]\nname='staged'\nversion='0.1.0'\nedition='2021'\ndescription='staged'\nlicense='MIT'\n",
+        )
+        .unwrap();
+        let target = root.join("target");
+        // The sandbox may set `CARGO_TARGET_DIR` globally; the runner strips
+        // it, and this case names the fixture's own target directory so the
+        // staging tree lands where the assertion looks for it.
+        let env = [(
+            OsString::from("CARGO_TARGET_DIR"),
+            target.clone().into_os_string(),
+        )];
+        let runner = SystemCleanupRunner;
+        let packaged = runner
+            .run_with_env(
+                &root,
+                &[OsString::from("package"), OsString::from("--allow-dirty")],
+                &env,
+            )
+            .expect("cargo package runs");
+        assert!(
+            packaged.success,
+            "cargo package failed: {}",
+            String::from_utf8_lossy(&packaged.stderr)
+        );
+        let staging = target.join("package/staged-0.1.0");
+        assert!(
+            staging.join("Cargo.toml.orig").exists(),
+            "Cargo wrote the original manifest beside the normalized one: {staging:?}"
+        );
+
+        let preview = runner
+            .run_with_env(
+                &root,
+                &[
+                    OsString::from("clean"),
+                    OsString::from("--dry-run"),
+                    OsString::from("--verbose"),
+                ],
+                &env,
+            )
+            .expect("cargo clean --dry-run runs");
+        assert!(
+            preview.success,
+            "cargo clean --dry-run failed: {}",
+            String::from_utf8_lossy(&preview.stderr)
+        );
+        let listed = format!(
+            "{}{}",
+            String::from_utf8_lossy(&preview.stdout),
+            String::from_utf8_lossy(&preview.stderr)
+        );
+        assert!(
+            listed.contains("staged-0.1.0"),
+            "the staging area is among the files Cargo would remove: {listed}"
+        );
+    }
+
     #[test]
     fn source_tree_as_output_root_is_never_cleaned() {
         // C1, end to end: `target-dir = "."` makes the declared output root the
@@ -13799,6 +13949,7 @@ mod tests {
             effective_policy: None,
             selector: None,
             roots_blocked: 0,
+            unproven_roots: Vec::new(),
             out_of_scope_unresolved: 0,
         }
     }

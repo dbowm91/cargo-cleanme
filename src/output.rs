@@ -54,6 +54,10 @@ pub struct CleanupV1 {
     pub scope_reason: Option<String>,
     pub unresolved_ownership: usize,
     pub unresolved_participants: Vec<UnresolvedParticipantV1>,
+    /// Learned roots whose coverage could not be proven.
+    ///
+    /// They decide the exit code, so the envelope carries them.
+    pub unproven_roots: Vec<UnprovenRootV1>,
     pub selected_roots: Vec<String>,
     pub effective_policy: Option<PolicyV1>,
     pub selector_kind: Option<&'static str>,
@@ -69,6 +73,16 @@ pub struct UnresolvedParticipantV1 {
     pub manifest: String,
     pub stage: &'static str,
     pub reason: String,
+}
+/// One learned root whose coverage could not be proven.
+///
+/// The root decides the exit code, so the envelope carries it. A root with
+/// no workspace under it has no unit row of its own, and this is the only
+/// place the fact appears.
+#[derive(Serialize)]
+pub struct UnprovenRootV1 {
+    pub root: String,
+    pub detail: String,
 }
 #[derive(Serialize)]
 pub struct PolicyV1 {
@@ -100,6 +114,11 @@ pub struct CleanupSummaryV1 {
     pub skipped: usize,
     pub failed: usize,
     pub diagnostics: usize,
+    /// Learned roots whose coverage could not be proven.
+    ///
+    /// The count explains an exit code of 1 on an envelope that reports no
+    /// failure and no skip.
+    pub unproven_roots: usize,
 }
 
 pub fn scan(report: &ScanReport, scope: impl Into<String>) -> EnvelopeV1<ScanV1> {
@@ -195,6 +214,7 @@ pub fn cleanup(
         .collect::<Vec<_>>();
     let mut summary = CleanupSummaryV1 {
         diagnostics: report.diagnostics,
+        unproven_roots: report.unproven_roots.len(),
         ..Default::default()
     };
     for result in &report.results {
@@ -228,6 +248,14 @@ pub fn cleanup(
                     manifest: path(&p.manifest),
                     stage: p.stage,
                     reason: p.reason.clone(),
+                })
+                .collect(),
+            unproven_roots: report
+                .unproven_roots
+                .iter()
+                .map(|unproven| UnprovenRootV1 {
+                    root: path(&unproven.root),
+                    detail: unproven.detail.clone(),
                 })
                 .collect(),
             selected_roots: report.selected_roots.iter().map(|p| path(p)).collect(),
@@ -412,6 +440,12 @@ pub mod log {
         if report.roots_blocked > 0 {
             optional.push(("roots_blocked", report.roots_blocked.to_string()));
         }
+        // The same discipline: the count of the learned roots whose coverage
+        // could not be proven. They decide the exit code, so the line says
+        // so — and the path stays off it.
+        if !report.unproven_roots.is_empty() {
+            optional.push(("unproven_roots", report.unproven_roots.len().to_string()));
+        }
         if output_claims > 0 {
             optional.push(("output_claims", output_claims.to_string()));
         }
@@ -546,6 +580,7 @@ pub mod log {
                 effective_policy: None,
                 selector: None,
                 roots_blocked: 0,
+                unproven_roots: Vec::new(),
             }
         }
 
@@ -719,6 +754,49 @@ pub mod log {
         /// Update the expected list only for intentional revisions.
         /// A sorted list makes diffs deterministic.
         /// Never derive expectations from the produced object.
+        /// The envelope carries the learned roots that decided the exit
+        /// code.
+        ///
+        /// A root whose coverage could not be proven has no unit row of its
+        /// own, so the envelope is the only place a machine consumer can read
+        /// why the run exited 1.
+        #[test]
+        fn an_unproven_learned_root_is_reported_in_the_envelope() {
+            let mut report = empty_report();
+            report.unproven_roots = vec![crate::domain::UnprovenRoot {
+                root: PathBuf::from("/work/unproven"),
+                detail: "1 permission-denied region(s) under it".into(),
+            }];
+            let value =
+                serde_json::to_value(crate::output::cleanup(&report, "full", None)).unwrap();
+            assert_eq!(
+                value["result"]["summary"]["unproven_roots"], 1,
+                "the summary counts the roots that decided the exit code: {value}"
+            );
+            assert_eq!(
+                value["result"]["unproven_roots"][0]["root"], "/work/unproven",
+                "the root is named: {value}"
+            );
+            assert_eq!(
+                value["result"]["unproven_roots"][0]["detail"],
+                "1 permission-denied region(s) under it",
+                "the reason is named: {value}"
+            );
+        }
+
+        /// The log format keeps its discipline: a count, never a path.
+        #[test]
+        fn the_log_line_counts_the_unproven_roots_and_discloses_no_path() {
+            let mut report = empty_report();
+            report.unproven_roots = vec![crate::domain::UnprovenRoot {
+                root: PathBuf::from("/work/secret-root"),
+                detail: "1 permission-denied region(s) under it".into(),
+            }];
+            let line = crate::output::log::cleanup(&report, "full");
+            assert!(line.contains("unproven_roots=1"), "{line}");
+            assert!(!line.contains("secret-root"), "{line}");
+        }
+
         #[test]
         fn cleanup_json_result_key_set_is_stable() {
             let report = empty_report();
@@ -746,6 +824,7 @@ pub mod log {
                     "summary",
                     "units",
                     "units_considered",
+                    "unproven_roots",
                     "unresolved_ownership",
                     "unresolved_participants",
                 ],

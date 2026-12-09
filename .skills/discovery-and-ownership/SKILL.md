@@ -82,14 +82,14 @@ Do not "optimise" by asserting the comparator. See
 
 A repeat `candidate_index` is measured once and every occurrence reports that
 one measurement. `measure_many_targets` keeps a `seen_indices` set
-(`src/traverse.rs:546`) and `continue`s on a repeat (`:198-200`): the first
+(`src/traverse.rs:598`) and `continue`s on a repeat (`:607-609`): the first
 occurrence wins, later duplicates are dropped rather than measured twice.
 
 This was **not always so**. An earlier version fed two roots under one index
 straight into `dua_core::walk_roots` and tripped its uniqueness assertion into
 a panic. The fix is in, and the regression test is
 `duplicate_candidate_indices_do_not_panic_and_are_measured_once`
-(`src/traverse.rs:1006-1037`).
+(`src/traverse.rs:1058`).
 
 Two consequences for you:
 
@@ -99,6 +99,45 @@ Two consequences for you:
   `target != build_root`. An earlier version of this skill described it as the
   latter, which is a different (and weaker) invariant. Do not rely on it to
   catch a nested-root mistake — the deduplication above does that.
+
+## The package-directory rule has two directions
+
+A **package directory** is a directory that holds a manifest-shaped file. Two
+rules use it, and they point in opposite directions:
+
+- **An output root *inside* a package directory** is refused outright. A
+  cleanup there would take that package's checked-in sources with it. This
+  direction is a real destructive defect and its rule stays.
+- **A package directory *inside* a measured output root** disqualifies the
+  root — unless the directory is **Cargo's own `cargo package` staging area**.
+
+The second direction is the one that was wrong. `cargo package` stages the
+crate it is about to publish under `<target-dir>/package/<name>-<version>/`,
+and `cargo clean` removes that staging area with the rest of the target
+directory. It holds no checked-in sources, so it does not make the root a
+source tree.
+
+The discriminator is **structural, not name-based** (`src/traverse.rs:359-375`):
+a staging directory is a directory that holds a manifest-shaped file **and** a
+sibling `<manifest-name>.orig` regular file — the manifest Cargo wrote beside
+the one it normalized. The parent directory's name is deliberately not
+consulted: a name-based rule would exempt a directory that genuinely holds the
+operator's sources, and it would fail for a `target-dir` that is not named
+`target`.
+
+It **fails closed** (`src/traverse.rs:383-394`). A directory that cannot be
+read, a staging directory that has not finished being written (Cargo's
+transient `tmp-crate/` shape), and an ordinary package directory all fail
+closed: the root is refused and not sized. The costs are not symmetric — a
+refused cleanup is recoverable, a deleted source tree is not.
+
+A staging hit does **not** end the search: a package directory *below* a
+staging area is still a package directory, and the root is still refused.
+
+The spawn-time re-proof uses the **same** measurement
+(`src/cleanup.rs:5049-5070`), so a staging area that appears between the
+sizing and the spawn is judged the same way at both points. See
+[`cleanup-safety`](../cleanup-safety/SKILL.md).
 
 ## Routine vs Full, and what state is allowed to do
 
@@ -128,12 +167,12 @@ directory, when there is one, and the working directory itself
 (`src/workspace.rs:742`). The rules that make it safe are the ones to carry:
 
 - **The universe may only ever grow.** The operator's roots are *added* to the
-  Routine roots, never substituted for them (`src/main.rs:1202-1213`). A wider
+  Routine roots, never substituted for them (`src/main.rs:1203-1214`). A wider
   universe can only reclassify `shared` bytes to `private`; the reverse — the
   only direction that could promote an unproven shared output into something
   the engine would delete — is unreachable by construction.
 - **The working directory joins only when the Routine scope does not already
-  reach it** (`src/main.rs:1364-1377`). It may not be *inside* a routine root,
+  reach it** (`src/main.rs:1365-1378`). It may not be *inside* a routine root,
   and it may not *contain* one. The second exclusion is a measurement, not a
   taste: without it, a bare run from the home directory became a 65-second
   sweep of 264,183 directories that ended **blocked** on 1,357 unresolvable
@@ -150,7 +189,7 @@ directory, when there is one, and the working directory itself
 - **`cargo cleanme ROOT` and `cargo cleanme --full` are unchanged**, and the
   JSON `scope` label stays `"routine"`.
 - **The read-only `scan --known` inventory applies the same rule**
-  (`src/main.rs:1450-1459`). An inventory that described a smaller universe
+  (`src/main.rs:1456-1465`). An inventory that described a smaller universe
   than the cleanup would not be an inventory of it.
 
 ### The Full cleanup's proof boundary is the learned root (M018)
@@ -200,11 +239,11 @@ Learned roots still expire only on a complete reconciliation.
 
 `policy::resolve` (`src/policy.rs:19-30`) has two arms:
 
-- The **Full** arm returns at `:20-29` **before the config is read**. A Full
+- The **Full** arm returns at `:21-29` **before the config is read**. A Full
   scan therefore **ignores `scan.root` entirely** — it is a machine-wide
   reconciliation, and the configured root is not a filter on it.
 - Every other arm takes `request.cli_root.or_else(|| config.root.clone())`
-  (`:30`), so `scan --known` and `scan ROOT` *do* honour it.
+  (`:31`), so `scan --known` and `scan ROOT` *do* honour it.
 
 "Always overrides the discovered root set" was the old, wrong version of this
 claim. The other half is easy to get wrong too: `scan.root` narrows the
@@ -227,12 +266,12 @@ consequences:
   platform-root errors force Full scans to stay partial.
 - `PlatformRoot` + `Error` is what makes a Full scan `incomplete`. That
   predicate is computed **once**, as `full_traversal_complete`
-  (`src/main.rs:1726-1730`), and reused: as `complete` for reconciliation
-  (`:1532`) and as `full_incomplete` for the exit code (`:1650`). It is not
+  (`src/main.rs:1732-1736`), and reused: as `complete` for reconciliation
+  (`:1800`) and as `full_incomplete` for the exit code (`:2133-2135`). It is not
   two copies of one expression, and you should not make it two.
 
 > **The uncertainty vector is empty in production.** The filter at
-> `src/main.rs:1735-1747` selects `PermissionDenied`, `Metadata`, and `Vanished`,
+> `src/main.rs:1741-1753` selects `PermissionDenied`, `Metadata`, and `Vanished`,
 > then collects their paths. Both emission sites use `path: None`
 > (`src/discovery.rs:924-938` and `:1125-1131`), so the vector is empty for
 > those diagnostics. The overall empty-vector invariant is unverified by a test.

@@ -42,17 +42,17 @@ in `architecture/10-reporting.md`.
 
 ## The exception you must know about
 
-`update_json` (`src/output.rs:963`) is **not** an envelope. It bypasses
+`update_json` (`src/output.rs:1042`) is **not** an envelope. It bypasses
 `EnvelopeV1` and hand-rolls a `serde_json::Map` with its own `schema_version`
 literal, no `scope`, no `mode`, and a differently shaped `result` object.
 
 It used to be the only output mode in the CLI that was **untested**. It is no
 longer: C022 pinned the machine contract with tests, in the `update_tests`
-module at `src/output.rs:1006` —
+module at `src/output.rs:1085` —
 `the_dry_run_document_pins_the_schema_and_the_identity_fields` and
 `the_mutating_document_is_the_same_shape_with_changed_true` both assert the
 document's shape field by field, and `update_json_stream`
-(`src/output.rs:1001`) makes the document-plus-newline stream contract a value
+(`src/output.rs:1080`) makes the document-plus-newline stream contract a value
 tests hold byte for byte.
 
 Migrating it to `EnvelopeV1` is still a **contract change**: it needs a plan
@@ -64,8 +64,8 @@ obvious next step, because the obvious next step has been taken.
 The JSON contract **drops** two fields the domain carries. Both are open
 findings in `architecture/overview.md` §10, not deliberate omissions:
 
-- `capability` — present on the domain type (`src/domain.rs:182`), absent from
-  the serialized participant (`src/output.rs:68-72`).
+- `capability` — present on the domain type (`src/domain.rs:216-220`), absent from
+  the serialized participant (`src/output.rs:72-76`).
 - `out_of_scope_unresolved` — present on the cleanup report
   (`src/cleanup.rs:976`), absent from the envelope.
 
@@ -73,6 +73,30 @@ A consumer that needs them today has to derive them, which means guessing. If
 you close either gap, it is an additive field — the kind of change that is
 allowed without a version bump — but it still needs the envelope's
 "absent is not zero" rule respected: emit the real value, never a placeholder.
+
+## An unproven learned root is in the envelope
+
+A Full cleanup that could not prove every learned root exits `1`. That fact is
+in the JSON:
+
+- `result.unproven_roots` — an array of `{root, detail}`, one per learned root
+  whose coverage could not be proven (`src/output.rs:83-86`).
+- `result.summary.unproven_roots` — the count of the same array
+  (`src/output.rs:121`).
+
+**This is an additive change.** `schema_version` stays `1`, no reason code is
+added, and no existing field changes meaning. `roots_blocked` is still absent
+from the envelope, and the test that pins its absence still holds.
+
+The array exists because a learned root with **no workspace under it** has no
+unit row of its own. Without it, the envelope reports `scope_blocked: false`,
+`skipped: 0` and `failed: 0` while the process exits `1`, and a machine
+consumer has nothing to read. The count in the summary explains the exit code
+without a consumer having to diff the array.
+
+The **log** surface keeps its own discipline: it carries the **count**
+(`unproven_roots=N`) and never the path. The two surfaces are separate, and
+this fix must not merge them.
 
 ## `scope` is an open string
 
@@ -118,7 +142,7 @@ Two things to keep straight:
 
 Cleanup emits typed `reason_code`s. The full, current set is the twenty-three
 variants of `CleanupReasonCode` in `src/cleanup.rs:704-752`, spelled by
-`CleanupReasonCode::as_str` (`src/cleanup.rs:821-847`):
+`CleanupReasonCode::as_str` (`src/cleanup.rs:817-843`):
 
 ```text
 previewed  simulated  cleaned  below_minimum_size  too_recent_for_policy

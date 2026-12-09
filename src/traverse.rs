@@ -315,11 +315,17 @@ pub struct TargetStats {
     pub entries: u64,
     pub newest: Option<SystemTime>,
     pub uncertain: bool,
-    /// A package directory was found under the measured root.
+    /// A package directory was found under the measured root that was not
+    /// proven to be Cargo's own packaging staging area.
     ///
     /// `cargo clean --target-dir <root>` removes the whole root, so a package
     /// directory inside it means the root holds checked-in sources and not
     /// only build output. The caller must refuse the candidate.
+    ///
+    /// A `cargo package` staging directory is Cargo's own output: Cargo wrote
+    /// it, and Cargo removes it with the rest of the target directory. It
+    /// holds no checked-in sources, so it does not disqualify the root and
+    /// it is not reported here.
     pub package_dir: Option<PathBuf>,
 }
 
@@ -335,6 +341,56 @@ fn manifest_package_dir(path: &Path) -> Option<PathBuf> {
     path.parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .map(Path::to_path_buf)
+}
+
+/// True when `dir` is Cargo's own `cargo package` staging directory.
+///
+/// `cargo package` stages the crate it is about to publish under
+/// `<target-dir>/package/<name>-<version>/` and writes the manifest it
+/// normalized beside the manifest it read: `Cargo.toml` next to
+/// `Cargo.toml.orig`. That pair is Cargo's own signature for a directory it
+/// made, and `cargo clean` removes it with the rest of the target directory.
+///
+/// The pair is the whole proof, and it is read from the directory rather
+/// than inferred from a path component: a directory that cannot be read, a
+/// staging directory that has not finished being written, and an ordinary
+/// package directory all fail closed. The costs are not symmetric — a
+/// refused cleanup is recoverable, a deleted source tree is not.
+fn is_cargo_staging_dir(dir: &Path, manifest_path: &Path) -> bool {
+    let Some(manifest_name) = manifest_path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let original = format!("{manifest_name}.orig");
+    fs::read_dir(dir).ok().is_some_and(|mut children| {
+        children.any(|child| {
+            child.ok().is_some_and(|child| {
+                child.file_type().is_ok_and(|file_type| file_type.is_file())
+                    && child
+                        .file_name()
+                        .to_str()
+                        .is_some_and(|name| name.eq_ignore_ascii_case(&original))
+            })
+        })
+    })
+}
+
+/// Record the package directory a manifest belongs to, if it is one.
+///
+/// A manifest directory that is not Cargo's own packaging staging area
+/// disqualifies the measured root, and the first one found is the one
+/// reported. A staging area does not end the search: a package directory
+/// below one is still a package directory, and the root is still refused.
+fn note_package_dir(stats: &mut TargetStats, path: &Path) {
+    if stats.package_dir.is_some() {
+        return;
+    }
+    let Some(dir) = manifest_package_dir(path) else {
+        return;
+    };
+    if is_cargo_staging_dir(&dir, path) {
+        return;
+    }
+    stats.package_dir = Some(dir);
 }
 
 fn newest_time(current: Option<SystemTime>, next: SystemTime) -> Option<SystemTime> {
@@ -406,9 +462,7 @@ pub fn measure_single_target(target: &Path) -> TargetStats {
                 break;
             }
         };
-        if stats.package_dir.is_none() {
-            stats.package_dir = manifest_package_dir(&path);
-        }
+        note_package_dir(&mut stats, &path);
         if meta.is_file() {
             match filesize::file_real_size_fast(&path, &meta) {
                 Ok(size) => match stats.bytes.checked_add(size) {
@@ -509,9 +563,7 @@ fn accumulate_inventory_entry(
             return;
         }
     }
-    if stats.package_dir.is_none() {
-        stats.package_dir = manifest_package_dir(path);
-    }
+    note_package_dir(stats, path);
     if is_file {
         match file_size {
             Some(Ok(size)) => match stats.bytes.checked_add(size) {
@@ -1078,7 +1130,7 @@ mod tests {
     }
 
     #[test]
-    fn a_package_directory_under_the_root_is_reported() {
+    fn a_manifest_directory_under_the_root_is_reported() {
         // `cargo clean --target-dir <root>` removes the whole root, so a
         // package directory inside it means the root holds checked-in
         // sources and not only build output. The measurement is where the
@@ -1096,7 +1148,19 @@ mod tests {
             "a manifest under the root makes its directory a package directory"
         );
 
-        // A manifest directly under the root makes the root itself one.
+        // The batched measurement reports it too.
+        let batched = measure_many_targets(&[(0usize, target.clone())]);
+        assert_eq!(
+            batched[0].1.package_dir.as_deref(),
+            Some(target.join("nested").as_path())
+        );
+    }
+
+    #[test]
+    fn a_manifest_at_the_root_makes_the_root_the_package_directory() {
+        // The other half of the shape above: the manifest sits directly in
+        // the measured root, so the root itself is the package directory.
+        let dir = tempfile::tempdir().unwrap();
         let with_manifest = dir.path().join("root-with-manifest");
         fs::create_dir_all(&with_manifest).unwrap();
         fs::write(with_manifest.join("Cargo.toml"), b"[package]\n").unwrap();
@@ -1106,12 +1170,115 @@ mod tests {
             Some(with_manifest.as_path()),
             "a manifest at the root makes the root the package directory"
         );
+    }
 
-        // The batched measurement reports it too.
-        let batched = measure_many_targets(&[(0usize, target.clone())]);
+    #[test]
+    fn a_cargo_package_staging_area_does_not_disqualify_the_root() {
+        // `cargo package` stages the crate it is about to publish under
+        // `<target-dir>/package/<name>-<version>/` and writes the manifest it
+        // normalized beside the manifest it read. The staging tree is Cargo's
+        // own output and `cargo clean` removes it with the rest of the target
+        // directory, so it is not checked-in sources.
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target");
+        let staging = target.join("package/probe-0.1.0");
+        fs::create_dir_all(staging.join("src")).unwrap();
+        fs::write(staging.join("Cargo.toml"), b"[package]\nname = \"probe\"\n").unwrap();
+        fs::write(
+            staging.join("Cargo.toml.orig"),
+            b"[package]\nname = \"probe\"\n",
+        )
+        .unwrap();
+        fs::write(staging.join("src/lib.rs"), b"pub fn f() {}\n").unwrap();
+        fs::write(target.join("artifact.bin"), vec![9u8; 4096]).unwrap();
+        let stats = measure_single_target(&target);
         assert_eq!(
-            batched[0].1.package_dir.as_deref(),
-            Some(target.join("nested").as_path())
+            stats.package_dir, None,
+            "Cargo's own packaging staging area is not checked-in sources"
+        );
+
+        // The batched measurement agrees with the proof measurement.
+        let batched = measure_many_targets(&[(0usize, target.clone())]);
+        assert_eq!(batched[0].1.package_dir, None);
+    }
+
+    #[test]
+    fn a_package_directory_below_a_staging_area_still_disqualifies_the_root() {
+        // The walk does not stop at a staging area. A package directory below
+        // one is still a package directory, and the root is still refused —
+        // and the directory that is reported is the package directory, not
+        // the staging area that sits above it.
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target");
+        let staging = target.join("package/probe-0.1.0");
+        let nested = staging.join("target/vendor");
+        fs::create_dir_all(staging.join("src")).unwrap();
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(staging.join("Cargo.toml"), b"[package]\nname = \"probe\"\n").unwrap();
+        fs::write(
+            staging.join("Cargo.toml.orig"),
+            b"[package]\nname = \"probe\"\n",
+        )
+        .unwrap();
+        fs::write(nested.join("Cargo.toml"), b"[package]\nname = \"vendor\"\n").unwrap();
+        let stats = measure_single_target(&target);
+        assert_eq!(
+            stats.package_dir.as_deref(),
+            Some(nested.as_path()),
+            "the package directory below the staging area is the one that disqualifies the root"
+        );
+    }
+
+    #[test]
+    fn a_half_written_staging_area_is_not_proven_to_be_staging() {
+        // A staging area that has not finished being written carries the
+        // normalized manifest but not yet the original one. It is not
+        // provably Cargo's staging area, so the root is refused: an
+        // unfamiliar shape fails closed.
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target");
+        let staging = target.join("package/probe-0.1.0");
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(staging.join("Cargo.toml"), b"[package]\nname = \"probe\"\n").unwrap();
+        let stats = measure_single_target(&target);
+        assert_eq!(
+            stats.package_dir.as_deref(),
+            Some(staging.as_path()),
+            "a manifest without the original manifest beside it is not provably staging"
+        );
+    }
+
+    #[test]
+    fn a_staging_area_that_appears_after_the_sizing_is_judged_the_same_way() {
+        // The spawn-time re-proof measures the region again. A staging area
+        // that appeared after the sizing must not change the verdict: it is
+        // the same measurement, so it gives the same answer.
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("artifact.bin"), vec![9u8; 4096]).unwrap();
+        let before = measure_single_target(&target);
+        assert_eq!(
+            before.package_dir, None,
+            "no manifest, no package directory"
+        );
+
+        let staging = target.join("package/probe-0.1.0");
+        fs::create_dir_all(staging.join("src")).unwrap();
+        fs::write(staging.join("Cargo.toml"), b"[package]\nname = \"probe\"\n").unwrap();
+        fs::write(
+            staging.join("Cargo.toml.orig"),
+            b"[package]\nname = \"probe\"\n",
+        )
+        .unwrap();
+        let after = measure_single_target(&target);
+        assert_eq!(
+            after.package_dir, None,
+            "a staging area that appears late does not change the verdict"
+        );
+        assert!(
+            after.bytes >= before.bytes,
+            "the root grew, and the verdict did not change with it"
         );
     }
 

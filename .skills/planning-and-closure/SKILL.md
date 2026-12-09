@@ -61,9 +61,10 @@ C001–C009 and C010–C018 are all corrective passes. That is the pattern: a
 material defect found after a milestone gets a **new** plan, and the original
 closure record keeps the original verdict.
 
-The corpus is now **53** correctives in `plans/implementation/`: IDs `C001`–`C034`
-and `C036`–`C054`. They are grouped by subsystem, not one directory: `C010`–`C018`
-live under `distribution-release-update/`, and `C049`–`C052` under `code-quality/`.
+The corpus is now **55** correctives in `plans/implementation/`: IDs `C001`–`C034`
+and `C036`–`C056`. They are grouped by subsystem, not one directory: `C010`–`C018`
+live under `distribution-release-update/`, and `C049`–`C052` plus `C056` under
+`code-quality/`.
 **`C035` is absent on purpose**: it is superseded, it lives on a separate branch,
 and it must **not** be merged. It stays as the record of the rejected mechanism.
 Do not "fix" the numbering gap — a gap that is invisible to a numbering check
@@ -122,7 +123,7 @@ a suite is red for an unrelated reason, say so, in the record.
 One worked example in this repository: `plans/closure/artifact-discovery-cleanup/m017-status.md`
 recorded a pre-existing failing test
 (`cleanup::tests::real_temp_project_preview_and_execute_with_redirected_target`,
-`src/cleanup.rs:9972`) and said it "needs its own corrective". For four days
+`src/cleanup.rs:9991`) and said it "needs its own corrective". For four days
 **no such corrective existed** — the note was a permanent resident, and the
 red it described was silently suppressing the whole integration-test surface on
 CI, because `cargo test` stops scheduling the remaining targets behind a
