@@ -35,11 +35,27 @@ The order matters. Publication is last because it is the only irreversible step.
    `Release drift guard` workflow (`.github/workflows/release-drift.yml`) is a
    different workflow: it runs on pushes and pull requests to `main` and checks
    that the generated release workflow has not drifted.
-7. Inspect the **draft** release Eggpack staged. Verify the inventory and every
+7. Dispatch `Windows update qualification`
+   (`.github/workflows/windows-update-qualification.yml`) against that exact tag,
+   and wait for it to conclude **success**:
+
+   ```sh
+   gh workflow run windows-update-qualification.yml --ref <tag>
+   ```
+
+   It asks whether the updater can still reach the version authority on
+   Windows. It is **dispatch-only** on purpose: it contacts a third party, and
+   a lane that did that on every commit would make ordinary CI depend on that
+   party uptime. The step exists because v0.2.16 shipped a transport upgrade
+   that no pre-publication check had qualified, and the defect was found only
+   after the artifact was public — twice. No fixture can exercise the registry
+   path, and the failure is Windows-only, so a green local test suite is not
+   evidence here.
+8. Inspect the **draft** release Eggpack staged. Verify the inventory and every
    asset digest. This is a human review gate.
-8. Publish the draft.
-9. Publish the crate to crates.io.
-10. Run the external smoke below, from outside the repository.
+9. Publish the draft.
+10. Publish the crate to crates.io.
+11. Run the external smoke below, from outside the repository.
 
 ## The complete local gate
 
@@ -92,7 +108,7 @@ deliberate: a compromised CI token must not be enough to publish a release.
 
 ## Publication gate: both workflows must be green
 
-Publication requires **all four** of these, in order:
+Publication requires **all five** of these, in order:
 
 1. **Eggpack candidate build/stage green.** `release-binaries.yml`, generated
    by Eggpack. Draft staged, nothing published.
@@ -101,9 +117,15 @@ Publication requires **all four** of these, in order:
    checks out the upstream `head_sha`, re-proves the tag/source binding with
    `check-release-identity.py`, and runs `validate-staged-release.py` against
    the actual staged bytes.
-3. **Human inspection** of the validator's summary: exact tag, source SHA,
+3. **Windows update qualification green for the same tag.**
+   `windows-update-qualification.yml` is dispatched against the tag and must
+   conclude **success**: the updater has to reach the version authority on
+   Windows. It is the check v0.2.16 needed and did not have, and no other
+   gate can stand in for it — the registry path is not fixture-able and the
+   failure is Windows-only.
+4. **Human inspection** of the validator's summary: exact tag, source SHA,
    upstream run id, inventory count, measured glibc floors, installer result.
-4. **Then publish the draft.**
+5. **Then publish the draft.**
 
 **The validation workflow does not publish.** It declares `contents: write`
 and no other capability, and contains no publication command — a rule

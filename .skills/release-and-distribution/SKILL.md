@@ -27,7 +27,7 @@ parts that surprise people.
 ## Publication order, and why it is that order
 
 ```
-package --locked -> tag -> publish release -> crates.io publish -> identity self-test -> post-release smoke
+package --locked -> tag -> windows qualification -> publish release -> crates.io publish -> identity self-test -> post-release smoke
 ```
 
 **Tag before the GitHub release before crates.io.** A tag exists with no release
@@ -39,6 +39,15 @@ precede the published version, always.
 because it "only" carries a fix. M006C's fixes, C012's, and C015's all shipped
 in releases that had to be rehearsed, and the rehearsal is what found the next
 defect.
+
+**The Windows qualification comes before publication, and it is
+dispatch-only.** `windows-update-qualification.yml` asks whether the updater can
+still reach the version authority on Windows. It contacts a third party, so it
+cannot run on every commit without making ordinary CI depend on that party
+uptime — but it must run before a release, because v0.2.16 shipped a transport
+upgrade that no pre-publication check had qualified, and the defect was found
+only after the artifact was public. No fixture exercises the registry path, and
+the failure is Windows-only, so a green local test suite is not evidence.
 
 ## The live rehearsal is the point
 
@@ -136,6 +145,9 @@ run it as a routine check.
   to whatever `main` is at tag time.
 - A dry-run against a real registry API has happened; a fixture against a local
   server has not been mistaken for one.
+- The Windows update qualification has been dispatched against the tag and
+  concluded **success**. It is the only check that exercises the updater's
+  network path, and it is the one v0.2.16 shipped without.
 - Post-release smoke proves the binary's bytes did **not** change in the
   download. A changed binary means the updater installed something else.
 - You can state the exit-code and updater assertions from 0.1.5 onward, and know
@@ -148,7 +160,7 @@ run it as a routine check.
 **Twenty-five** releases are published, `v0.1.0` through `v0.2.17`. The published
 count is the tag count, and `v0.2.17` joins the series with its tag. **`v0.2.0`
 is yanked**; the other twenty-four are installable. The current source version
-is `0.2.17`, the **release candidate** (publication pending).
+is `0.2.17`, **published**.
 
 Two ways to get this wrong, both of which have shipped as bugs in this
 repository's own docs: saying "twenty-four releases are published" (that is the

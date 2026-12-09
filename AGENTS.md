@@ -10,8 +10,9 @@ Cargo**, never by deleting directories. One binary over one library of 16
 modules, 18 source files, 47,834 lines in `src/`. No async runtime of its own.
 `cargo metadata` is the only binary dependency that matters for safety.
 
-The working tree is **0.2.17, the release candidate** (bump committed, tag and
-publication pending); `CHANGELOG.md` has no `[Unreleased]` section. Twenty-five
+The working tree is **0.2.17, published** (tag `v0.2.17` cut and pushed; the
+GitHub release and the crates.io publication are both complete);
+`CHANGELOG.md` has no `[Unreleased]` section. Twenty-five
 releases are published on crates.io (v0.1.0 through v0.1.6, then 0.2.0, 0.2.1,
 0.2.2, 0.2.3, 0.2.4, 0.2.5, 0.2.6, 0.2.7, 0.2.8, 0.2.9, 0.2.10, 0.2.11, 0.2.12,
 0.2.13, 0.2.14, 0.2.15, 0.2.16, 0.2.17); the published count is the tag count,
