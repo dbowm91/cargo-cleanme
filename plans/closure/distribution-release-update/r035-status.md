@@ -19,6 +19,7 @@ in the JSON envelope.
 | Automatic smoke | `48252094707` — **cancelled**: the `x86_64-pc-windows-msvc` lane exceeded the 60-minute job timeout; the other four targets passed |
 | Manual smoke re-run | `48261143670` — see §4 |
 | Release commits | `478e63e` (documentation drift, C036 D97–D100), `44c2bb0` (version bump, changelog, regenerated man pages) |
+| Record commits | `f331ca1` — this receipt, the C057 corrective, and the C036 D101 correction |
 
 Prior record: `r034` (v0.2.15).
 
@@ -40,6 +41,7 @@ Prior record: `r034` (v0.2.15).
 | 12 | The attestation was verified | `verify-release-attestation.py --tag v0.2.16` → immutable, valid, 15 asset digests |
 | 13 | The external smoke ran, from outside the repository | §3 |
 | 14 | The automatic post-release smoke fired on `release: published` | run `48252094707` — §4 |
+| 15 | The manual post-release smoke re-run was dispatched with the same transition | run `48261143670` — the Windows lane cancelled again; §4 |
 
 ## 2. Asset inventory
 
