@@ -102,7 +102,7 @@ from `src/`, never copied between documents.
 |---|---:|---:|---:|---:|
 | `src/cleanup.rs` | 157 | 5861 (`tests`) | 14773 | 8913 |
 | `src/workspace.rs` | 95 | 2893 (`tests`) | 8012 | 5120 |
-| `src/update.rs` | 54 | 1498 (`tests`) | 3325 | 1828 |
+| `src/update.rs` | 54 | 1498 (`tests`) | 3331 | 1828 |
 | `src/discovery.rs` | 43 | 1150 (`tests`) | 2760 | 1611 |
 | `src/interactive.rs` | 76 | 1820 (`tests`) | 3610 | 1791 |
 | `src/config.rs` | 21 | 620 (`tests`) | 1545 | 926 |

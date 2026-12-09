@@ -383,7 +383,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -410,9 +410,9 @@ dependencies = [
 
 [[package]]
 name = "eggfetch-core"
-version = "0.4.0"
+version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "db5ee3c2312c08942874fbc4b44d91c4ef674f19fb5e9d6edd1281c94225f65e"
+checksum = "27463e41d20019d7f1dd877ab2e71d49db14a01e2781766ecc2ef112421e4055"
 dependencies = [
  "base64",
  "bytes",
@@ -442,9 +442,9 @@ dependencies = [
 
 [[package]]
 name = "eggfetch-http-connect"
-version = "0.4.0"
+version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "16ee2bb546c6c60c27e32779a75f1472ccd419a3472c88ab8f03721de2223f25"
+checksum = "dbc41df795f7b7152912bc8fccf424c58ceb76da83eed31096edaef2a9340d5f"
 dependencies = [
  "base64",
  "thiserror",
@@ -453,25 +453,24 @@ dependencies = [
 
 [[package]]
 name = "eggup-acquisition"
-version = "0.2.2"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4000935b1d4d384eaba066c9742e70f91d5cb3dd12618ac3aa79d654e2aab865"
+checksum = "0b01deb80e7b67a73348eb8fe9d8f55db4188e3fd10435b1828f98b96f6ef170"
 
 [[package]]
 name = "eggup-core"
-version = "0.2.2"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0b0dba6035ec7d403ddf0298f1021a5bd544764f9bb4e3011cb31b2dacd614b"
+checksum = "0f44129c6433d2989ee38e250c55744bddd17c93464e13ed7298fc25229cc8e6"
 dependencies = [
- "self-replace",
  "sha2",
 ]
 
 [[package]]
 name = "eggup-eggfetch"
-version = "0.2.2"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f683e0c3b377a1713a5af4a64257f785da24f17771a927c07508b0d73ad35df1"
+checksum = "2e48315263c6d2419e35d201007e420f6414f72e42c4e0233e834c973d8f3528"
 dependencies = [
  "eggfetch-core",
  "eggup-acquisition",
@@ -498,7 +497,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -1125,7 +1124,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -1217,17 +1216,6 @@ checksum = "6ce2691df843ecc5d231c0b14ece2acc3efb62c0a398c7e1d875f3983ce020e3"
 dependencies = [
  "core-foundation-sys",
  "libc",
-]
-
-[[package]]
-name = "self-replace"
-version = "1.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "609c5606d9d357b26e4ee1a7a01beac396628d0fa01ebbade2a09cefb88e65af"
-dependencies = [
- "fastrand",
- "tempfile",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1402,7 +1390,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

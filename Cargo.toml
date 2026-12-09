@@ -79,17 +79,25 @@ toml = "0.8"
 # `eggup-eggfetch` remains the qualified production transport. `eggup-curl`
 # is smaller, but the version used during the original choice (`eggup-curl`
 # 0.1.2) lacked a User-Agent seam and cleared the child environment, so requests
-# went out as `curl/x.y` and crates.io rejected them. Eggup 0.2.0 adds a
-# configurable User-Agent to curl; this update does not switch transports. The
-# curl path would need separate qualification.
+# went out as `curl/x.y` and crates.io rejected them. The curl path would need
+# separate qualification.
+#
+# The stack is pinned to 0.1.2 on purpose. A later release adopted the 0.2.x
+# stack without the end-to-end qualification that a transport change requires,
+# and the published binary then stopped returning from `update --dry-run` on
+# Windows alone: the step outlived the runner's entire job timeout, while the
+# other four release targets and every other host were unaffected. Moving the
+# stack back restores the network path that the earlier release proved on that
+# same Windows runner. The mechanism behind the hang was never identified, so
+# the pin is a remedy and not a diagnosis.
 #
 # The cost of that correctness is an embedded HTTP/TLS stack
 # (`eggfetch-core` + rustls + tokio). The measured delta is recorded in the M010C
 # closure record. Exactly one production transport is wired. Switching to or
 # composing the curl path requires separate end-to-end qualification.
-eggup-acquisition = "0.2.2"
-eggup-core = "0.2.2"
-eggup-eggfetch = "0.2.2"
+eggup-acquisition = "0.1.2"
+eggup-core = "0.1.2"
+eggup-eggfetch = "0.1.2"
 # Optional and feature-gated: only the completion/manpage generator needs them,
 # so a normal build and `cargo install` never compile them.
 clap_complete = { version = "4.5", optional = true }

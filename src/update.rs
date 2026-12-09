@@ -38,10 +38,16 @@
 //! out as `curl/x.y`, which crates.io rejected. The first live release smoke
 //! found this; the fixture suite never talks to the registry.
 //!
-//! Eggup 0.2.0 adds a configurable User-Agent to `eggup-curl`, but this version
-//! update keeps Eggfetch as the production transport; the curl path has not been
-//! requalified for this application. The embedded TLS-stack cost is measured
-//! and recorded rather than assumed.
+//! The transport is pinned to the stack that was qualified. A later release
+//! moved to a newer stack without qualifying it first, and the published
+//! binary then stopped returning from `update --dry-run` on Windows alone --
+//! the step outlived the runner's entire job timeout, while the other four
+//! release targets and every other host were unaffected. The stack was moved
+//! back, which restores the network path the earlier release proved on that
+//! same runner; the mechanism behind the hang was never identified, so the
+//! pin is a remedy and not a diagnosis. The curl path has not been qualified
+//! for this application. The embedded TLS-stack cost is measured and recorded
+//! rather than assumed.
 //!
 //! Exactly one production transport is wired; a second adapter is not kept as
 //! a fallback. Switching or composing transports changes the qualified network
