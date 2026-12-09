@@ -6,7 +6,7 @@ All notable changes to cargo-cleanme are documented here. The format follows
 stance: the `0.x` line may make breaking changes in any release, and the
 command-line, JSON, and release-asset contracts are the stable surface.
 
-## [Unreleased]
+## [0.2.16] - 2026-12-09
 
 ### Fixed
 
@@ -35,6 +35,17 @@ command-line, JSON, and release-asset contracts are the stable surface.
   `result.summary.unproven_roots` counts them. The log format keeps its
   discipline: a count, never a path.
 
+### Documentation
+
+- **The release guidance publishes the tree's real counts.** `docs/RELEASING.md`
+  said the pre-release gate ran 24 labelled steps, that eleven of seventeen
+  scripts carried a `--self-test`, and that the gate invoked twelve self-tests.
+  The tree has 27 steps, fourteen of twenty scripts with a `--self-test`, and
+  fifteen invocations. The release skill published the same three stale counts.
+- **The release procedure now runs in an order that can be executed.** The gate
+  that proves the tag names the version in the tree needs the tag to exist, and
+  the published-release count is compared with the repository's own tags, so the
+  tag is cut before the gate runs, and pushed before the branch.
 ## [0.2.15] - 2026-11-13
 
 ### Changed
