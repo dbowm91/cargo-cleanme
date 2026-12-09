@@ -148,7 +148,7 @@ run it as a routine check.
 **Twenty-four** releases are published, `v0.1.0` through `v0.2.16`. The published
 count is the tag count, and `v0.2.16` joins the series with its tag. **`v0.2.0`
 is yanked**; the other twenty-three are installable. The current source version
-is `0.2.16`, the **release candidate** (publication pending).
+is `0.2.16`, **published**.
 
 Two ways to get this wrong, both of which have shipped as bugs in this
 repository's own docs: saying "twenty-three releases are published" (that is the

@@ -22,7 +22,7 @@ distinction matters.
   modules, 18 source files, 47,828 lines in `src/` (21,577 of them outside
   every `#[cfg(test)]` scope), no async runtime of its own, and exactly one
   binary dependency that matters for safety (`cargo metadata`).
-- **Version:** 0.2.16 (release candidate; latest tag `v0.2.16`) ·
+- **Version:** 0.2.16 (published; latest published tag `v0.2.16`) ·
   **Edition:** 2024 · **MSRV:** 1.89
 - **Deep dives:** 16 documents, one per component, linked from §4 and §12.
 
@@ -813,7 +813,7 @@ C018/C019/C021-C025 are now closed). Their findings were real when recorded and
 each is now closed by shipped code; the deep dives that carry them were updated in
 the same pass, so these rows point at completed work rather than at a plan.
 
-**One hundred and seventeen** findings are recorded here. The count is re-derivable:
+**One hundred and eighteen** findings are recorded here. The count is re-derivable:
 it is the number of numbered rows in the table below.
 
 | # | Finding | Status |
@@ -935,6 +935,8 @@ it is the number of numbered rows in the table below.
 | 115 | **An unproven learned root decided the exit code and was absent from the machine contract.** The JSON envelope reported `scope_blocked: false`, `skipped: 0` and `failed: 0` while the process exited `1`; only a stderr line disclosed the root. A learned root with no workspace under it — a Trash directory, a `/tmp` tree — produced no unit row, so the envelope had nothing that could carry the fact. | **Fixed, additively.** `result.unproven_roots` carries `{root, detail}` for each unproven learned root (`src/output.rs:83-86`) and `summary.unproven_roots` carries the count (`src/output.rs:109-122`); `schema_version` stays `1` and `roots_blocked` remains absent. The log surface keeps its own discipline: it carries the count and never a path. |
 | 116 | **The same output root was cleanable alone and refused in scope.** A nested independent workspace's own target directory, sitting inside an enclosing workspace's source tree, was refused in the enclosing scope and reported as cleanable when scoped on its own, so the operator's answer depended on the spelling they used. | **Fixed, narrowly.** The derivation showed an enclosing workspace's `cargo clean` removes only its own `target/`: the nested workspace's target directory survived the enclosing clean, so the refusal was over-conservative. A covering root that is exactly a resolved workspace's own output target or build path is now exempt from the coarse source-tree clause (`src/workspace.rs:1585-1593`); the two checks that name the *victim* package still refuse such a root, and the spawn-time re-proof applies the same exemption (`src/cleanup.rs:5254-5283`). |
 | 117 | **The test suite publishes into the developer's live learned state.** Twelve `scan` spawn sites in `tests/cli_contract.rs` run the real binary without redirecting the state directory, so `cargo test` records the suite's own fixtures in the machine's `discovery-state.json`. Measured on 2026-12-09: a single `cargo test --all-targets --all-features` run adds **about a thousand** entries and removes none, every one a `/var/folders/…/T/.tmpXXXXXX/` fixture — the total is not a constant, and three runs of that command against that tree measured **1,002**, **1,013** and **1,014** —; the pre-session backup already held **36,432** such entries, so the debris predates this work by months. The suite changes the machine it measures, and any "the learned state was unchanged" evidence is void if the suite ran in the same window. | **Recorded, not fixed.** The defect is in the **tests**, not the product: the product publishes on a scoped reconciliation (`src/main.rs:1919`) and that is correct, and `state_path()` resolves the platform's own per-user directory with no override (`src/discovery_state.rs:601-610`). It is carried by [C056](../plans/implementation/code-quality/c056-test-suite-live-state-pollution-corrective.md), which proposes a redirected state directory per spawn site plus a guard that fails the build when one is missing. `AGENTS.md` §5 is explicit that a plan which finds a defect writes a corrective rather than fixing it in place, so it was not fixed under C055. |
+| 118 | **The Windows `update --dry-run` step does not return.** The `x86_64-pc-windows-msvc` lane of the v0.2.16 post-release smoke hangs at `self-managed: update --dry-run must report already-current`: both hosted runs — the automatic `48252094707` and the manual re-run `48261143670` — concluded cancelled at the 60-minute job timeout, while the other four targets passed and the local macOS rehearsal passed in 41 s. The step output is captured in a command substitution, so the site of the hang is not identified. The same step passed on the same runner in 0.35 s with the v0.2.15 binary, and the leading difference between the two binaries is the transport upgrade (eggup 0.1.2 to 0.2.2, eggfetch-core 0.2.2 to 0.4.0) — a lead, not a cause. | **Recorded, not fixed.** The defect is in the released artifact, and `AGENTS.md` §5 says a plan which finds a defect writes a corrective rather than fixing it in place. It is carried by [C057](../plans/implementation/distribution-release-update/c057-windows-update-dry-run-hang-corrective.md), which is **open** and carries the discriminating experiments, the invariants and the closure evidence. |
+
 ### 10.1 Dead public API, recorded not removed
 
 `cargo_cleanme` is published on crates.io, so dropping `pub` is a semver-visible
@@ -982,8 +984,8 @@ each. As of this pass `plans/` contains:
 | ADRs | 10 | 001, 002, 003, 004 (with an amendment), 006, 007, 008, 009 and 010 are accepted; **005 is proposed, not accepted** |
 | Numbered milestone plans | 29 | `001`…`013` across the two subsystems |
 | `M`-prefixed milestone plans | 9 | M014–M022 |
-| Corrective plans | 55 | C001–C056, less **C035 — which is absent on purpose**: it is superseded and must not be merged; it stays as the record of the rejected mechanism. |
-| Closure records | 95 | one `*-status.md` per plan in `plans/closure/`, plus the eleven `r0NN` release receipts; eight plans have no record yet (C010, C033, C034, C041, C048, C053, C054, C056) |
+| Corrective plans | 56 | C001–C057, less **C035 — which is absent on purpose**: it is superseded and must not be merged; it stays as the record of the rejected mechanism. |
+| Closure records | 96 | one `*-status.md` per plan in `plans/closure/`, plus the twelve `r0NN` release receipts; nine plans have no record yet (C010, C033, C034, C041, C048, C053, C054, C056, C057) |
 
 The load-bearing decisions are:
 

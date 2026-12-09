@@ -211,11 +211,11 @@ require "$([[ -z "$staging_residue" ]] && echo true || echo false)" \
   "the updater left staging behind: $staging_residue"
 
 printf '\nself-managed: update --dry-run must report already-current\n'
-# "Already current" is deliberately *not* a success exit: the tool exits 2 so a
-# script cannot mistake "nothing to do" for "updated". So the assertion here is
-# the message, and a non-zero exit carrying that message is the expected
-# outcome, not a failure. Asserting exit 0 would have reported a working
-# updater as broken.
+# "Already current" is a success with nothing to do: the tool exits 0, because
+# a scheduler must not alert on there being nothing to install. The exit code
+# therefore cannot distinguish nothing to do from updated, and the assertion
+# here is the *message*: the presence of the already-current report. The exit
+# code is recorded and reported, not asserted.
 dry=$("$SELF_BIN" update --config "$SELF_DIR/config.toml" --dry-run --no-progress 2>&1) && dry_rc=0 || dry_rc=$?
 require "$(grep -qi 'already at the latest stable version' <<<"$dry" && echo true || echo false)" \
   "update --dry-run did not report already-current (exit $dry_rc): $dry"
