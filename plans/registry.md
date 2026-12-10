@@ -23,7 +23,7 @@ roadmap. The smoke counts and release digests it used to repeat live in
 
 ## Published baseline
 
-`Cargo.toml` and `CHANGELOG.md` say **0.2.18** is the release candidate.
+`Cargo.toml` and `CHANGELOG.md` say **0.2.18** is the published version.
 crates.io carries v0.1.0 through v0.1.6 and v0.2.0 through v0.2.18 — the
 published count is the tag count, and 0.2.18 joins the series with its tag.
 **v0.2.0 is yanked.** v0.2.12 is on crates.io
@@ -34,7 +34,9 @@ proven-target cleanup; its receipt is
 C055 staging, nested-workspace and unproven-root fixes; its receipt is
 `plans/closure/distribution-release-update/r035-status.md`. 0.2.17 carries
 the transport pin that returns the Windows `update --dry-run` step; its receipt
-is `plans/closure/distribution-release-update/r036-status.md`. This file does
+is `plans/closure/distribution-release-update/r036-status.md`. 0.2.18 changes
+no product code — it exercises the publication path, and its release receipt
+is `plans/closure/distribution-release-update/r037-status.md`. This file does
 not re-query crates.io. The next release that changes the count must change
 this paragraph in the same pass; nothing gates the sentence.
 
