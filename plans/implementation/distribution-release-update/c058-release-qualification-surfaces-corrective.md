@@ -122,6 +122,50 @@ fails the build the moment the transport moves.
 | Is any of this the cause of the Windows hang? | **Unknown, and not claimed.** |
 | Is the shipped v0.2.17 stack still the qualified one? | **Yes**, in this tree: `Cargo.lock` holds 0.1.2 and the tree is clean. |
 
+## Trial evidence (2026-12-10)
+
+Two of the five work packages were trialled before this plan was written, in
+a scratch worktree, against the committed tree at `393e971`. Nothing was
+landed: the trial is evidence about the remedy, not an implementation of it.
+
+**WP-D, the exact pin.** With the three requirements changed from `"0.1.2"`
+to `"=0.1.2"`, `cargo update --dry-run` reports **"Locking 0 packages"**. With
+the caret requirement restored, the same command reports:
+
+```
+    Updating eggup-acquisition v0.1.2 -> v0.1.3 (available: v0.2.2)
+    Updating eggup-core v0.1.2 -> v0.1.3 (available: v0.2.2)
+    Updating eggup-eggfetch v0.1.2 -> v0.1.3 (available: v0.2.2)
+      Adding self-replace v1.5.1
+```
+
+The pin holds the stack; the caret does not.
+
+**WP-D, the version gate.** A prototype `scripts/check-transport-versions.py`
+was written and exercised. It fails with a named reason when a requirement is
+a caret, when the lock resolves a transport crate to another version, and
+when `self-replace` appears in the lock; it passes on the qualified stack;
+and its `--self-test` feeds it a known-bad sample and requires a failure. The
+prototype is not in this tree — it is the shape WP-D should take.
+
+**WP-A, the bound.** A prototype `scripts/run-bounded.py` was written and
+exercised. It exits **124** with a message naming the bound when the command
+outlives it, and returns the command's own exit code when the command fails,
+so the two are not confused. On expiry it signals the child's whole process
+**group**, and the self-test proves the group is reaped: with the group kill
+removed, the self-test fails on exactly that assertion.
+
+One finding the trial produced that this plan did not anticipate: the bound
+**cannot** be GNU `timeout`. The rehearsal runs on macOS, Linux and Windows
+runners, and `timeout` is a coreutils program that a stock macOS or Windows
+runner does not have. The bound has to be either a Python helper or a
+hand-rolled watchdog. A Python helper is what the prototype is.
+
+**Not trialled.** WP-B needs a published release to exercise the shipped
+asset, and WP-C needs the hosted Windows runner to capture a process that is
+actually stuck. Neither is reachable from this tree. Nothing here has been
+qualified on Windows, and no claim about the hang is made or implied.
+
 ## Work packages
 
 - **WP-A — Bound the updater invocations, and say what the bound was.** Every
