@@ -17,8 +17,10 @@ Source roadmap: `plans/subsystems/distribution-release-update-roadmap.md`.
 Related: `docs/RELEASING.md` "The post-release record";
 `architecture/12-self-update.md`; the release records
 `plans/closure/distribution-release-update/r035-status.md` §4 and
-`plans/closure/distribution-release-update/r036-status.md` §4; and the
-corrective for the sibling updater defect,
+`plans/closure/distribution-release-update/r036-status.md` §4; the
+[research record](research-c057-windows-update-hang.md), which derives the
+upstream difference from the published crates and sets out the bisect and the
+harness corrections; and the corrective for the sibling updater defect,
 [C041](../artifact-discovery-cleanup/c041-update-candidate-spawn-etxtbsy-corrective.md),
 which is also open and also has no proven mechanism.
 
@@ -215,12 +217,47 @@ answer.
 | 1 — the v0.2.15 asset dry run on Windows with no prior in-place update | no | — |
 | 2 — the v0.2.16 asset dry run on Windows with the process observed | no | — the site is still unidentified, and that is why the corrective is open |
 | 3 — the v0.2.16 asset `update` without `--dry-run` on Windows | partly | the mutating step completed in 1.4 s in both hosted runs; the dry-run path was never separately qualified |
-| 4 — rebuild `src/update.rs` against `eggup-*` 0.1.2 and re-run the Windows lane | yes | the defect disappears: the unremedied tree fails the qualification (`48306240748`) and the pinned tree passes it (`48307252722`) |
+| 4 — rebuild `src/update.rs` against `eggup-*` 0.1.2 and re-run the Windows lane | yes | the defect disappears: the unremedied tree fails the qualification (`48306240748`) and the pinned tree passes it (`48307252722`). Its *form* is now superseded by the bisect below, which splits this one step into three published configurations. |
 
 Experiment 4 is the one that separates "the release" from "the upgrade": the
 difference between the two trees is the transport stack alone, and the
 difference between their outcomes is total. It does **not** name the site,
 because nothing in it observes the process while it is stuck.
+
+### The bisect, as five published stacks
+
+Experiment 4 was specified as a *rebuild*, which needs a patched tree. The
+research found a better form: **every intermediate configuration is published
+on crates.io**, so the same question can be asked of five stacks that each
+need three version pins and a lock refresh, and **no change to this crate's
+source**.
+
+| Row | `eggup-acquisition` | `eggup-core` | `eggup-eggfetch` | `eggfetch-core` resolves to | The variable it isolates |
+|---|---|---|---|---|---|
+| S1 | `=0.1.2` | `=0.1.2` | `=0.1.2` | 0.2.2 | the proven-good baseline (v0.2.15 and v0.2.17) |
+| S2 | `=0.1.3` | `=0.1.3` | `=0.1.3` | 0.2.2 | what a routine `cargo update` does today |
+| S3 | `=0.2.2` | `=0.1.3` | `=0.2.0` | 0.2.2 | the 0.2.x acquisition seam, with the old engine |
+| S4 | `=0.2.2` | `=0.2.2` | `=0.2.1` | 0.3.0 | the engine's 0.3.0 restructure |
+| S5 | `=0.2.2` | `=0.2.2` | `=0.2.2` | 0.4.0 | the hanging stack (v0.2.16) — the negative control, already measured |
+
+S5 is already measured: it hangs, three times out of three on the hosted
+Windows runner. S1 is already measured: it passes, three times out of three.
+**S2, S3 and S4 have not been run**, and they are what this corrective still
+owes.
+
+The answer is read from the first row that hangs. S4 but not S3 puts the cause
+in the engine's 0.3.0 restructure; S3 puts it in the adapter or the acquisition
+seam; S2 puts it in the step a routine dependency update takes — which would
+mean the shipped remedy is one `cargo update` away from the defect. The
+[research record](research-c057-windows-update-hang.md) §4 carries the caveats,
+and one of them is that a hosted dispatch lands on a fresh runner: every row
+has to be repeated, with the controls re-run in the same window, or a
+runner-side change would look like a stack effect.
+
+Two things in the bisect are not this corrective's to do. The **capture** —
+the process state that names the site — is
+[C058](c058-release-qualification-surfaces-corrective.md)'s WP-C, and the
+**exact pin** that follows the answer is that plan's WP-D.
 
 ## Invariants
 
