@@ -6,6 +6,32 @@ All notable changes to cargo-cleanme are documented here. The format follows
 stance: the `0.x` line may make breaking changes in any release, and the
 command-line, JSON, and release-asset contracts are the stable surface.
 
+## [0.2.18] - 2026-12-10
+
+### Changed
+
+- **Nothing in the product changed.** The published crate is identical to
+  v0.2.17 apart from the version string and this changelog entry. This
+  release exists to exercise the publication path end to end — the candidate
+  build, the staged-release validation, the Windows qualification, the draft
+  inspection, and the post-publication smoke — against a tree whose only
+  changes are in the plan corpus.
+
+- **The release-qualification surfaces are now specified as a corrective.**
+  C058
+  (`plans/implementation/distribution-release-update/c058-release-qualification-surfaces-corrective.md`)
+  records four defects that let a transport regression reach a published
+  artifact and then fail to diagnose it: the post-release smoke's updater
+  invocation is unbounded, so a hang costs the whole job timeout; the
+  rehearsal exercises the previous release's asset rather than the shipped
+  one, so the automatic lane cannot speak about the release it fired for; the
+  Windows qualification reports only the bound's expiry and captures nothing
+  about the stuck process; and nothing asserts the resolved transport
+  versions, so a routine `cargo update` can move the stack off the qualified
+  configuration. The remedy is specified and **not** implemented — C058 is
+  *proposed* — and the mechanism behind the hang itself remains C057's open
+  question.
+
 ## [0.2.17] - 2026-12-09
 
 ### Fixed

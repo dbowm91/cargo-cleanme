@@ -22,7 +22,7 @@ distinction matters.
   modules, 18 source files, 47,834 lines in `src/` (21,577 of them outside
   every `#[cfg(test)]` scope), no async runtime of its own, and exactly one
   binary dependency that matters for safety (`cargo metadata`).
-- **Version:** 0.2.17 (published; latest tag `v0.2.17`) ·
+- **Version:** 0.2.18 (release candidate; latest tag `v0.2.18`) ·
   **Edition:** 2024 · **MSRV:** 1.89
 - **Deep dives:** 16 documents, one per component, linked from §4 and §12.
 

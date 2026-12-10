@@ -157,10 +157,10 @@ run it as a routine check.
 
 ### The published-release count
 
-**Twenty-five** releases are published, `v0.1.0` through `v0.2.17`. The published
-count is the tag count, and `v0.2.17` joins the series with its tag. **`v0.2.0`
-is yanked**; the other twenty-four are installable. The current source version
-is `0.2.17`, **published**.
+**Twenty-six** releases are published, `v0.1.0` through `v0.2.18`. The published
+count is the tag count, and `v0.2.18` joins the series with its tag. **`v0.2.0`
+is yanked**; the other twenty-five are installable. The current source version
+is `0.2.18`, the **release candidate**.
 
 Two ways to get this wrong, both of which have shipped as bugs in this
 repository's own docs: saying "twenty-four releases are published" (that is the

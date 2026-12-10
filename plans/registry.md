@@ -23,9 +23,9 @@ roadmap. The smoke counts and release digests it used to repeat live in
 
 ## Published baseline
 
-`Cargo.toml` and `CHANGELOG.md` say **0.2.17** is the published version.
-crates.io carries v0.1.0 through v0.1.6 and v0.2.0 through v0.2.17 — the
-published count is the tag count, and 0.2.17 joins the series with its tag.
+`Cargo.toml` and `CHANGELOG.md` say **0.2.18** is the release candidate.
+crates.io carries v0.1.0 through v0.1.6 and v0.2.0 through v0.2.18 — the
+published count is the tag count, and 0.2.18 joins the series with its tag.
 **v0.2.0 is yanked.** v0.2.12 is on crates.io
 and has no GitHub release, so self-update into it fails closed; 0.2.13 is its
 replacement. 0.2.15 carries the scan / `--full` split and markerless
