@@ -49,6 +49,16 @@ upgrade that no pre-publication check had qualified, and the defect was found
 only after the artifact was public. No fixture exercises the registry path, and
 the failure is Windows-only, so a green local test suite is not evidence.
 
+**All three of the updater's dry-run outcomes are passing answers**, including
+*this build is newer than the published release; refusing to downgrade it* —
+which is the only one reachable before a version-bumped release is published,
+because the updater can refuse to downgrade only after the lookup has reached
+crates.io and read the published version. A gate that accepts only the other
+two is unsatisfiable, and v0.2.18's qualification run proved it: the
+transport answered in one second and the gate called it a failure. A gate
+repaired after the tag was cut is dispatched with `-f source_ref=<tag>`, so the
+tree qualified is the tag's.
+
 ## The live rehearsal is the point
 
 **The external smoke must be run against a staged draft *before* publishing**,
@@ -147,7 +157,10 @@ run it as a routine check.
   server has not been mistaken for one.
 - The Windows update qualification has been dispatched against the tag and
   concluded **success**. It is the only check that exercises the updater's
-  network path, and it is the one v0.2.16 shipped without.
+  network path, and it is the one v0.2.16 shipped without. The tree it
+  qualified is the tag's tree — a gate repaired after the tag was cut is
+  dispatched with `-f source_ref=<tag>` — and a repaired gate is proved in the
+  failing direction as well as the passing one.
 - Post-release smoke proves the binary's bytes did **not** change in the
   download. A changed binary means the updater installed something else.
 - You can state the exit-code and updater assertions from 0.1.5 onward, and know

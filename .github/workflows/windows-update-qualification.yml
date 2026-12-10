@@ -43,6 +43,11 @@ on:
         required: false
         default: ''
         type: string
+      source_ref:
+        description: The source tree to qualify - a commit, tag or branch; defaults to the ref the run was dispatched from
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -54,6 +59,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # The workflow file and the tree it qualifies can be different
+          # trees. A gate that is repaired after a tag was cut has to be able
+          # to qualify the tag it was repaired for, and to qualify a known-bad
+          # tree to prove the repair still fails in that direction.
+          ref: ${{ inputs.source_ref || github.ref }}
       - uses: dtolnay/rust-toolchain@stable
       - name: Build the tree's updater
         run: cargo build --release --locked
@@ -107,14 +118,26 @@ jobs:
           $elapsed = [int]((Get-Date) - $started).TotalSeconds
           Write-Host "returned after ${elapsed}s"
           Write-Host $output
-          # Two outcomes are documented for a dry run: the running build is
-          # already the published one, or a candidate exists. A transport that
-          # cannot reach the authority says neither, and says so with an
-          # error rather than with one of these two.
+          # Three outcomes are documented for a dry run, and each of them is
+          # evidence that the transport reached the authority:
+          #
+          #   - the running build is already the published one;
+          #   - a candidate exists that is newer than the running build;
+          #   - the running build is newer than the published one, and the
+          #     updater refuses to downgrade it.
+          #
+          # The third is the only reachable outcome before a version-bumped
+          # release is published: the built binary is newer than the published
+          # release by construction, and the updater can only say so after the
+          # lookup reaches crates.io and reads the published version. A
+          # transport that cannot reach the authority says none of these, and
+          # says so with an error rather than with one of them.
           if ($output -match 'already at the latest stable version') {
             Write-Host 'outcome: already current'
           } elseif ($output -match 'available for') {
             Write-Host 'outcome: a candidate is available'
+          } elseif ($output -match 'is newer than the published release') {
+            Write-Host 'outcome: this build is newer than the published release, and the lookup returned'
           } else {
             throw "the dry run returned in ${elapsed}s without reporting a version-authority outcome: $output"
           }

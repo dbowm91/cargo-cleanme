@@ -7180,6 +7180,13 @@
      }
     }
    },
+   "39692d54ebfad47a": {
+    "by": {
+     "architecture/overview.md": {
+      "r": "218"
+     }
+    }
+   },
    "3a153a1b517eeb10": {
     "by": {
      "architecture/13-orchestration.md": {
@@ -13532,6 +13539,9 @@
     "by": {
      "architecture/13-orchestration.md": {
       "r": "361"
+     },
+     "architecture/overview.md": {
+      "r": "361"
      }
     }
    },
@@ -13588,6 +13598,13 @@
     "by": {
      "architecture/12-self-update.md": {
       "r": "1307-1313"
+     }
+    }
+   },
+   "2fe998fe227f5fa8": {
+    "by": {
+     "architecture/overview.md": {
+      "r": "367"
      }
     }
    },

@@ -51,6 +51,33 @@ The order matters. Publication is last because it is the only irreversible step.
    after the artifact was public — twice. No fixture can exercise the registry
    path, and the failure is Windows-only, so a green local test suite is not
    evidence here.
+
+   **The qualification accepts all three of the updater's documented dry-run
+   outcomes**, and the third one is the one this step exists to produce:
+
+   | Outcome | When it is the answer |
+   |---|---|
+   | *already at the latest stable version* | the running build is the published one |
+   | *… available for …* | a candidate newer than the running build exists |
+   | *this build (X) is newer than the published release (Y); refusing to downgrade it* | **the running build is newer than the published one** |
+
+   The third is the **only** reachable outcome before a version-bumped release
+   is published: the built binary is newer than the published release by
+   construction, and the updater can refuse to downgrade only after the lookup
+   has reached crates.io and read the published version. It is therefore
+   evidence that the transport works, not evidence against it. The gate used to
+   accept only the first two, which made this step unsatisfiable for every
+   release — v0.2.18's own qualification run (`48649999580`) proved it: the
+   transport returned in one second with the third outcome and the gate called
+   it a failure. The gate was repaired in the v0.2.18 release pass.
+
+   If the gate is repaired after the tag was cut, dispatch it with
+   `-f source_ref=<tag>`, so the **tree** under qualification is the tag's
+   while the repaired workflow file is the one that runs:
+
+   ```sh
+   gh workflow run windows-update-qualification.yml --ref main -f source_ref=<tag>
+   ```
 8. Inspect the **draft** release Eggpack staged. Verify the inventory and every
    asset digest. This is a human review gate.
 9. Publish the draft.
@@ -122,7 +149,10 @@ Publication requires **all five** of these, in order:
    conclude **success**: the updater has to reach the version authority on
    Windows. It is the check v0.2.16 needed and did not have, and no other
    gate can stand in for it — the registry path is not fixture-able and the
-   failure is Windows-only.
+   failure is Windows-only. The tree qualified is the tag's tree; a gate
+   repaired after the tag was cut is dispatched with `-f source_ref=<tag>`,
+   and the repair has to be proved in the failing direction too — against a
+   tree carrying the hanging stack — before it is trusted.
 4. **Human inspection** of the validator's summary: exact tag, source SHA,
    upstream run id, inventory count, measured glibc floors, installer result.
 5. **Then publish the draft.**

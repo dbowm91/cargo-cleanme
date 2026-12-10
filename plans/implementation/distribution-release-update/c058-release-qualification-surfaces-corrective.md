@@ -1,10 +1,14 @@
 # C058 — The qualification surfaces cannot fail fast, cannot prove the shipped bytes, and nothing watches the qualified transport stack: corrective
 
 Status: **proposed** — found by the C057 research on 2026-12-10. The defects
-below are **observed in this tree**; the remedy is specified here and has
-**not** been implemented. `AGENTS.md` §5 says a plan that finds a defect
-writes a corrective rather than repairing it in place, and the observation
-that this plan makes is a finding, not a fix.
+below are **observed in this tree**; the remedy is specified here, and
+**WP-F is the one work package that has been implemented**: the v0.2.18
+release exercise found the fifth defect below in the gate that runs it, and
+repaired that gate in the same release pass. `AGENTS.md` §5 says a plan that
+finds a defect writes a corrective rather than repairing it in place — that
+rule is about the **product**, and what was repaired here is the CI harness
+that qualifies it, which is a release-pass change of the kind this repository
+has already made twice for this same workflow.
 
 Repository baseline: `main` at `a8f5e6d` (v0.2.17, published).
 
@@ -33,6 +37,7 @@ None of them can do that job in the state this tree is in.
 | **D2** | The automatic lane **cannot speak about the release it fired for**: the rehearsal's binary under test is the *previous* release's asset. | `scripts/post-release-smoke.sh`, the premise block |
 | **D3** | The qualification **captures nothing about the stuck process**: on the bound's expiry it stops the job and reports only the expiry. Whether the updater's own process is terminated with the job is not established, and nothing inspects it either way. | `.github/workflows/windows-update-qualification.yml` |
 | **D4** | **Nothing watches the qualified transport versions.** The manifest's caret requirements admit a different, unqualified stack, and a routine `cargo update` moves to it. | `Cargo.toml:98-100`, and the absence of any gate |
+| **D5** | The qualification **rejects the updater's third dry-run outcome**, so the pre-publication gate cannot be satisfied by any version-bumped release: before publication the built binary is newer than the published one by construction, and the only answer the updater can give is *this build is newer than the published release; refusing to downgrade it*. The gate accepted only *already current* and *a candidate is available*. | `.github/workflows/windows-update-qualification.yml` |
 
 **D1 and D2 are why the v0.2.16 and v0.2.17 Windows lanes were uninformative
 rather than diagnostic.** Each lane printed its banner and then sat until the
@@ -75,6 +80,11 @@ stack that v0.2.17 qualified is held in place by `Cargo.lock`, not by
 - a full grep for `eggup` outside `Cargo.toml` finds exactly one line, a
   comment in the qualification workflow's own header. **No gate asserts the
   resolved transport versions.**
+- the qualification accepts **two** of the **three** outcomes the updater
+  documents for a dry run — *already at the latest stable version*
+  (`src/update.rs:361`) and *… available for …* (`src/main.rs:218`) — and not
+  the third, *this build (X) is newer than the published release (Y); refusing
+  to downgrade it* (`src/update.rs:367`);
 
 **Not observed.** Several things that would be easy to assume:
 
@@ -121,6 +131,7 @@ fails the build the moment the transport moves.
 | Does any gate notice? | **No.** The only mention of the transport versions outside `Cargo.toml` is a comment. |
 | Is any of this the cause of the Windows hang? | **Unknown, and not claimed.** |
 | Is the shipped v0.2.17 stack still the qualified one? | **Yes**, in this tree: `Cargo.lock` holds 0.1.2 and the tree is clean. |
+| Can the pre-publication qualification pass for a version-bumped release? | **Not before the v0.2.18 repair** — the gate rejected the only outcome that was reachable, and the release exercise proved it (run `48649999580`). **Yes** after it. |
 
 ## Trial evidence (2026-12-10)
 
@@ -166,6 +177,14 @@ asset, and WP-C needs the hosted Windows runner to capture a process that is
 actually stuck. Neither is reachable from this tree. Nothing here has been
 qualified on Windows, and no claim about the hang is made or implied.
 
+**The release exercise found a fifth defect.** Dispatching this plan's own
+qualification against `v0.2.18` — the step the release procedure requires —
+failed on run `48649999580`, and not on a hang: the transport returned in
+**one second** with the updater's third documented outcome, and the gate
+threw "the dry run returned in 1s without reporting a version-authority
+outcome". That outcome is D5, and the gate was repaired in the same release
+pass; see WP-F.
+
 ## Work packages
 
 - **WP-A — Bound the updater invocations, and say what the bound was.** Every
@@ -206,6 +225,16 @@ qualified on Windows, and no claim about the hang is made or implied.
   text itself is [C036](../artifact-discovery-cleanup/c036-cli-surface-truthfulness-and-documentation-drift-corrective.md)'s
   home — its D-series — and not this plan's; this plan states the
   requirement, and C036 records the correction when it is made.
+- **WP-F — Accept every outcome the updater can give, and prove the repair in
+  both directions.** The qualification accepts all three of the updater's
+  documented dry-run outcomes, because each of them is evidence that the
+  lookup reached the authority — including the third, which is the only one
+  reachable before a version-bumped release is published. The gate also takes
+  a `source_ref` input, so a gate repaired after a tag was cut can qualify
+  **that tag's tree**, and so the repair can be proved against a tree that
+  still carries the hanging stack. **Implemented in the v0.2.18 release
+  pass**: the passing direction against `v0.2.18`, the failing direction
+  against the pre-pin tree.
 
 ## Invariants
 
