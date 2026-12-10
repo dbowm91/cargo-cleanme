@@ -164,11 +164,17 @@ affected: `validate_build_aarch64_apple_darwin`, whose conclusion was
 > attempts — Due to capacity constraints, jobs targeting macOS arm64 runners
 > may experience longer queue times.
 
-Every other job — five builds, five qualifications, four validations, the
-aggregate and the required gate — concluded **success**. The job was re-run
-(`gh run rerun 48649992958 --failed`); it acquired a runner after about
-ten minutes of queueing and concluded **success**, and the run then
-concluded **success** in full, staging the draft.
+That attempt ran twenty jobs. **Sixteen** concluded **success** — the
+preflight, the resolve, the five builds, the five qualifications and four of
+the five validations. **One** concluded **cancelled** (the job above). **Three**
+concluded **skipped**: `required_gate`, `aggregate` and `stage`, each of which
+depends on the validation that never ran. Nothing failed on the merits, and
+no job reached the point of judging the release.
+
+The cancelled job was re-run (`gh run rerun 48649992958 --failed`); it
+acquired a runner after about ten minutes of queueing and concluded
+**success**, and the run then concluded **success** in full — the three
+skipped jobs ran this time — staging the draft.
 
 This is macOS arm64 runner capacity, not a defect in the release or in the
 workflow. It is recorded because a reader of the run list will see a failed
@@ -246,9 +252,19 @@ sidecar, and it self-updates to the public 0.2.18 asset.
 | The binary under test is the published 0.2.17 asset | pass — the premise is asserted from the downloaded bytes, before anything is asked of the binary |
 | A self-managed copy updates in place | pass — "updated in place, digest equals the published v0.2.18 asset" |
 | The post-update digest equals the published 0.2.18 asset digest | pass — equality with the published asset, and not merely a version bump |
-| No staging residue remains | pass — nothing is left beside the installation but the installation and its config, and the staging directory the updater documents is gone |
+| No staging residue remains | pass — nothing unexpected is left beside the installation, and the updater's own staging directory is gone |
 | `update --dry-run` reports already-current | pass — "already-current reported (exit 0, which is the documented nothing-to-do status)" |
 | A Cargo-managed copy is refused, not updated | pass — "refused as Cargo-managed, remediation is the manager command, bytes untouched" |
+
+**How these rows are evidence.** Each one is an assertion the rehearsal
+script itself makes, not an observation this record adds. The script fails
+closed on every one of them — it has no `|| true` on a path where a failure
+would be hidden — so the run's `PASSED` line is the conjunction of all six.
+Three of them print a line, and those lines are in the run output quoted
+above and in §5. The staging row does not print one: it is two separate
+checks, "unexpected residue beside the installation" and "the updater left
+staging behind", and their passing is reported by the absence of a failure
+rather than by a line of its own.
 
 It ran on two hosts, against the published artifacts only:
 
