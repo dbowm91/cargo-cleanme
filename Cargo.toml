@@ -103,12 +103,11 @@ eggup-eggfetch = "0.1.2"
 clap_complete = { version = "4.5", optional = true }
 clap_mangen = { version = "0.2", optional = true }
 
+tempfile = "3"
+
 [features]
 # Off by default so a normal build and `cargo install` never compile it.
 dev-tools = ["dep:clap_complete", "dep:clap_mangen"]
-
-[dev-dependencies]
-tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
 # `Win32_Security` is required by `CreateFileW`, which the mtime-backdating

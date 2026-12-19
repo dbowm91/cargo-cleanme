@@ -91,10 +91,97 @@ pub(crate) fn process_output_from(output: std::process::Output) -> ProcessOutput
 
 impl CargoRunner for SystemCargoRunner {
     fn run(&self, cwd: &Path, args: &[std::ffi::OsString]) -> io::Result<ProcessOutput> {
-        let output = cargo_command_without_global_output_env(cwd)
-            .args(args)
-            .output()?;
-        Ok(process_output_from(output))
+        run_cargo_probe(cwd, args)
+    }
+}
+
+pub(crate) fn run_cargo_probe(
+    cwd: &Path,
+    args: &[std::ffi::OsString],
+) -> io::Result<ProcessOutput> {
+    let mut command = cargo_command_without_global_output_env(cwd);
+    command.args(args);
+    if args
+        .first()
+        .and_then(|arg| arg.to_str())
+        .is_some_and(|arg| matches!(arg, "metadata" | "locate-project" | "--version"))
+    {
+        return cargo_probe_output(&mut command, Duration::from_secs(60));
+    }
+    command.output().map(process_output_from)
+}
+
+fn cargo_probe_output(
+    command: &mut std::process::Command,
+    timeout: Duration,
+) -> io::Result<ProcessOutput> {
+    use std::io::{Read, Seek, SeekFrom};
+    use std::process::Stdio;
+
+    const MAX_STDOUT: u64 = 64 * 1024 * 1024;
+    const MAX_STDERR: u64 = 8 * 1024 * 1024;
+    fn check_len(file: &fs::File, max: u64) -> io::Result<u64> {
+        let len = file.metadata()?.len();
+        if len > max {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Cargo probe exceeded its output capture limit",
+            ));
+        }
+        Ok(len)
+    }
+    fn collect(file: &mut fs::File, max: u64) -> io::Result<Vec<u8>> {
+        let len = check_len(file, max)?;
+        file.seek(SeekFrom::Start(0))?;
+        let mut bytes = Vec::new();
+        file.take(len).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    // Anonymous files avoid a pipe reader blocking on an inherited descriptor
+    // after the direct child exits. This is a direct-child deadline, not a
+    // process-tree isolation boundary.
+    let mut stdout = tempfile::tempfile()?;
+    let mut stderr = tempfile::tempfile()?;
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(stdout.try_clone()?))
+        .stderr(Stdio::from(stderr.try_clone()?))
+        .spawn()?;
+    let start = std::time::Instant::now();
+    let result = (|| {
+        loop {
+            if let Some(status) = child.try_wait()? {
+                return Ok(status);
+            }
+            if start.elapsed() >= timeout {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Cargo probe exceeded its deadline",
+                ));
+            }
+            check_len(&stdout, MAX_STDOUT)?;
+            check_len(&stderr, MAX_STDERR)?;
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    })();
+    match result {
+        Ok(status) => Ok(ProcessOutput {
+            success: status.success(),
+            code: status.code(),
+            stdout: collect(&mut stdout, MAX_STDOUT)?,
+            stderr: collect(&mut stderr, MAX_STDERR)?,
+        }),
+        Err(error) => {
+            // If the child exits between try_wait and kill, try_wait reaps it.
+            // Avoid a blocking wait when the OS refuses a kill of a live child.
+            if child.kill().is_ok() {
+                child.wait()?;
+            } else {
+                let _ = child.try_wait();
+            }
+            Err(error)
+        }
     }
 }
 
@@ -2704,6 +2791,38 @@ fn outputs_relevant_to(member_roots: &[PathBuf], all_outputs: &[PathBuf]) -> Vec
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cargo_probe_fixture_child() {
+        if std::env::var_os("CLEANME_TEST_SLEEPING_PROBE").is_some() {
+            std::thread::sleep(std::time::Duration::from_secs(10));
+        } else {
+            println!("probe-capture-marker");
+        }
+    }
+
+    #[test]
+    fn cargo_probe_collects_output_or_times_out() {
+        fn child() -> std::process::Command {
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command.args([
+                "--exact",
+                "workspace::tests::cargo_probe_fixture_child",
+                "--nocapture",
+            ]);
+            command
+        }
+        let ok =
+            super::cargo_probe_output(&mut child(), std::time::Duration::from_secs(5)).unwrap();
+        assert!(ok.success);
+        assert!(String::from_utf8_lossy(&ok.stdout).contains("probe-capture-marker"));
+        let err = super::cargo_probe_output(
+            child().env("CLEANME_TEST_SLEEPING_PROBE", "1"),
+            std::time::Duration::from_millis(100),
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+    }
+
     use super::*;
     use crate::progress::{NoopObserver, TestObserver};
 

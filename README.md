@@ -45,7 +45,7 @@ A directory named `scan`, `config`, `update`, or `clean` is parsed as a command.
 
 ## Safety and reports
 
-- Cleanup always runs through Cargo. Ownership is rechecked immediately before cleanup.
+- Cleanup always runs through Cargo. Ownership is re-proven for each cleanup unit; additional Cargo calls recheck their pending targets.
 - Only proven build output is eligible, and every known workspace using a shared output directory must be idle. The default recent-activity window is 300 seconds.
 - Unresolved ownership inside the selected scope can block cleanup. Problems outside that scope are reported but do not block it.
 - `--dry-run` is cargo-cleanme's simulation and invokes no `cargo clean`. `--cargo-preview` instead asks Cargo to run its own `clean --dry-run --verbose` after the safety checks.

@@ -63,7 +63,7 @@ The selectors cannot be combined. Either selector is also rejected with a nonzer
 
 ## Cleanup safety
 
-Cargo-cleanme never removes directories directly. It identifies build output, proves ownership, and delegates cleanup to Cargo. It rechecks ownership immediately before each cleanup command.
+Cargo-cleanme never removes directories directly. It identifies build output, proves ownership, and delegates cleanup to Cargo. It re-proves ownership before cleaning a unit. If the unit needs multiple Cargo calls, it rechecks each remaining output path, its activity, and its cache marker before the next call. A refusal after an earlier call is reported as partial cleanup. These checks are not a lock against concurrent changes.
 
 A shared output directory is eligible only when every known workspace using it is idle. The default activity window is 300 seconds. `--older-than` adds a stricter quiet-age requirement; it does not replace that guard. Source trees, symlinks, and paths whose identity cannot be proven are not cleaned.
 
@@ -72,6 +72,10 @@ An unresolved manifest inside the selected proof boundary can block cleanup or h
 A target directory that holds a checked-in package directory is not build output and is never cleaned. Cargo's own `cargo package` staging area is not such a package: Cargo wrote it under the target directory and Cargo removes it with the rest of that directory, so it does not withhold the directory from cleanup.
 
 `cleanup.allowed_output_roots` authorizes already-proven private output outside the requested root. It cannot prove ownership or make uncertain output eligible.
+
+### Linked Git worktrees
+
+A linked checkout is discovered as a separate workspace when its manifest is in the scan scope. A worktree-local target such as `[build] target-dir = "local-build"` in its Cargo config can be cleaned if Cargo resolves it and the normal checks pass. If discovered worktrees resolve to the same target, it remains shared and is skipped. An external target that cannot be proven private remains ineligible even when only one worktree is in scope. Git registrations do not automatically extend the scan to other checkout paths. Prefer an explicit root that contains the intended checkouts, and preview it before cleaning.
 
 ## Configuration
 
