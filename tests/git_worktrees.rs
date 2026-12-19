@@ -171,10 +171,11 @@ fn linked_worktrees_with_custom_outputs_are_proven_separately() {
     config(&linked, &shared);
     assert_eq!(group_ownership(&[&primary, &linked]), ["Shared"]);
     assert_eq!(group_ownership(&[&linked]), ["ExternalUnproven"]);
-    for root in [&projects, &linked] {
+    for (root, expected_workspaces) in [(&projects, 2), (&linked, 1)] {
         let report = dry_run(root, &settings);
+        assert_eq!(report["result"]["resolved_workspaces"], expected_workspaces);
+        assert_eq!(report["result"]["summary"]["simulated"], 0);
         let units = report["result"]["units"].as_array().unwrap();
-        assert!(!units.is_empty(), "{report}");
         assert!(
             units.iter().all(|unit| unit["outcome"] != "simulated"),
             "{report}"
