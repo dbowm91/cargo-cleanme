@@ -1193,7 +1193,9 @@ Re-running the same resolver over the edited corpus:
   `resolved_workspaces` (`:2369`) and `units_considered` (`:2370`) are all
   attributed by the resolver to the row's last name `units_considered`, and the
   `GroupSkipReason::detail` block (`:1980-1990`) is attributed to
-  `GroupSkipReason`.
+  `GroupSkipReason`. All 34 leaves and 50 of the 71 re-points were re-read
+  against their cited lines after the edit; each names the item its sentence
+  names.
 - **5 are re-points whose new number coincides with another citation on the
   same line** — `05-discovery.md:69` (`:354` twice), `05-discovery.md:88`
   (`:28`), `08-traverse.md:513` (`:423`, `:476`) and `09-cleanup.md:64`
@@ -1235,11 +1237,11 @@ inaccurate beyond its citation and is recorded here for a prose edit:
 - `09-cleanup.md:961-963`: "The only two `runner` calls in the production
   module are at `:2249` and `:1871`". `:2249` was re-pointed to `:3163`, one
   of the three `runner.run*` calls inside the clean spawn. The module now has
-  four production runner calls — the three spawn arms at `:3161`, `:3163` and
-  `:3165`, the proof-refresh meter's `self.runner.run` at `:4076`, and the
-  `--version` query at `:5253` — so the count is wrong as well as the numbers.
-  Its `:1871` and `:2020` were not in the stale population and were not
-  touched.
+  five production runner calls — the clean spawn's three arms at `:3161`,
+  `:3163` and `:3165`, the proof-refresh meter's `self.runner.run` at
+  `:4076`, and the `--version` query at `:5253` — so the count is wrong as
+  well as the numbers. Its `:1871` and `:2020` were not in the stale
+  population and were not touched.
 - `09-cleanup.md:1442`: the "five `PrivateBounded` gates" sentence, above.
 
 ### The manual bucket was not re-derived
