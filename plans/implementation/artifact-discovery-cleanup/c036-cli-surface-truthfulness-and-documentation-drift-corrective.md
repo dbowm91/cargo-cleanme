@@ -1443,6 +1443,9 @@ corrected to `policy.rs:678` with row 91.
 - `04-policy-and-scope.md:400` cites `policy.rs:701-705` for a block whose
   first line is `automatic_root_is_maintainable` (`policy.rs:700`); the full
   predicate is `policy.rs:700-705`.
+- `04-policy-and-scope.md:162` cites `discovery.rs:386-393` for the
+  "no Routine roots are available" diagnostic; the push is
+  `discovery.rs:394-400` and its condition is `discovery.rs:393`.
 
 ### Verification
 
