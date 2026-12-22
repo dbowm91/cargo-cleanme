@@ -11316,13 +11316,6 @@
      }
     }
    },
-   "4984c8186ad2373b": {
-    "by": {
-     "architecture/04-policy-and-scope.md": {
-      "r": "890-891"
-     }
-    }
-   },
    "49f607cec587d8d2": {
     "by": {
      "architecture/04-policy-and-scope.md": {
@@ -11578,6 +11571,13 @@
      }
     }
    },
+   "6eb651132cb6d902": {
+    "by": {
+     "architecture/04-policy-and-scope.md": {
+      "r": "678"
+     }
+    }
+   },
    "7122e3339f417731": {
     "by": {
      "architecture/04-policy-and-scope.md": {
@@ -11790,6 +11790,13 @@
     "by": {
      "architecture/04-policy-and-scope.md": {
       "r": "877"
+     }
+    }
+   },
+   "a2d55a814480bc6b": {
+    "by": {
+     "architecture/04-policy-and-scope.md": {
+      "r": "719"
      }
     }
    },
@@ -12105,13 +12112,6 @@
      },
      "architecture/06-discovery-state.md": {
       "r": "664"
-     }
-    }
-   },
-   "eee2a3239c22c8c2": {
-    "by": {
-     "architecture/04-policy-and-scope.md": {
-      "r": "742"
      }
     }
    },

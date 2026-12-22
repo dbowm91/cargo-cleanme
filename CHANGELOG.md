@@ -25,6 +25,7 @@ command-line, JSON, and release-asset contracts are the stable surface.
 
 - **The 399 bare citations the resolver called stale were hand-verified.** Every one was read in the source before it was moved: 356 edits over 253 lines in ten documents, 34 left as already correct, 5 left unresolved and 4 left as found. The resolver's stale count fell from 399 to 119, and the residual — with the two sentences that need a prose rewrite — is recorded in C036.
 - **The residual 119 stale bare citations were resolved.** Every one was either re-formed to the explicit `module.rs:N` form (102) or rewritten with the sentence it supported (17): 108 lines replaced one for one across eleven architecture documents, so no source or corpus line moved. The resolver now names no stale bare citation; the 1,616 unattributable ones and the gate gap (C036 D105) remain open.
+- **The four stale `04-policy-and-scope.md` reads-table rows recorded as open in C036 were corrected.** The four rows, and the two `eprintln!` sentences beside the table that repeated the same number, were re-pointed to the current `policy.rs` lines (6 lines replaced one for one); the citation manifest was regenerated and the citation gate reports 17 documents clean.
 - **The architecture corpus's citations were re-derived against the current
   tree.** All 5,969 citations were re-pointed by content rather than by
   arithmetic, and the citation manifest was regenerated. The bare `:N` form is

@@ -8,6 +8,10 @@ the corpus's bare citations that WP-20 names. D105 is **open**, and it is
 evidence for WP-20 rather than a discharge of it. **Extended 2026-12-22**: the
 residual 119 are resolved — 102 re-forms and 17 prose rewrites, 0 stale left —
 see "The 2026-12-22 resolution of the residual 119" below; D105 stays **open**.
+**Extended 2026-12-22 (follow-up)**: the four stale `04-policy-and-scope.md`
+reads-table rows that pass recorded as observed but not fixed, and the two
+`eprintln!` sentences that repeated row 91's old number, are corrected; see
+"The 2026-12-22 correction of the four reads-table rows" below.
 Date: 2026-10-19. Promoted from `proposed` on 2026-12-08; implemented 2026-12-08.
 Repository baseline: `main` at 0.2.9 (unpublished; latest published tag `v0.2.8`).
 Source roadmap: `plans/subsystems/artifact-discovery-cleanup-roadmap.md`.
@@ -1003,6 +1007,14 @@ each is behavior-preserving unless it says otherwise.
   **open**: the manual bucket was not re-derived and the gate gap (D105) is
   unchanged.
 
+  **Dated note, 2026-12-22 (follow-up).** The four `04-policy-and-scope.md`
+  reads-table rows that the previous pass recorded as observed but not fixed
+  were corrected — rows 83, 87, 90 and 91 — together with the two `eprintln!`
+  sentences that repeated row 91's old number; 6 insertions and 6 deletions
+  in one document. See "The 2026-12-22 correction of the four reads-table
+  rows" below. The work package stays **open**: the manual bucket was not
+  re-derived and the gate gap (D105) is unchanged.
+
 ### Stop conditions
 
 - Do not rewrite a changelog entry to match a later release. The
@@ -1376,12 +1388,14 @@ lane (`cargo +1.89 check` and `test --locked --all-targets`),
 
 ### Observed while rewriting, not fixed
 
-- `04-policy-and-scope.md`'s reads table still has four stale rows in the
+- `04-policy-and-scope.md`'s reads table had four stale rows in the
   manual bucket: row 83 (`Path::is_dir` seeds, `policy.rs:627-635`; the seed
   filter is `policy.rs:690`), row 87 (`/usr/local`, `policy.rs:742`; the check
   is `policy.rs:719`), row 90 (`effective_rustup_home`, `policy.rs:890-891`;
   the call is `policy.rs:840`) and row 91 (the `eprintln!`, `policy.rs:701`;
-  the call is `policy.rs:678`).
+  the call is `policy.rs:678`). All four were corrected on 2026-12-22, with
+  the two `eprintln!` sentences beside the table; see "The 2026-12-22
+  correction of the four reads-table rows" below.
 - The manual bucket (**1,616**) was not re-derived; WP-20 stays **open** for
   it.
 
@@ -1392,3 +1406,63 @@ lane (`cargo +1.89 check` and `test --locked --all-targets`),
   a citation to `scripts/check-doc-citations.py`.
 - **`src/` was not touched.** The line counts the corpus publishes are
   unchanged.
+
+## The 2026-12-22 correction of the four reads-table rows
+
+Date: 2026-12-22. Baseline: `2b39d01`.
+
+The four rows the previous pass recorded at the end of "Observed while
+rewriting, not fixed" were corrected, one line for one line, in
+`architecture/04-policy-and-scope.md`: **6 insertions and 6 deletions** over
+one document, so no source or corpus line moved.
+
+| Row | Cited before | Cited now | The line it names |
+|---|---|---|---|
+| 83 | `policy.rs:627-635` | `policy.rs:690` | `.filter(|p| p.is_dir())` in `routine_roots_from_state` |
+| 87 | `policy.rs:742` | `policy.rs:719` | the macOS `/usr/local` probe in `global_discovery_policy` |
+| 90 | `policy.rs:890-891` | `policy.rs:840` | `discovery::effective_rustup_home()` in `managed_rust_prunes` |
+| 91 | `policy.rs:701` | `policy.rs:678` | the single `eprintln!` in `routine_roots` |
+
+The stale `policy.rs:701` was also repeated by the two `eprintln!` sentences
+beside the table — the sentence under the table (`04-policy-and-scope.md:94`)
+and the sentence about the Routine diagnostic (`:162`) — and both were
+corrected to `policy.rs:678` with row 91.
+
+### Observed while correcting, not fixed
+
+- `04-policy-and-scope.md:405` cites `policy.rs:715-735` for the non-`Loaded`
+  `StateLoad` warning that keeps the seeds; that range is now
+  `global_discovery_policy` and `compose_global_policy`, while the `StateLoad`
+  match is `policy.rs:692-711` and the seeds are `policy.rs:688-691`.
+- `04-policy-and-scope.md:521` and `:523` cite `policy.rs:627-635` for the
+  `UnprovenRoot` construction and its default detail; that range is now the
+  doc comment of `routine_cleanup_candidates`, the construction is
+  `policy.rs:603-610` and the default detail `policy.rs:605-609`.
+- `04-policy-and-scope.md:671` cites `policy.rs:701` for the maintainability
+  test; `automatic_root_is_maintainable` is at `policy.rs:700`.
+- `04-policy-and-scope.md:400` cites `policy.rs:701-705` for a block whose
+  first line is `automatic_root_is_maintainable` (`policy.rs:700`); the full
+  predicate is `policy.rs:700-705`.
+
+### Verification
+
+Run on the edited tree:
+
+- `cargo fmt --all -- --check` — clean.
+- `cargo clippy --all-targets --all-features -- -D warnings` — clean; the
+  pre-existing `package.homepage` redundant warning only.
+- `cargo test --all-targets --all-features` — 726 tests: 627 lib, 12 binary,
+  2 xtask, 81 CLI-contract, 4 end-to-end; 0 failed.
+- the six Python checkers with their `--self-test` — clean: fixture
+  portability (40 fixtures), doc citations (17 documents), selector
+  qualification (9 profile + 2 package releases), source comments, proof
+  reason codes, published counts.
+- `cargo run --quiet --features dev-tools --bin generate-docs -- --check` —
+  13 artifacts match the clap model.
+- the MSRV lane (`cargo +1.89 check` and `test --locked --all-targets`),
+  `scripts/check-release-contract.py` (5 contracted targets, 11 release
+  assets, wrappers aligned) and `packaging/tests/test_installers.py
+  --self-test` — pass.
+- the manifest was regenerated after the edit: **2,426** cited blocks across
+  19 files, 2 added and 2 removed; `scripts/check-doc-citations.py` reports
+  **17 document(s) clean**.

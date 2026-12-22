@@ -80,18 +80,18 @@ calls are reads:
 | `fs::symlink_metadata` | `policy.rs:410`, `:471` | late premise recheck |
 | `fs::symlink_metadata` | `policy.rs:643` | raw seed existence (cleanup candidates) |
 | `fs::read_dir` | `policy.rs:274` | coverage proof for a non-maintainable root |
-| `Path::is_dir` (seeds) | `policy.rs:627-635` | seed existence |
+| `Path::is_dir` (seeds) | `policy.rs:690` | seed existence |
 | `directories::BaseDirs::new()` | `policy.rs:224`, `:398`, `:669` | env / platform home |
 | `discovery_state::load_default()` | `policy.rs:675` | state JSON file |
 | `discovery_state::now_seconds()` | `policy.rs:648`, `:694` | wall clock |
-| `Path::new("/usr/local").is_dir()` | `policy.rs:742` | macOS filesystem |
+| `Path::new("/usr/local").is_dir()` | `policy.rs:719` | macOS filesystem |
 | `GetLogicalDrives` / `GetDriveTypeW` | `policy.rs:780`, `:783-792` | Windows volumes |
 | `fs::canonicalize` | `traverse.rs:51`, `traverse.rs:131`, `traverse.rs:147`, via `canonical_or_raw` (`policy.rs:585`) and `resolve_as_far_as_possible` (`policy.rs:830`) | root identity |
-| `discovery::effective_rustup_home` | `policy.rs:890-891` | `RUSTUP_HOME`, home |
-| `eprintln!` | `policy.rs:701` | one stderr warning line |
+| `discovery::effective_rustup_home` | `policy.rs:840` | `RUSTUP_HOME`, home |
+| `eprintln!` | `policy.rs:678` | one stderr warning line |
 
 It never writes to disk and never spawns a process. The single `eprintln!` at
-`policy.rs:701` is the module's only side effect, and it exists so a degraded
+`policy.rs:678` is the module's only side effect, and it exists so a degraded
 Routine root set is never silent.
 
 ## 2. The scope decision
@@ -159,7 +159,7 @@ Explicit branch:
 The Full and Routine branches of `resolve` are infallible. A Routine scope
 with no available roots returns `Ok(ScanScope::Routine(vec![]))`, never an
 error; the user-facing signal is a diagnostic emitted later by
-`discovery.rs:386-393` and the one stderr line at `policy.rs:701`.
+`discovery.rs:386-393` and the one stderr line at `policy.rs:678`.
 
 The **module** as a whole has three more error sites, all on the cleanup side:
 
