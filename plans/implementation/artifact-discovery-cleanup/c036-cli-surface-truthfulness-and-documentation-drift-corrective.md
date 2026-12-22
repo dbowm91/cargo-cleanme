@@ -3,7 +3,9 @@
 Status: **closing** (implemented and ladder-green on 2026-12-08; not yet
 published). **Extended 2026-12-09** by C055's pass with D88-D94: D93 and D94
 are corrected in that pass; **D88-D92 are open** and are not discharged by
-this plan.
+this plan. **Extended 2026-12-21** with D105, which records the measurement of
+the corpus's bare citations that WP-20 names. D105 is **open**, and it is
+evidence for WP-20 rather than a discharge of it.
 Date: 2026-10-19. Promoted from `proposed` on 2026-12-08; implemented 2026-12-08.
 Repository baseline: `main` at 0.2.9 (unpublished; latest published tag `v0.2.8`).
 Source roadmap: `plans/subsystems/artifact-discovery-cleanup-roadmap.md`.
@@ -197,10 +199,18 @@ recurring exactly as D34 predicted (*"the accumulated cost of the rule in
 
 The evidence is two lines that are easy to check:
 
-| Claim | v0.2.10 | now | corpus cited |
-|---|---|---|---|
-| `Provenance::CargoManaged { .. } => "cargo_managed"` | `src/update.rs:187` | `src/update.rs:198` | `187` |
-| `.with_integrity(IntegrityRequirement::Sha256(*manifest.digest()))` | `src/update.rs:1175` | `src/update.rs:1374` | `1175` |
+| Claim | v0.2.10 (`270cceb`) | 2026-10-27 (`570b6f4`) | current tree | corpus cited, 2026-10-27 |
+|---|---|---|---|---|
+| `Provenance::CargoManaged { .. } => "cargo_managed"` | `src/update.rs` line 187 | `src/update.rs` line 198 | `src/update.rs:167` | 187 |
+| `.with_integrity(IntegrityRequirement::Sha256(*manifest.digest()))` | `src/update.rs` line 1175 | `src/update.rs` line 1374 | `src/update.rs:1298` | 1175 |
+
+The **current tree** column was re-derived on 2026-12-21 by reading the
+source: the comment reduction moved both lines, so the numbers the
+2026-10-27 pass measured no longer resolve. The two historical columns
+name the commit they were measured in and carry their numbers in prose,
+because a `file.rs:N` form for a historical number resolves against the
+current tree and names unrelated code — which is the defect this row is
+about.
 
 ### The method
 
@@ -330,7 +340,7 @@ a non-root Linux workstation, unless stated otherwise.
 | D47 | **The staged-release validator summarised its own inventory as "2 installers" while the inventory it checks has four.** `scripts/validate-staged-release.py` builds the required asset set from five contracted binaries, five `.sha256` sidecars, `release-manifest.json` and **four** installer wrappers — `install-exact.sh`, `install-exact.ps1`, `install.sh`, `install.ps1` — and then printed a summary note with the installer count written out as the literal `2`. The *check* was correct and passed on every release; only the human-readable line was wrong, and it is the line the publication gate asks a human to read. The number came from the module docstring, which described only the two exact-release bootstrap installers and did not mention the two public wrappers. The **v0.2.10 release record** quoted the line as "4 installers" — it corrected the tool's output in prose rather than recording what the tool printed, so the wrong number survived in the tool *and* in the record that quoted it. | `scripts/validate-staged-release.py`; the v0.2.11 validator log (run `40216008270`), whose `[1/6]` note read "… + 2 installers" against a 15-asset inventory. **Corrected 2026-10-25**: the installer names are now a named constant and the summary note **derives** its count from that set, so the composition it states cannot disagree with the inventory it checks; the module docstring states all four wrappers. The fix landed *after* v0.2.11 was published, because the staged bytes bind the release manifest to the tagged source revision and re-staging for a summary label would have voided a valid, fully validated candidate — the v0.2.11 receipt quotes the line as it printed. **The gate is still not built**: a note that states a count instead of deriving it is a count no tool checks. |
 | D48 | **Two user-facing documents placed a *machine* reason code on stderr, where the code is carried only by the JSON envelope.** The same mechanism as D47, one layer out: a document that names the machine value where the human channel carries only prose teaches a reader to look for a code the tool never prints there. | the two user-facing guides; the JSON envelope's own shape; `src/output.rs`; **Corrected 2026-10-25** |
 | D49 | **The hidden `clean` alias is advertised in all five generated completions, and the only record of it called it a bash-only leak.** `clean` is hidden in `--help` (`#[command(hide = true)]`, `src/cli.rs:270-271`) precisely so the root stays the only advertised cleanup front door, and the alias's own doc comment says it keeps every published spelling working *"without advertising a second front door"* (`src/cli.rs:271-275`). But `clap_complete` enumerates `cmd.get_subcommands()`, which includes hidden subcommands, and offers no way to suppress one — so every generated completion offers `clean`: bash `opts="… scan config clean update"` (twice), zsh `'clean:Preview or execute cleanup…'`, fish `__fish_seen_subcommand_from scan config clean update`, PowerShell `[CompletionResult]::new('clean', 'clean', …)`, Elvish `cand clean '…'`. The **v0.2.11 release report described this as a bash leak**; it is all five. The hidden *flags* are handled per shell and inconsistently: bash offers `--dryrun`, fish does not. | `completions/` (all five); `src/cli.rs:270-275`; `clap_complete` 4.6.11's `aot/shells/*.rs`; `plans/closure/artifact-discovery-cleanup/m019-status.md` §4. **Corrected 2026-10-27**: the release report's characterisation is corrected here — the v0.2.11 receipt never mentioned the alias, and it is **closed** in any case, so it is not amended. The **decision** is recorded rather than an artefact changed: the alias keeps its generated artefacts, exactly as M019 decided for its man page — the alias works, it is regenerated from the same clap model, so it cannot drift. Excluding it from the completions is *possible* but not free: it would require either removing the alias from the clap model — which breaks the single-model property C045 established, since the binary, the tests and the generated artefacts must see the same surface — or per-shell text surgery in `xtask`, which the generator's own design forbids ("nothing here restates command syntax"). The owner may direct the surgery; the tool has no way to suppress a hidden subcommand. |
-| D50 | **The architecture corpus's citations describe the v0.2.10 tree, not the current one — a second recurrence of D34, and the re-derivation of 2026-10-25 was aligned to the wrong baseline.** Measured on 2026-10-27: the corpus's line numbers are the **v0.2.10** ones (`270cceb`), which is **10,218 insertions and 1,606 deletions** behind the current `src/` — the post-0.2.10 sweep (`a7191a8`, `3df22cd`, `4687765`, `570b6f4`) changed **all sixteen** modules. A reader following a pointer lands on unrelated code: `Provenance::CargoManaged { .. } => "cargo_managed"` is at `src/update.rs:187` in the 0.2.10 tree and at `:198` now, and the corpus cites 187; `.with_integrity(IntegrityRequirement::Sha256(*manifest.digest()))` is at `:1175` in the 0.2.10 tree and at `:1374` now, and the corpus cites 1175. The pass of 2026-10-25 was titled *"re-derive the architecture corpus against the 0.2.10 tree"* — the wrong tree. **D34 predicted this**: it recorded the drift as *"the accumulated cost of the rule in `AGENTS.md` §6"* and left the gate unbuilt, so nothing noticed the sweep that followed it. | **Partly corrected 2026-10-27; the rest is open.** Every citation whose cited block is **content-identical** in a candidate baseline and in the current tree was re-derived — the same standard the 2026-10-21 pass used (*"each accepted only when the mapped lines carried identical content"*), never shifted arithmetically — and the re-derivation touched citation numbers only, no prose. The remainder — citations whose block was **rewritten** by the sweep, and citations with no code anchor to re-derive from — are **open** and need the hand review D34's pass needed. The method and the counts are recorded in this plan's "The 2026-10-27 citation re-derivation" section below. The v0.2.11 receipt is **closed** and is therefore not amended. **The gate gap is still not built**: `scripts/check-doc-citations.py` checks that a cited line is *in range*, not that it still *says* what the sentence claims, so this will recur after the next sweep. |
+| D50 | **The architecture corpus's citations describe the v0.2.10 tree, not the current one — a second recurrence of D34, and the re-derivation of 2026-10-25 was aligned to the wrong baseline.** Measured on 2026-10-27: the corpus's line numbers are the **v0.2.10** ones (`270cceb`), which is **10,218 insertions and 1,606 deletions** behind the current `src/` — the post-0.2.10 sweep (`a7191a8`, `3df22cd`, `4687765`, `570b6f4`) changed **all sixteen** modules. A reader following a pointer lands on unrelated code: `Provenance::CargoManaged { .. } => "cargo_managed"` is at `src/update.rs` line 187 in the 0.2.10 tree (`270cceb`), at `src/update.rs` line 198 in the tree this was measured against (`570b6f4`), and at `src/update.rs:167` in the current tree, and the corpus cited 187; `.with_integrity(IntegrityRequirement::Sha256(*manifest.digest()))` is at `src/update.rs` line 1175 in the 0.2.10 tree, at `src/update.rs` line 1374 in the 2026-10-27 tree, and at `src/update.rs:1298` in the current tree, and the corpus cited 1175. The pass of 2026-10-25 was titled *"re-derive the architecture corpus against the 0.2.10 tree"* — the wrong tree. **D34 predicted this**: it recorded the drift as *"the accumulated cost of the rule in `AGENTS.md` §6"* and left the gate unbuilt, so nothing noticed the sweep that followed it. | **Partly corrected 2026-10-27; the rest is open.** Every citation whose cited block is **content-identical** in a candidate baseline and in the current tree was re-derived — the same standard the 2026-10-21 pass used (*"each accepted only when the mapped lines carried identical content"*), never shifted arithmetically — and the re-derivation touched citation numbers only, no prose. The remainder — citations whose block was **rewritten** by the sweep, and citations with no code anchor to re-derive from — are **open** and need the hand review D34's pass needed. The method and the counts are recorded in this plan's "The 2026-10-27 citation re-derivation" section below. The v0.2.11 receipt is **closed** and is therefore not amended. **The gate gap is still not built**: `scripts/check-doc-citations.py` checks that a cited line is *in range*, not that it still *says* what the sentence claims, so this will recur after the next sweep. **Re-derived 2026-12-21**: every pointer in this row now names the tree it was measured in and carries the current tree's location beside it, so none of them resolves to unrelated code. The corpus's `file.rs:N` citations were re-pointed by content on the same date, so the corpus no longer cites the 0.2.10 numbers; the **bare** `:N` form is D105's open finding, and WP-20 stays open. **Re-derived again on 2026-12-21**: the bare form was re-pointed in two passes — a machine-decidable pass that renumbered 152 citations and re-formed 11, and a hand pass over a stratified sample that re-pointed a further 29 and corrected four the machine pass had mis-attributed. The residual, and why the work package stays open, is recorded in "The 2026-12-21 bare-citation re-derivation" below. |
 
 
 **D2 is already resolved** by the architecture documentation pass of 2026-10-19:
@@ -832,6 +842,9 @@ once and, with WP-14, builds the gate.
 | D103 | **The repository map's row for the findings table published a stale count, and nothing gated it.** `AGENTS.md` §9 says the architecture corpus carries "111 known defects", while `architecture/overview.md` §10 publishes the count it actually holds — 118 rows, numbered to 118. The two documents disagreed, and the gap had been open since the findings table grew past 111. `scripts/check-published-counts.py` gates the findings count in the overview and **not** in `AGENTS.md`, so the drift was invisible to the build: the same passage that names the count as "hand-maintained prose with no gate over it" was true of this sentence. | `AGENTS.md` §9, the repository map; `architecture/overview.md` §10. **Corrected 2026-12-10**, in the C058 planning pass: the row publishes 119, which is the count the table holds after the C058 finding was recorded. The count in `AGENTS.md` remains ungated, and closing that gap belongs to whichever corrective owns the map's counts. |
 | D104 | **The release procedure's Windows-qualification step could not be satisfied by any version-bumped release.** `docs/RELEASING.md` step 7 dispatches the qualification "against that exact tag" and requires it to conclude **success**. The updater documents **three** dry-run outcomes (`src/update.rs:361`, `src/update.rs:367`, `src/main.rs:218`), and the workflow accepted only the first two. Before a version-bumped release is published, the built binary is newer than the published release by construction, so the only reachable outcome is the third — *this build is newer than the published release; refusing to downgrade it* — which the gate rejected. The step was therefore unsatisfiable exactly when it mattered, and the v0.2.18 release exercise found it: run `48649999580` returned from the lookup in **one second** with the third outcome, and the gate threw "the dry run returned in 1s without reporting a version-authority outcome". The v0.2.17 receipt records the same step's tag qualification (`48328000810`) as having reported "published is 0.2.17" — that run was executed **after** that publication, not before it, so the step as the procedure wrote it had never been executed in the state it names. | `docs/RELEASING.md` step 7 and the publication gate; `.github/workflows/windows-update-qualification.yml`; `.skills/release-and-distribution/SKILL.md`. **Corrected 2026-12-10**, in the v0.2.18 release pass: the procedure now states all three outcomes, says which one is reachable before publication and why it is evidence the transport reached the authority, and names the `-f source_ref=<tag>` dispatch for a gate repaired after the tag was cut. The workflow was repaired in the same pass, and the repair is proved in the failing direction as well as the passing one. |
 
+| D105 | **The corpus's bare `:N` citations are resolved by no gate, and the 2026-12-21 content re-point could not repair them.** The gate's `CITATION` regex requires a file name, so a bare `:N` is not a citation to it. The 2026-12-21 pass re-derived all 5,969 citations by content — the bare ones included — but a content-anchored re-point moves the code a citation pointed at, so a citation that already pointed at unrelated code is moved faithfully to the new home of that unrelated code. | `architecture/overview.md` §10 row 121; the method, the figures and the hand-check are in "The 2026-12-21 bare-citation measurement" below. **Open.** Two verified instances: `architecture/04-policy-and-scope.md` cites `policy.rs:807-819` for `GetLogicalDrives`/`GetDriveTypeW`, and that range is the doc comment of `canonical_dedup_roots_protecting` — the call is at `policy.rs:792`; and `architecture/03-config-and-editor.md` cites `config.rs:972-976` for "the comment that is a premise guard", and that range is the `is_windows_drive_root` assertion block — the premise guard is at `config.rs:1017`. WP-20 is not discharged by this row: the row is its specification. **The gate gap is unchanged and stays open.** After the 2026-12-21 bare-citation re-derivation, `scripts/check-doc-citations.py` still resolves only the `file.rs:N` form; a bare `:N` is still not a citation to it, and no gate was added in its place. **The 399 stale bare citations were then hand-verified on 2026-12-21** — 356 edits over 253 lines; the residual 119, the five unresolved citations and the two stale sentences are recorded in "The 2026-12-21 hand verification of the 399 stale bare citations" below. |
+| D106 | **452 of the corpus's citation spans are closed with a doubled backtick.** A citation span opened with one backtick and closed with two renders as a literal backtick inside the span instead of as code. The defect is in the bare-citation form and predates the 2026-12-21 re-derivation: the same 452 spans are in the tree the corpus was written against, and that pass introduced none and repaired none. They are concentrated in `architecture/13-orchestration.md` (213), `architecture/05-discovery.md` (150), `architecture/06-discovery-state.md` (85), `architecture/12-self-update.md` (3) and `architecture/10-reporting.md` (1). | **Open.** The repair is mechanical — one backtick per span — and it is not performed here: it is a bulk edit of citation delimiters across five documents, in the same pass that re-derives the corpus's citation numbers, so the two edits would not be separable in review. |
+
 ### Claims checked and found correct
 
 The audit confirmed, against the tree, and these must not be "corrected":
@@ -966,6 +979,20 @@ each is behavior-preserving unless it says otherwise.
   at all, so the coverage gap is recorded as an **open** finding with a
   precise specification; it is not closed by this work package.
 
+  **Dated note, 2026-12-21.** The re-derivation was performed in two passes. A
+  machine-decidable pass re-pointed 152 citations and re-formed 11; a hand
+  pass over a stratified sample re-pointed a further 29 and corrected four
+  the machine pass had mis-attributed. The residual is recorded in "The
+  2026-12-21 bare-citation re-derivation" below. The work package stays
+  **open**: the population is the bare citations, and the population is not
+  exhausted.
+
+  **Dated note, 2026-12-21 (second pass).** The 399 citations the resolver
+  called stale — 396 stale-use and 3 stale-block — were hand-verified and 356
+  edits applied; the residual is 119. See "The 2026-12-21 hand verification
+  of the 399 stale bare citations" below. The work package stays **open**: the
+  1,629 unattributable bare citations were not re-derived.
+
 ### Stop conditions
 
 - Do not rewrite a changelog entry to match a later release. The
@@ -983,3 +1010,254 @@ D72 through D85, the withdrawn D71 row, `scripts/check-published-counts.py`,
 the re-derived counts, and the repair of every malformed range citation. A closure
 record that claims a gate passed when it was not run is worse than no
 record.
+
+## The 2026-12-21 bare-citation measurement
+
+Date: 2026-12-21. Baseline: `main` at `2c05778`, with the tree's comment
+reduction applied and the corpus's 5,969 citations re-pointed by content.
+
+D50 and WP-20 name this work: the corpus's bare `:N` citations are resolved by
+no gate, and the 2026-10-25 pass re-derived their line numbers without
+checking that the numbers still carry what the sentence claims. The 2026-12-21
+pass re-derived every citation in the corpus by content, the bare ones
+included. **It did not close WP-20**, and the reason is structural rather than
+a failure of the method: a content-anchored re-point moves the code a
+citation pointed at, so a citation that already pointed at unrelated code is
+moved faithfully to the new home of that unrelated code.
+
+### The method
+
+The population is the corpus's bare citations. Three filters reduce it to the
+ones a measurement can judge, and each filter is a stated exclusion rather
+than a guess:
+
+- **Paragraph scope.** A bare citation names the subject module of its deep
+  dive (`AGENTS.md` §1 states the subject per deep dive). Where the paragraph
+  also cites another file, that file may claim the bare number instead, so the
+  subject-module reading is a guess and the citation is excluded.
+- **Subject identification.** The identifier a citation is about is the nearest
+  quoted identifier before it that no other citation has already claimed. A
+  citation whose subject cannot be identified is excluded rather than counted
+  against the corpus.
+- **Criterion.** A citation is rot when its subject does not occur inside the
+  cited range, and the cited range is not inside the block that subject
+  defines — an attribute line above a definition belongs to it, so a pointer
+  at the attribute is not rot.
+
+### The result
+
+- **958** bare citations were judged.
+- **467** of them are rot under the criterion above.
+- A hand-check of twelve of the 467 confirmed **7** as rot, found **2**
+  correctly pointed with the measurement's subject attribution at fault, and
+  left **3** unclear — the sentence names a function the citation may point at
+  a use of.
+
+The 467 is therefore an upper bound, and the hand-check puts the true figure
+at between roughly 270 and 350 of the 958. The corpus's bare form cannot be
+said to be reliable, and no part of this measurement substitutes for the hand
+re-derivation WP-20 specifies.
+
+### What this means for WP-20
+
+WP-20 remains open. This section is its specification: the population is the
+bare citations, the criterion is "the cited range carries what the sentence
+names", and the measurement above is a first estimate of the work, not its
+completion.
+
+
+## The 2026-12-21 bare-citation re-derivation
+
+Date: 2026-12-21. Baseline: `main` at `2c05778`, with the tree's comment
+reduction applied. This section continues "The 2026-12-21 bare-citation
+measurement" above; it records what was repaired, what was found not to need
+repairing, and what is still open.
+
+### What was re-pointed
+
+The corpus's bare citations were re-derived in two passes.
+
+- **A machine-decidable pass** re-pointed **152** citations and **re-formed
+  11** — eleven citations moved from the bare `:N` form to the explicit
+  `src/x.rs:N` form, all of them in `architecture/03-config-and-editor.md`.
+  Every target was chosen by reading the source: a definition citation was
+  pointed at the item's current block, and a use-site citation at the
+  matching occurrence. No number was shifted arithmetically.
+- **A hand pass over a stratified sample** re-pointed a further **29**
+  citations in `architecture/07-workspace.md` and `architecture/09-cleanup.md`:
+  fourteen of the sixteen `CargoRunner` test doubles in the `07-workspace`
+  seam paragraph, the bounded stderr excerpt, and eight rows of the
+  authorization table in `09-cleanup`. Every one of the twenty-nine was read
+  in the source before it was written, and every target was re-read
+  afterwards: 29 of 29 carry the item the sentence names.
+
+### What the machine pass got wrong, and what that measures
+
+A narrow filter was built over the residual — the citation's subject
+attributed from its own clause, the subject's definition located, and a
+target proposed only where the proposed line provably carries the subject.
+It proposed **8** re-points. **Seven were wrong**, and the reason is
+structural rather than a matter of care:
+
+- A subject taken from the row rather than the clause attributes a row's
+  second citation to the row's first item. `architecture/07-workspace.md`'s
+  `ProcessOutput` row cites `:21-27` for the struct and `:195-203` for the
+  stderr excerpt; the filter attributed both to `ProcessOutput`.
+- A path subject reduced to its last segment matches every occurrence of
+  that segment in the module. `directories::BaseDirs::new()` became `new`,
+  and the occurrence list became every `new` in the file.
+- A citation into another file is attributed to the deep dive's subject
+  module. `architecture/11-progress.md` cites `:10` and `:132` in
+  `tests/end_to_end.rs`; the filter attributed both to `src/progress.rs`.
+
+Four citations the filter proposed to move were already correct, and the
+hand pass left them alone. **A stale verdict is an invitation to look, not a
+licence to write.** This is the same failure shape as the hand-check of
+twelve recorded in the measurement above, measured again on a larger sample,
+and it is why the residual was not repaired by machine.
+
+### The residual
+
+- The corpus carries **2,886** bare citations.
+- After both passes, **858** are confirmed correct by the resolver, and a
+  further set were confirmed correct by hand — including the three that
+  resolve to `src/cli.rs` (`:681-697`, `:826-834`, `:836-844`), each of which
+  lands exactly on the block it names.
+- **2,028** remain unverified: **396** the resolver calls stale-use, **3**
+  stale-block, and **1,629** it cannot attribute a subject to at all.
+
+**WP-20 stays open.** The work package specifies that *every* bare citation
+be re-derived by reading the source; 2,028 of 2,886 have not been. The
+residual is a hand re-derivation, not a measurement, and no measurement
+substitutes for it.
+
+### What did not change
+
+- **The gate gap stays open.** `scripts/check-doc-citations.py` still
+  resolves only the `file.rs:N` form; no gate was added for the bare form,
+  and D105 is unchanged by this pass.
+- **The `file.rs:N` citations were not touched.** The manifest was
+  regenerated against the repaired tree and the gate is green.
+- **`src/` was not touched by this pass.** The tree's line counts are the
+  counts the corpus publishes.
+
+## The 2026-12-21 hand verification of the 399 stale bare citations
+
+Date: 2026-12-21 (later in the same day). Baseline: the tree of "The
+2026-12-21 bare-citation re-derivation" above, with its comment reduction
+and its 181 re-points in place.
+
+### The population and the method
+
+The resolver named **399** bare citations as stale on that tree — **396**
+stale-use and **3** stale-block. All 399 were adjudicated by hand:
+
+- The 399 were split into seven batches (36, 59, 64, 56, 80, 80, 24) and every
+  item was decided by reading the current source: the cited line, the item the
+  sentence names, and where that item is now. Every item got a written
+  proposal and **no worker edited the corpus**; the parent applied every edit.
+- Before applying, the proposals were checked against the source lines they
+  named, and the rows whose citation was duplicated on one line were reviewed
+  one by one — `09-cleanup.md`'s `scope_blocked` row, the `RaceRunner` row,
+  the `StagedCargo` fixtures, and the `PrivateBounded` checklist item.
+- **34** items were "leave": read and found already correct. **5** were
+  unresolved. **4** were left as found by the parent (below). **356** edits —
+  347 re-points and 9 re-formings to the explicit `src/x.rs:N` form — were
+  applied to **253 lines** in ten documents.
+
+### What the resolver says after the pass
+
+Re-running the same resolver over the edited corpus:
+
+- the bare population is **2,877** — nine fewer than the 2,886 measured before,
+  because the nine re-formed citations are no longer bare;
+- **1,129** are confirmed correct (was **858**);
+- **1,629** remain unattributable (the manual bucket, unchanged);
+- **119** are still called stale — **117** stale-use and **2** stale-block,
+  down from **396** and **3**.
+
+### What the residual 119 is
+
+- **34 are known-correct citations the resolver's subject heuristic does not
+  accept.** Each was read in the source and left alone. The heuristic takes a
+  citation's subject from the surrounding clause or table row and requires that
+  the subject's name occur in the cited range; a citation to a field's guard, a
+  loop or a comment does not carry its own name. Examples:
+  `03-config-and-editor.md`'s `unignore` default row cites `:133-135`, the
+  `require_absolute` loop over `c.scan.unignore`; `05-discovery.md`'s
+  `home_dir()` sentence cites `:148`, the
+  `home.map(|path| path.join(".rustup"))` line.
+- **71 are re-points the resolver still flags** for the same reason: the cited
+  range is the item's block, but the name is not literally inside it — e.g. the
+  three `CleanReport` literal fields `discovered_manifests` (`:2368`),
+  `resolved_workspaces` (`:2369`) and `units_considered` (`:2370`) are all
+  attributed by the resolver to the row's last name `units_considered`, and the
+  `GroupSkipReason::detail` block (`:1980-1990`) is attributed to
+  `GroupSkipReason`.
+- **5 are re-points whose new number coincides with another citation on the
+  same line** — `05-discovery.md:69` (`:354` twice), `05-discovery.md:88`
+  (`:28`), `08-traverse.md:513` (`:423`, `:476`) and `09-cleanup.md:64`
+  (`:5647`) — so the resolver still sees text the sentence no longer names.
+  Each of the five was read and carries the item.
+- **5 are unresolved and left in the tree.**
+  - Four at `08-traverse.md:515`: the row is a finding about a *fixed* defect
+    — the pre-fix descend closure and entry classification, each reading the
+    directory twice. The cited sites (`:592`, `:657-658`, `:485`, `:532`) no
+    longer exist. Re-pointing them at today's descend closure and entry
+    classification would make the finding describe code it never described, so
+    the numbers are left as the historical sites they name.
+  - One at `13-orchestration.md:1333`: the sentence counts the `use`
+    statements inside `run_scan` at `:1449-1450` and `:1516`. The `StateLoad`
+    import at `:1516` was removed — the path is fully qualified at `:1165`
+    today — so the number has no referent. This needs a prose edit, not a
+    re-point.
+- **4 the parent left as found**, at `09-cleanup.md:1442`: the checklist
+  sentence names "the five `PrivateBounded` gates (`:1053`, `:1187`,
+  `:2194-2195`, `:2457`, `:3658`)". Only `:1053` maps to a `PrivateBounded`
+  gate today — `:1519`, `if ownership != OutputOwnershipClass::PrivateBounded`
+  in `admits` — and it was re-pointed. The other four were **not**
+  re-pointed: `:1187` is the per-group gate before `authorization.admits`
+  (`:1719`), but it is `cleanable_artifact_class`, which admits
+  `PrivateBounded`, `Shared` and `ExternalUnproven`; `:2194-2195` is
+  `provably_private` (`:3292-3293`), which its own doc comment calls a
+  presentation hint, not a verdict; `:2457` is `unit_blocking_class`
+  (`:3582`), a skip classification; and `:3658` is the `proof_ownership`
+  initialiser (`:4626`). None is a gate ahead of a `covering_is_authorized_roots`
+  call. Re-pointing them would make the sentence read true when it is not: it
+  needs a prose rewrite.
+
+### Stale sentences found but not rewritten
+
+C036 is the home for a newly-found documentation defect; the pass re-points
+citations and does not rewrite prose. One further sentence was found to be
+inaccurate beyond its citation and is recorded here for a prose edit:
+
+- `09-cleanup.md:961-963`: "The only two `runner` calls in the production
+  module are at `:2249` and `:1871`". `:2249` was re-pointed to `:3163`, one
+  of the three `runner.run*` calls inside the clean spawn. The module now has
+  four production runner calls — the three spawn arms at `:3161`, `:3163` and
+  `:3165`, the proof-refresh meter's `self.runner.run` at `:4076`, and the
+  `--version` query at `:5253` — so the count is wrong as well as the numbers.
+  Its `:1871` and `:2020` were not in the stale population and were not
+  touched.
+- `09-cleanup.md:1442`: the "five `PrivateBounded` gates" sentence, above.
+
+### The manual bucket was not re-derived
+
+The **1,629** bare citations the resolver cannot attribute were outside this
+pass, which was specified as the 399 the resolver could name. A hand check of
+17 of them while verifying `09-cleanup.md`'s `CleanReport` table and §9 found
+**17 stale**: for example `:294` (the `mode` row) is the literal `true` today,
+`:483` (the `failed` row) is `directories,`, `:1871` is
+`runner: &dyn CleanupRunner,`, `:812-822` is the `ScopeBlock` struct and
+impl rather than the `render()` header, and `:603-608` and `:733-749` are
+`CleanupReasonCode::as_str` rather than the footer and out-of-scope line the
+sentence names. WP-20 stays open for this population.
+
+### What did not change
+
+- **The gate gap stays open** (D105): the re-pointed values are bare numbers,
+  and `scripts/check-doc-citations.py` still resolves only the `file.rs:N`
+  form.
+- **`src/` was not touched by this pass.** The line counts the corpus
+  publishes are unchanged.

@@ -7,11 +7,12 @@ the one architecture deep dive your change touches.
 
 A single Rust crate that finds Cargo build output and cleans it **through
 Cargo**, never by deleting directories. One binary over one library of 16
-modules, 18 source files, 47,834 lines in `src/`. No async runtime of its own.
+modules, 18 source files, 45,783 lines in `src/`. No async runtime of its own.
 `cargo metadata` is the only binary dependency that matters for safety.
 
-The working tree is **0.2.18, the release candidate** (bump committed, tag and
-publication pending); `CHANGELOG.md` has no `[Unreleased]` section. Twenty-six
+The working tree is **0.2.18**, and `v0.2.18` is tagged and published; the work
+landed after it is unreleased, and `CHANGELOG.md` carries an `[Unreleased]`
+section for it. Twenty-six
 releases are published on crates.io (v0.1.0 through v0.1.6, then 0.2.0, 0.2.1,
 0.2.2, 0.2.3, 0.2.4, 0.2.5, 0.2.6, 0.2.7, 0.2.8, 0.2.9, 0.2.10, 0.2.11, 0.2.12,
 0.2.13, 0.2.14, 0.2.15, 0.2.16, 0.2.17, 0.2.18); the published count is the tag
@@ -73,7 +74,7 @@ a file that is being rewritten rots immediately.
 | 7 | The cleanup pipeline | What happens on `clean`, end to end |
 | 8 | Cross-cutting invariants | The eight rules that span modules — read before changing any of them |
 | 9 | Tooling and verification surfaces | The gates, and what each one actually proves |
-| 10 | Findings from the deep dives | 120 known defects and their dispositions — **check here before adding a new one** |
+| 10 | Findings from the deep dives | 122 known defects and their dispositions — **check here before adding a new one** |
 | 11 | How the code got this way | The plan corpus |
 | 12 | Index of deep dives | The sixteen deep dives |
 | 13 | Reading order | If you read one thing, read this |

@@ -9,8 +9,8 @@ dependency, and the only one that writes to its own executable path.
 
 > **Citation health, read this before trusting a line number in this file.**
 >
-> Every source citation here is fully qualified — `src/update.rs:409`,
-> `src/main.rs:84`, `src/output.rs:979` — so `scripts/check-doc-citations.py`
+> Every source citation here is fully qualified — `src/update.rs:366`,
+> `src/main.rs:85`, `src/output.rs:946` — so `scripts/check-doc-citations.py`
 > gates **all** of them: the file exists, the line is in range, and the range is
 > ordered. The previous revision of this file carried 257 bare `` `:N` ``
 > references that the guard could not see, and C021 measured them to be 191–503
@@ -31,16 +31,16 @@ in this document.
 
 | Question | Answer | Evidence |
 |---|---|---|
-| Can a Cargo-managed binary ever be replaced? | **No.** A mutating run refuses any provenance but `VerifiableSelfManaged` **before** the registry is contacted, and C018 made local ambiguity fail *closed*: an unreadable, malformed, or oddly-shaped Cargo record is `UnprovableOwnership`, never self-managed. Uncertainty is never read as absence | `src/update.rs:1020-1022`, `src/update.rs:498-514`, `src/update.rs:521-525` |
-| Is the downloaded artifact's integrity verified before replace? | Yes — SHA-256 against the release `.sha256` sidecar, enforced *before* the identity check and before the commit, plus an executed identity check. The trust root is HTTPS to GitHub, **not** a signature | `src/update.rs:1380`, `src/update.rs:1406`, `src/update.rs:1423-1434` |
-| Is version comparison semver-aware or lexicographic? | Numeric (tuple of `u64`). **Not** lexicographic | `src/update.rs:789-802` |
+| Can a Cargo-managed binary ever be replaced? | **No.** A mutating run refuses any provenance but `VerifiableSelfManaged` **before** the registry is contacted, and C018 made local ambiguity fail *closed*: an unreadable, malformed, or oddly-shaped Cargo record is `UnprovableOwnership`, never self-managed. Uncertainty is never read as absence | `src/update.rs:948-954`, `src/update.rs:455-471`, `src/update.rs:478-482` |
+| Is the downloaded artifact's integrity verified before replace? | Yes — SHA-256 against the release `.sha256` sidecar, enforced *before* the identity check and before the commit, plus an executed identity check. The trust root is HTTPS to GitHub, **not** a signature | `src/update.rs:1301`, `src/update.rs:1327`, `src/update.rs:1335-1346` |
+| Is version comparison semver-aware or lexicographic? | Numeric (tuple of `u64`). **Not** lexicographic | `src/update.rs:719-732` |
 
 ---
 
 ## 1. Responsibility
 
 This module owns *policy* and delegates *mechanics*. The split is the module's
-own header (`src/update.rs:5-16`):
+own header (`src/update.rs:26`):
 
 - **Owned here:** whether this binary may update itself (provenance), which
   release is acceptable, which host this is, what the candidate must say about
@@ -48,18 +48,18 @@ own header (`src/update.rs:5-16`):
 - **Delegated to the published Eggup crates:** acquisition, transport, digest
   binding, bounded candidate execution, the mutation lock, staging, rollback.
   "Nothing here re-implements a checksum, a retry, a staging directory, a lock,
-  or a rollback" (`src/update.rs:14-16`) — §6 verifies this, and finds no
+  or a rollback" (`src/update.rs:26`) — §6 verifies this, and finds no
   divergence.
 
 It shares no code with the scan/cleanup path. Verified: exactly two modules
-import `crate::error` — `src/config.rs:1` and `src/update.rs:74`; those are the
+import `crate::error` — `src/config.rs:1` and `src/update.rs:43-48`; those are the
 only two `crate::` references in the whole module. `update` has no dependency on
 discovery, policy, or cleanup, and none of them on it. The updater's dependency
 set (`eggup-acquisition`, `eggup-core`, `eggup-eggfetch`, `Cargo.toml:92-94`) is
 disjoint from the scan path's.
 
 **The dependency arrow points one way.** `src/output.rs` depends on `update`
-(`src/output.rs:1042`, `src/output.rs:1080`), never the reverse: the updater's JSON
+(`src/output.rs:996`, `src/output.rs:1027`), never the reverse: the updater's JSON
 document is produced by `output::update_json`, not by `update.rs`. `update.rs`
 knows nothing about JSON. The consequence is that the *machine contract* for
 `update --format json` lives in the reporting module, not here — see §2.
@@ -82,129 +82,129 @@ Complete inventory. Anything not listed is private.
 
 | Item | Signature | Contract |
 |---|---|---|
-| `host_target` | `pub fn() -> Option<&'static str>` (`src/update.rs:126`) | The contracted triple for the host this binary was *compiled* for, via `#[cfg]` on `target_os`/`target_arch`. `None` outside the five published targets. |
-| `asset_for_target` | `pub fn(&str) -> Option<&'static str>` (`src/update.rs:151`) | Triple → asset name, from `PUBLISHED_TARGETS`. **Public** — `src/main.rs` uses it to name the asset in the JSON "already current" and "newer than published" documents (`src/main.rs:113`, `src/main.rs:164`). |
-| `PUBLISHED_TARGETS` | `const` (`src/update.rs:82`, private) | Compile-time copy of `release/eggpack/distribution.toml`; `scripts/check-release-contract.py` fails the build on divergence (`src/update.rs:78-81`). |
+| `host_target` | `pub fn() -> Option<&'static str>` (`src/update.rs:96`) | The contracted triple for the host this binary was *compiled* for, via `#[cfg]` on `target_os`/`target_arch`. `None` outside the five published targets. |
+| `asset_for_target` | `pub fn(&str) -> Option<&'static str>` (`src/update.rs:121`) | Triple → asset name, from `PUBLISHED_TARGETS`. **Public** — `src/main.rs` uses it to name the asset in the JSON "already current" and "newer than published" documents (`src/main.rs:114`, `src/main.rs:165`). |
+| `PUBLISHED_TARGETS` | `const` (`src/update.rs:52`, private) | Compile-time copy of `release/eggpack/distribution.toml`; `scripts/check-release-contract.py` fails the build on divergence (`src/update.rs:48-51`). |
 
 ### Outcomes
 
-`Provenance` (`src/update.rs:172-187`) — why this installation cannot be updated:
+`Provenance` (`src/update.rs:142-153`) — why this installation cannot be updated:
 
 | Variant | `code()` | Meaning | User action |
 |---|---|---|---|
-| `CargoManaged { bin_root, version }` | `cargo_managed` (`src/update.rs:204`) | Positively recorded in a Cargo install root's `.crates.toml`, naming both this package and this binary. Cargo owns the file and its bookkeeping. | `cargo install cargo-cleanme --locked --force` (`src/update.rs:204`) |
-| `VerifiableSelfManaged { digest }` | `self_managed` (`src/update.rs:205`) | Not Cargo-managed, and positively identified by exact SHA-256 of current bytes, revalidated under Eggup's mutation lock before replacement. | none (`src/update.rs:213`) — the only state in which an update proceeds |
-| `CargoInstallOnlyHost { triple_hint }` | `cargo_install_only_host` (`src/update.rs:200`) | Host has no published artifact; reached only when `host_target()` is `None` (`src/update.rs:410-414`). | `cargo install cargo-cleanme --locked` (`src/update.rs:201`) |
-| `UnprovableOwnership { detail }` | `unprovable_ownership` (`src/update.rs:201`) | Could not be positively identified, so replacement cannot be proven safe. | reinstall via the published installer (`src/update.rs:209-212`) |
+| `CargoManaged { bin_root, version }` | `cargo_managed` (`src/update.rs:170`) | Positively recorded in a Cargo install root's `.crates.toml`, naming both this package and this binary. Cargo owns the file and its bookkeeping. | `cargo install cargo-cleanme --locked --force` (`src/update.rs:170`) |
+| `VerifiableSelfManaged { digest }` | `self_managed` (`src/update.rs:171`) | Not Cargo-managed, and positively identified by exact SHA-256 of current bytes, revalidated under Eggup's mutation lock before replacement. | none (`src/update.rs:178-182`) — the only state in which an update proceeds |
+| `CargoInstallOnlyHost { triple_hint }` | `cargo_install_only_host` (`src/update.rs:166`) | Host has no published artifact; reached only when `host_target()` is `None` (`src/update.rs:367-370`). | `cargo install cargo-cleanme --locked` (`src/update.rs:167`) |
+| `UnprovableOwnership { detail }` | `unprovable_ownership` (`src/update.rs:167`) | Could not be positively identified, so replacement cannot be proven safe. | reinstall via the published installer (`src/update.rs:175-178`) |
 
-`code(&self) -> &'static str` (`src/update.rs:191`) is the stable machine-readable
-JSON code; `remediation(&self) -> Option<String>` (`src/update.rs:201`) is the
+`code(&self) -> &'static str` (`src/update.rs:157`) is the stable machine-readable
+JSON code; `remediation(&self) -> Option<String>` (`src/update.rs:167`) is the
 exact command to run instead, when one exists.
 
 ### Cargo evidence
 
-`CargoRecord` (`src/update.rs:661-679`) is **public**, and it must be: it is
+`CargoRecord` (`src/update.rs:591-609`) is **public**, and it must be: it is
 the typed evidence C018 introduced to replace an `Option<String>`, and its four
 states are the whole fail-closed rule. `CargoRecord::is_uncertain(&self) -> bool`
-(`src/update.rs:616-618`) answers the only question a caller really needs —
+(`src/update.rs:555-559`) answers the only question a caller really needs —
 "does this state leave ownership genuinely unknown, as opposed to positively
 established as 'not Cargo's'?" — and returns `true` for `Uninterpretable` alone.
 
-`UpdatePlan` (`src/update.rs:275-282`) is the resolved input for one run. Fields:
+`UpdatePlan` (`src/update.rs:241-248`) is the resolved input for one run. Fields:
 `from_version`, `to_version`, `target`, `asset`, `tag`, `provenance`. It is
 `Clone`; `execute` returns a clone of the pre-commit plan
-(`src/update.rs:1270`).
+(`src/update.rs:1191`).
 
 **The JSON surface is not in this module.** The document `update --format json`
-prints is built by `output::update_json` (`src/output.rs:1042-1070`) and written
-by `output::update_json_stream` (`src/output.rs:1064-1066`), which
-`src/main.rs:195-202` prints with a single `print!`. A *third* document is
+prints is built by `output::update_json` (`src/output.rs:996-1024`) and written
+by `output::update_json_stream` (`src/output.rs:1018-1020`), which
+`src/main.rs:196-203` prints with a single `print!`. A *third* document is
 composed inline in `src/main.rs` for the no-op outcomes: the shared
-`update_nothing_to_do_json` helper (`src/main.rs:128-150`)
+`update_nothing_to_do_json` helper (`src/main.rs:129-151`)
 writes it with `serde_json::json!` rather than through the library seam, at
 `schema_version: 1`, and with the same `result` object shape. So the library
 seam covers the *success* path only; the no-op document is a second, parallel
 producer of the same contract.
 `update.rs` never sees any of it.
 
-`UpdateError` (`src/update.rs:264-297`) — all ten variants, `Display` text, and
+`UpdateError` (`src/update.rs:230-258`) — all ten variants, `Display` text, and
 the `From` mapping:
 
 | Variant | `Display` | → `AppError` |
 |---|---|---|
-| `TransportUnavailable { detail }` | `the update transport is unavailable: {detail}` (`src/update.rs:303`) | `AppError::Update` |
-| `NoPublishedStableVersion { detail }` | `the registry reported no usable stable version: {detail}` (`src/update.rs:306-309`) | `AppError::Update` |
-| `AlreadyCurrent { current, published }` | `already at the latest stable version ({current}; published is {published})` (`src/update.rs:346`) | `AppError::Update` |
-| `NewerThanPublished { current, published }` | `this build ({current}) is newer than the published release ({published}); refusing to downgrade it` (`src/update.rs:318-322`) | `AppError::Update` |
-| `Acquisition { stage, detail }` | `could not {stage}: {detail}` (`src/update.rs:325`) | `AppError::Update` |
-| `ReleaseEvidence { detail }` | `release integrity evidence is unusable: {detail}` (`src/update.rs:328`) | `AppError::Update` |
-| `Transaction { detail }` | `the update transaction failed: {detail}` (`src/update.rs:331`) | `AppError::Update` |
-| `Receipt { disposition, detail }` | `the update did not commit cleanly ({disposition}): {detail}` (`src/update.rs:375-378`) | `AppError::Update` |
-| `Provenance { provenance }` | `this installation cannot be updated by cargo-cleanme update ({code})` (`src/update.rs:342-348`) | **`AppError::Provenance(remediation_text(..))`** (`src/update.rs:365-367`) |
-| `HostUnsupported { detail }` | `this host has no published cargo-cleanme binary: {detail}` (`src/update.rs:349-354`) | `AppError::Update`. Its doc comment (`src/update.rs:294-295`) names the same condition the `Display` and the only construction site (`src/update.rs:1000-1002`) do: the registry publishes no contracted asset for this host. |
+| `TransportUnavailable { detail }` | `the update transport is unavailable: {detail}` (`src/update.rs:262-268`) | `AppError::Update` |
+| `NoPublishedStableVersion { detail }` | `the registry reported no usable stable version: {detail}` (`src/update.rs:267-270`) | `AppError::Update` |
+| `AlreadyCurrent { current, published }` | `already at the latest stable version ({current}; published is {published})` (`src/update.rs:303`) | `AppError::Update` |
+| `NewerThanPublished { current, published }` | `this build ({current}) is newer than the published release ({published}); refusing to downgrade it` (`src/update.rs:277-283`) | `AppError::Update` |
+| `Acquisition { stage, detail }` | `could not {stage}: {detail}` (`src/update.rs:277-283`) | `AppError::Update` |
+| `ReleaseEvidence { detail }` | `release integrity evidence is unusable: {detail}` (`src/update.rs:285`) | `AppError::Update` |
+| `Transaction { detail }` | `the update transaction failed: {detail}` (`src/update.rs:288`) | `AppError::Update` |
+| `Receipt { disposition, detail }` | `the update did not commit cleanly ({disposition}): {detail}` (`src/update.rs:332-335`) | `AppError::Update` |
+| `Provenance { provenance }` | `this installation cannot be updated by cargo-cleanme update ({code})` (`src/update.rs:299-305`) | **`AppError::Provenance(remediation_text(..))`** (`src/update.rs:322-324`) |
+| `HostUnsupported { detail }` | `this host has no published cargo-cleanme binary: {detail}` (`src/update.rs:306-311`) | `AppError::Update`. Its doc comment (`src/update.rs:255-258`) names the same condition the `Display` and the only construction site (`src/update.rs:930-932`) do: the registry publishes no contracted asset for this host. |
 
 The single special mapping is deliberate and commented: "A refused update is a
-user-actionable condition, not a crash" (`src/update.rs:364`). A refusal becomes
+user-actionable condition, not a crash" (`src/update.rs:321`). A refusal becomes
 `AppError::Provenance` carrying the *manager command*; everything else becomes
-`AppError::Update(String)`. `remediation_text` (`src/update.rs:432-441`)
+`AppError::Update(String)`. `remediation_text` (`src/update.rs:389-395`)
 assembles `"{PRODUCT} is {code}; run this instead:\n  {command}"`.
 
 ### Environment, verification, version, entry points
 
-- `trait UpdateEnvironment` (`src/update.rs:820-843`) — seven methods; §5.
-- `HttpEnvironment` (`src/update.rs:969`, private) — the production
+- `trait UpdateEnvironment` (`src/update.rs:750-773`) — seven methods; §5.
+- `HttpEnvironment` (`src/update.rs:900-901`, private) — the production
   implementation; §5.
-- `LiveDigestVerifier` (`src/update.rs:248-269`, private struct) — holds
+- `LiveDigestVerifier` (`src/update.rs:215-232`, private struct) — holds
   `HashMap<MemberId, [u8; 32]>`; implements Eggup's `OwnershipVerifier`
-  (`src/update.rs:252`). §6. It is the *only* ownership concept; there is no
+  (`src/update.rs:218`). §6. It is the *only* ownership concept; there is no
   path- or name-based ownership anywhere in the module.
 - `published_stable_version(&[u8]) -> Result<String, UpdateError>`
-  (`src/update.rs:761`), `compare_release_versions(&str, &str) -> Option<Ordering>`
-  (`src/update.rs:789`), `is_release_version(&str) -> bool`
-  (`src/update.rs:805`). §4.
+  (`src/update.rs:691`), `compare_release_versions(&str, &str) -> Option<Ordering>`
+  (`src/update.rs:718-719`), `is_release_version(&str) -> bool`
+  (`src/update.rs:735`). §4.
 - `run(&dyn UpdateEnvironment, bool) -> Result<UpdatePlan, UpdateError>`
-  (`src/update.rs:986`) — the whole transaction behind an injected environment,
+  (`src/update.rs:916`) — the whole transaction behind an injected environment,
   and the only reason the module is testable.
-- `update(bool) -> Result<UpdatePlan, UpdateError>` (`src/update.rs:1285`) — CLI
+- `update(bool) -> Result<UpdatePlan, UpdateError>` (`src/update.rs:1206`) — CLI
   wrapper; constructs `HttpEnvironment` and delegates. Called from
-  `src/main.rs:102`, dispatched from `src/main.rs:84`.
-- `classify_provenance(&Path) -> Provenance` (`src/update.rs:392`) and
+  `src/main.rs:103`, dispatched from `src/main.rs:85`.
+- `classify_provenance(&Path) -> Provenance` (`src/update.rs:349`) and
   `classify_provenance_in(&Path, Option<PathBuf>) -> Provenance`
-  (`src/update.rs:409`). §3.
+  (`src/update.rs:366`). §3.
 
 No `now`-style clock helper exists. The only time reads are the staging-directory
-nonce (`src/update.rs:1028-1033`) and the test counter
-(`src/update.rs:1773-1785`); neither is policy, so neither is on the seam. Time
+nonce (`src/update.rs:958-963`) and the test counter
+(`src/update.rs:1649-1658`); neither is policy, so neither is on the seam. Time
 influences no decision.
 
 ### `classify_provenance` vs `classify_provenance_in`
 
 They differ by exactly one thing: where the Cargo home comes from.
-`classify_provenance` (`src/update.rs:448-450`) is a one-line wrapper calling
+`classify_provenance` (`src/update.rs:405-407`) is a one-line wrapper calling
 `classify_provenance_in(current_exe, default_cargo_home())`, where
 `default_cargo_home` reads `CARGO_HOME`, else `$HOME/.cargo`
-(`src/update.rs:453-457`). `classify_provenance_in` (`src/update.rs:468`) is the
+(`src/update.rs:410-414`). `classify_provenance_in` (`src/update.rs:425`) is the
 decision function, taking the home as a parameter.
 
-The reason is stated at `src/update.rs:464-467`: `set_var` is `unsafe` in edition
+The reason is stated at `src/update.rs:421-424`: `set_var` is `unsafe` in edition
 2024, and a test mutating process-global environment to check a pure decision
 would be "both unsound and order-dependent". The parameter is the testability
 seam for the refusal path specifically (repeated on the trait method,
-`src/update.rs:897-899`).
+`src/update.rs:827-829`).
 
 **Who calls each:** `classify_provenance_in` is called by `run`
-(`src/update.rs:1105`), supplied from the same seam via
+(`src/update.rs:1035`), supplied from the same seam via
 `environment.cargo_home()`. `classify_provenance` is called from **production**
-in the shared JSON no-op helper (`src/main.rs:133) to fill
-the `provenance` field, and from tests (`src/update.rs:2668`,
-`src/update.rs:2683`).
+in the shared JSON no-op helper (`src/main.rs:134) to fill
+the `provenance` field, and from tests (`src/update.rs:2494`,
+`src/update.rs:2499-2506`).
 
 > **Finding — the JSON no-op path bypasses the seam.** `src/main.rs` re-derives
 > provenance by calling `classify_provenance`, which reads `CARGO_HOME`/`HOME`
-> from the *process environment* (`src/update.rs:448-456`), rather than reusing
+> from the *process environment* (`src/update.rs:405-413`), rather than reusing
 > the classification `run` already computed. In production the two agree —
 > `HttpEnvironment::cargo_home` is `default_cargo_home()`
-> (`src/update.rs:1012-1014`) — so this is not a live defect. But it is a second
+> (`src/update.rs:943-944`) — so this is not a live defect. But it is a second
 > classification of the same file on a different input path, and a future
 > environment override on the seam would silently make the two disagree. The
 > plan already knows the shape: the updater has **no** override for the version
@@ -214,39 +214,39 @@ the `provenance` field, and from tests (`src/update.rs:2668`,
 
 ## 3. Provenance classification
 
-`classify_provenance_in` (`src/update.rs:465-591`) is the module's most
+`classify_provenance_in` (`src/update.rs:422-542`) is the module's most
 consequential logic. The shape is a strictly ordered decision, and its rule is
 one sentence: **uncertainty is never read as absence.**
 
-**Step 0 — host gate (`src/update.rs:469-474`).** If `host_target()` is `None`,
+**Step 0 — host gate (`src/update.rs:426-428`).** If `host_target()` is `None`,
 return `CargoInstallOnlyHost` before touching the filesystem. Note the dead
-binding at `src/update.rs:415` (`let _ = target;`): the target is discarded here
-and recomputed at `src/update.rs:994`, showing that the classification result and
+binding at `src/update.rs:372` (`let _ = target;`): the target is discarded here
+and recomputed at `src/update.rs:924`, showing that the classification result and
 the transaction's target are two independent reads of the same function.
 
-**Step 0b — two pre-checks that refuse outright (`src/update.rs:417-440`).**
+**Step 0b — two pre-checks that refuse outright (`src/update.rs:374-395`).**
 Both were added after C018, and both are *fail-closed*:
 
-- **Non-UTF-8 file name (`src/update.rs:477-483`).** `binary_name` downgrades a
-  non-UTF-8 name to `""` (`src/update.rs:623-625`), and a `.crates.toml` value
+- **Non-UTF-8 file name (`src/update.rs:434-440`).** `binary_name` downgrades a
+  non-UTF-8 name to `""` (`src/update.rs:560-562`), and a `.crates.toml` value
   can only ever hold UTF-8, so such a name can never match a record. Left
   alone, the ancestor walk would read that non-match as "Cargo records nothing
   here" and fall through to hashing — the fail-open direction. The short-circuit
   returns `UnprovableOwnership` instead, before the walk starts.
-- **Symlinked executable (`src/update.rs:433-440`).** `LiveDigestVerifier` maps
+- **Symlinked executable (`src/update.rs:390-395`).** `LiveDigestVerifier` maps
   a symlinked destination to `Ownership::Foreign`
-  (`src/update.rs:260`), so the commit would be refused *late*. Classifying it
+  (`src/update.rs:226`), so the commit would be refused *late*. Classifying it
   upfront as `UnprovableOwnership` means the refusal arrives as a
   classification, before the registry is consulted, instead of as a commit
   failure after a download.
 
-**Step 1 — explicit Cargo home (`src/update.rs:447-479`).** If
+**Step 1 — explicit Cargo home (`src/update.rs:404-436`).** If
 `current_exe.parent() == cargo_home/bin`, this is the plain `cargo install`
 layout, and the outcome is read from the **typed** `CargoRecord` rather than an
 `Option<String>`. `Recorded { version }` → `CargoManaged`
-(`src/update.rs:451`). The other three states — `DoesNotClaim`, `Absent`,
+(`src/update.rs:409`). The other three states — `DoesNotClaim`, `Absent`,
 `Uninterpretable` — all → **`UnprovableOwnership`**
-(`src/update.rs:517-542`), never `VerifiableSelfManaged`.
+(`src/update.rs:474-499`), never `VerifiableSelfManaged`.
 
 The distinction between those three is C018's whole content. They used to
 collapse into a single `None`, which made "Cargo says nothing here"
@@ -257,11 +257,11 @@ place the classifier refuses unconditionally, and it is now unconditional for a
 *stated* reason rather than by accident of a null.
 
 **Step 2 — the ancestor walk, the `cargo install --root` shape
-(`src/update.rs:632-642`).**
+(`src/update.rs:569-579`).**
 
 `cargo_roots_above` walks up to `CARGO_ROOT_SEARCH_DEPTH + 1 = 5` ancestors of
-the executable's parent (`src/update.rs:635-645`,
-`src/update.rs:546`), because Cargo's only layout is `ROOT/bin/<exe>` with
+the executable's parent (`src/update.rs:572-579`,
+`src/update.rs:501-508`), because Cargo's only layout is `ROOT/bin/<exe>` with
 `ROOT/.crates.toml` — the owning root is the executable's grandparent.
 
 This is the C017 fix, and C018 changed *what makes a candidate a candidate*
@@ -269,52 +269,52 @@ without changing the walk. Before C018, every ancestor was mapped to
 `<ancestor>/bin` and probed; the "bin-ness" was derived from the path shape. Now
 each candidate root is read directly, and:
 
-1. **`Recorded` → `CargoManaged`** (`src/update.rs:498-503`).
-2. **`DoesNotClaim` or `Absent` → keep walking** (`src/update.rs:572`). Absence
+1. **`Recorded` → `CargoManaged`** (`src/update.rs:455-460`).
+2. **`DoesNotClaim` or `Absent` → keep walking** (`src/update.rs:523`). Absence
    is *not* uncertainty: a root with no `.crates.toml` shows no evidence of being
    a Cargo root, which is precisely what keeps the published installer's
    `~/.local/bin` and `/usr/local/bin` on the self-managed path. C018 could
    have closed this by treating every ancestor `bin` as manager-owned; that would
    have made every installer layout unupdatable to fix a rarer case.
 3. **`Uninterpretable` → `UnprovableOwnership`, stop**
-   (`src/update.rs:573-582`). The file's *presence* is the positive evidence
+   (`src/update.rs:524-533`). The file's *presence* is the positive evidence
    that this is a Cargo installation root, and the content that would settle
    ownership is exactly what could not be read. Walking past it would replace a
    file Cargo owns.
 
-**Step 3 — digest, or refuse (`src/update.rs:517-525`).**
+**Step 3 — digest, or refuse (`src/update.rs:474-482`).**
 `eggup_core::hash_file(current_exe)`. Success → `VerifiableSelfManaged { digest }`.
 Any I/O error → `UnprovableOwnership` carrying the error text.
 
 What "self-managed" means, precisely: **not** "not managed by anything" and
 **not** "installed by our installer". Only that no Cargo root above this path
 claims it, *and* its exact bytes are hashable. The name overstates the evidence;
-the doc comment at `src/update.rs:240-246` is accurate — it "never trusts the
+the doc comment at `src/update.rs:206-212` is accurate — it "never trusts the
 file name, the `PATH` order, or the directory it lives in."
 
 ### `read_cargo_record` and `CargoRecord`
 
-`read_cargo_record` (`src/update.rs:694-816`) reads `ROOT/.crates.toml`,
+`read_cargo_record` (`src/update.rs:624-746`) reads `ROOT/.crates.toml`,
 size-capped before the read, and returns one of four states rather than
 `Option<String>`.
 
 `Recorded { version }` requires `spec.rsplit_once(')')` to strip the
-parenthesised source **from the right** (`src/update.rs:705` — a source id may
+parenthesised source **from the right** (`src/update.rs:635` — a source id may
 itself contain spaces), then requires the name to equal the package
-(`src/update.rs:717-721`) and the binary to be in the value array
-(`src/update.rs:732-736`). Requiring the binary is what makes this a statement
+(`src/update.rs:647-651`) and the binary to be in the value array
+(`src/update.rs:662-666`). Requiring the binary is what makes this a statement
 about *this file* rather than about a package that merely shares a Cargo home.
 
-`Uninterpretable` covers: unreadable (`src/update.rs:733-740`), over the size
-ceiling (`src/update.rs:721-729`), not a regular file
-(`src/update.rs:648-652`), invalid TOML (`src/update.rs:675-685`), a document
+`Uninterpretable` covers: unreadable (`src/update.rs:663-670`), over the size
+ceiling (`src/update.rs:651-659`), not a regular file
+(`src/update.rs:581-586`), invalid TOML (`src/update.rs:605-614`), a document
 with no `v1` table (a shape Cargo never writes, so reading it as "Cargo owns
 nothing" would be trusting an assumption instead of the record —
-`src/update.rs:755-766`), and an entry that *names this package* but whose
+`src/update.rs:685-696`), and an entry that *names this package* but whose
 version or executable list cannot be interpreted
-(`src/update.rs:739-747`). The last one is the case that matters: a malformed
+(`src/update.rs:670-677`). The last one is the case that matters: a malformed
 entry for a **different** package is skipped, because the parser can prove it
-cannot be the cargo-cleanme record (`src/update.rs:706-721`), while a malformed
+cannot be the cargo-cleanme record (`src/update.rs:636-651`), while a malformed
 entry that names this package might still be the one that claims this binary.
 
 The unrelated-malformed-entry case is regression-tested, because the two
@@ -356,60 +356,60 @@ is required because the file being replaced is Cargo's.
 
 ### Source
 
-`crates_io_metadata_url()` (`src/update.rs:160-162`) returns
+`crates_io_metadata_url()` (`src/update.rs:131-132`) returns
 `https://crates.io/api/v1/crates/cargo-cleanme`. `fetch_metadata`
-(`src/update.rs:1062-1083`) pulls it into memory bounded by
-`MAX_METADATA_BYTES = 1 MiB` (`src/update.rs:106`) — "generous while still
+(`src/update.rs:992-1013`) pulls it into memory bounded by
+`MAX_METADATA_BYTES = 1 MiB` (`src/update.rs:76`) — "generous while still
 making the fetch finitely bounded, which is the point."
 
 The whole document is the authority; `published_stable_version`
-(`src/update.rs:829-851`) then reads exactly one field,
+(`src/update.rs:759-778`) then reads exactly one field,
 `crate.max_stable_version`, with three failure layers and distinct `detail`
-text: not UTF-8 (`src/update.rs:830-833`), not valid JSON
-(`src/update.rs:834-837`), no such string (`src/update.rs:835-841`). Narrowness
+text: not UTF-8 (`src/update.rs:760-763`), not valid JSON
+(`src/update.rs:764-767`), no such string (`src/update.rs:765-771`). Narrowness
 is pinned by `version_authority_reads_exactly_one_field`
-(`src/update.rs:1915`); an outage is a distinct tested outcome, not a guess —
-`a_registry_outage_is_reported_not_guessed` (`src/update.rs:2005`).
+(`src/update.rs:1781`); an outage is a distinct tested outcome, not a guess —
+`a_registry_outage_is_reported_not_guessed` (`src/update.rs:1864`).
 
-### `is_release_version` (`src/update.rs:879-888`)
+### `is_release_version` (`src/update.rs:809-815`)
 
 Requires **exactly three** dot-separated components, each non-empty and all ASCII
 digits, with no fourth. One predicate rejects:
 
 | Rejected | Why it matters |
 |---|---|
-| `1.2.3-rc.1` | A pre-release. An auto-updater that jumps to a `-beta` is a serious defect: there is no moment at which the user consented to that tradeoff. "a self-update cannot express 'I accept that tradeoff' the way an explicit `cargo install` can" (`src/update.rs:825-828`). |
-| `1.2.3+build.5` | Build metadata — the fourth-component check at `src/update.rs:887` catches it |
+| `1.2.3-rc.1` | A pre-release. An auto-updater that jumps to a `-beta` is a serious defect: there is no moment at which the user consented to that tradeoff. "a self-update cannot express 'I accept that tradeoff' the way an explicit `cargo install` can" (`src/update.rs:755-758`). |
+| `1.2.3+build.5` | Build metadata — the fourth-component check at `src/update.rs:819-820` catches it |
 | `1.2`, `1.2.3.4`, `x`, `""` | Not a version at all |
 
 Yanked versions are handled by *field choice*, not this predicate: crates.io
 computes `max_stable_version` and excludes yanked releases. There is no
 independent yanked check and none is needed. `published_stable_version` applies
-the predicate at `src/update.rs:826-846`, so it is the prerelease gate on the
+the predicate at `src/update.rs:756-776`, so it is the prerelease gate on the
 authority's own output, not decoration.
 
 ### `compare_release_versions` — numeric, definitively
 
 ```rust
 let parse = |value: &str| -> Option<[u64; 3]> { /* split '.', parse u64, reject 4th */ };
-Some(parse(left)?.cmp(&parse(right)?))          // src/update.rs:790-801
+Some(parse(left)?.cmp(&parse(right)?))          // src/update.rs:720-731
 ```
 
 Each side parses into a `[u64; 3]`, compared as a tuple. This is
 **semver-aware for the plain `X.Y.Z` subset, not lexicographic** — the comparison
 never sees a string, so the classic `0.1.10 < 0.1.9` bug is impossible.
-`versions_order_numerically_not_lexically` (`src/update.rs:3176`) asserts
+`versions_order_numerically_not_lexically` (`src/update.rs:2937`) asserts
 `0.1.10 > 0.1.9`, `0.10.0 > 0.9.9`, equality, ordering, and `None` for
 `("1.2","1.2.3")`, `("1.2.3-rc.1","1.2.3")`, `("x","1.2.3")`.
 
 The cost of not using the `semver` crate: this is not a general semver
 comparator. It cannot order a prerelease against a release — it returns `None`.
 That is the safer failure, and `run` treats `None` as a refusal "rather than
-guess" (`src/update.rs:1099-1168`).
+guess" (`src/update.rs:1029-1089`).
 
 ### The no-downgrade guard
 
-**Present**, at `src/update.rs:1034-1042`:
+**Present**, at `src/update.rs:964-972`:
 
 ```rust
 Some(std::cmp::Ordering::Less) => {
@@ -427,56 +427,56 @@ it would have offered every 0.1.1 install a 'downgrade' to 0.1.0"
 recorded at `plans/closure/distribution-release-update/c011-status.md:44`. It
 prevents a locally bumped or development build — exactly what a developer has
 after `cargo install --path .` — being replaced by the older published release.
-`a_newer_local_build_is_never_downgraded` (`src/update.rs:3239`) is the guard, and
+`a_newer_local_build_is_never_downgraded` (`src/update.rs:2995`) is the guard, and
 its comment records the defect was found by the live release smoke, "not by a
 fixture." `an_older_published_version_is_not_offered_to_a_matching_build`
-, `an_unorderable_running_version_is_not_reported_as_a_registry_failure` (1979), `the_version_predicates_agree_about_plain_releases` (3221)(`src/update.rs:3255`) pins `Equal → AlreadyCurrent`.
+, `an_unorderable_running_version_is_not_reported_as_a_registry_failure` (1979), `the_version_predicates_agree_about_plain_releases` (3221)(`src/update.rs:3011`) pins `Equal → AlreadyCurrent`.
 
 ---
 
 ## 5. The environment seam
 
-### `trait UpdateEnvironment` (`src/update.rs:820-843`)
+### `trait UpdateEnvironment` (`src/update.rs:750-773`)
 
 | Method | Abstracts | Notes |
 |---|---|---|
-| `current_exe() -> Result<PathBuf, UpdateError>` | The running executable's absolute path | `std::env::current_exe()` (`src/update.rs:1006-1010`) |
-| `cargo_home() -> Option<PathBuf>` | The Cargo home to consult | Exists purely so the refusal path is reachable from a test without mutating process globals (`src/update.rs:825-827`) |
-| `current_version() -> String` | This build's version | `env!("CARGO_PKG_VERSION")` (`src/update.rs:901-903`) — compile-time and infallible, hence untestable-by-design in the fixture |
-| `staging_dir() -> Result<PathBuf, UpdateError>` | Creating a private staging directory | `std::env::temp_dir()` + `cargo-cleanme-update-<pid>-<nanos>`, created with `fs::create_dir` (`src/update.rs:905-925`). `create_dir`, not `create_dir_all`: the latter *succeeds* on an existing path, which is not the invariant the name is supposed to have. |
-| `fetch(url, destination) -> Result<u64, UpdateError>` | Streaming a URL to disk | The return value is load-bearing — the empty-asset check (`src/update.rs:1121-1125`) |
-| `fetch_metadata(url, limit) -> Result<Vec<u8>, UpdateError>` | Fetching a bounded document into memory | `limit` threaded into `FetchLimits.max_metadata_bytes` (`src/update.rs:1070-1071`) |
-| `cleanup(&Path) -> Result<(), String>` | Removing **only this run's** directory | `remove_dir_all` (`src/update.rs:1088-1091`). It returns the failure instead of swallowing it: up to `MAX_ARTIFACT_BYTES` (128 MiB) can remain in the temp directory, and a command that says "updated" while leaving them has not described what it did. |
+| `current_exe() -> Result<PathBuf, UpdateError>` | The running executable's absolute path | `std::env::current_exe()` (`src/update.rs:936-940`) |
+| `cargo_home() -> Option<PathBuf>` | The Cargo home to consult | Exists purely so the refusal path is reachable from a test without mutating process globals (`src/update.rs:755-757`) |
+| `current_version() -> String` | This build's version | `env!("CARGO_PKG_VERSION")` (`src/update.rs:831-833`) — compile-time and infallible, hence untestable-by-design in the fixture |
+| `staging_dir() -> Result<PathBuf, UpdateError>` | Creating a private staging directory | `std::env::temp_dir()` + `cargo-cleanme-update-<pid>-<nanos>`, created with `fs::create_dir` (`src/update.rs:835-855`). `create_dir`, not `create_dir_all`: the latter *succeeds* on an existing path, which is not the invariant the name is supposed to have. |
+| `fetch(url, destination) -> Result<u64, UpdateError>` | Streaming a URL to disk | The return value is load-bearing — the empty-asset check (`src/update.rs:1047-1053`) |
+| `fetch_metadata(url, limit) -> Result<Vec<u8>, UpdateError>` | Fetching a bounded document into memory | `limit` threaded into `FetchLimits.max_metadata_bytes` (`src/update.rs:1000-1001`) |
+| `cleanup(&Path) -> Result<(), String>` | Removing **only this run's** directory | `remove_dir_all` (`src/update.rs:1018-1021`). It returns the failure instead of swallowing it: up to `MAX_ARTIFACT_BYTES` (128 MiB) can remain in the temp directory, and a command that says "updated" while leaving them has not described what it did. |
 
-### `HttpEnvironment` (`src/update.rs:860-976`)
+### `HttpEnvironment` (`src/update.rs:790-906`)
 
-Constructed at `src/update.rs:865-877`:
+Constructed at `src/update.rs:795-807`:
 
 ```rust
 eggup_eggfetch::EggfetchConfig::strict()
     .user_agent(USER_AGENT)
-    .timeouts(CONNECT_TIMEOUT, TOTAL_TIMEOUT)      // src/update.rs:869-871
+    .timeouts(CONNECT_TIMEOUT, TOTAL_TIMEOUT)      // src/update.rs:799-801
 ```
 
 - **It does set a User-Agent, and a descriptive one**:
   `cargo-cleanme/<CARGO_PKG_VERSION> (+https://github.com/dbowm91/cargo-cleanme)`,
-  a `const` built with `concat!` (`src/update.rs:967-971`) so it is a
+  a `const` built with `concat!` (`src/update.rs:897-898`) so it is a
   compile-time string, not a runtime format.
 - Timeouts `CONNECT_TIMEOUT = 10s`, `TOTAL_TIMEOUT = 120s`
-  (`src/update.rs:111-112`), mirrored into `FetchLimits` with the two byte
-  ceilings (`src/update.rs:880-887`). `strict()` is documented as "bounded
+  (`src/update.rs:81-82`), mirrored into `FetchLimits` with the two byte
+  ceilings (`src/update.rs:810-815`). `strict()` is documented as "bounded
   deadlines, bounded redirects, explicit proxy decision, and an identifying
-  User-Agent" (`src/update.rs:866-868`).
+  User-Agent" (`src/update.rs:796-798`).
 - Error mapping differentiates two kinds of absence: `FetchOutcome::NotFound`
-  becomes `ReleaseEvidence` for assets (`src/update.rs:943-945`) and
-  `NoPublishedStableVersion` for metadata (`src/update.rs:1082-1084`), because an
+  becomes `ReleaseEvidence` for assets (`src/update.rs:873-875`) and
+  `NoPublishedStableVersion` for metadata (`src/update.rs:1012-1013`), because an
   absent release asset and an absent crate are different facts.
   `AcquisitionError` is flattened with `format!("{error:?}")`
-  (`describe_acquisition`, `src/update.rs:1091-1093`).
+  (`describe_acquisition`, `src/update.rs:1021-1023`).
 
 ### The testability point, honestly
 
-`FixtureEnvironment` (`src/update.rs:1307-1556`) lets all 54 tests run with no
+`FixtureEnvironment` (`src/update.rs:1228-1449`) lets all 54 tests run with no
 network, no `curl` discovery, no process globals. That is necessary — and it is
 not evidence the feature works. A fixture that always answers successfully cannot
 prove the real transport reaches the authority, which is exactly the C011 lesson:
@@ -484,16 +484,16 @@ the registry records that C011 was a feature whose transport failed on every
 host, and that "failure reports coverage that does not exist"
 (`plans/registry.md:272-284`). The module's own header says it: "This was found
 by the first live release smoke, not by the fixture suite, because the fixture
-suite never talks to the registry" (`src/update.rs:38-39`).
+suite never talks to the registry" (`src/update.rs:26`).
 
 The suite's best defence is partial.
 `the_production_transport_identifies_itself_descriptively`
-(`src/update.rs:3266`) does construct a real `HttpEnvironment`
-(`src/update.rs:3287-3289`) and reads the agent off the real transport's config
-(`src/update.rs:2844`), asserting it equals `USER_AGENT`, names the product, is
+(`src/update.rs:3022`) does construct a real `HttpEnvironment`
+(`src/update.rs:3033-3035`) and reads the agent off the real transport's config
+(`src/update.rs:2654`), asserting it equals `USER_AGENT`, names the product, is
 non-empty, does not start with `curl/`, and contains both `/` and a space. It
 proves the seam is *configured*; it cannot prove the registry *accepts* it, and
-the test comment concedes exactly that (`src/update.rs:2844-2847`): "It does not
+the test comment concedes exactly that (`src/update.rs:2654-2657`): "It does not
 model the registry's policy, which would be a fixture that lies about the thing
 most likely to change."
 
@@ -501,31 +501,31 @@ most likely to change."
 
 ## 6. The update transaction
 
-### `run` (`src/update.rs:1099-1200`) — planning
+### `run` (`src/update.rs:1029-1121`) — planning
 
 | # | Step | Failure mode / state left |
 |---|---|---|
-| 1 | Resolve `current_exe` (`src/update.rs:1103`) | `Transaction`; nothing written |
-| 2 | Read `current_version` (`src/update.rs:1104`) | infallible in production |
-| 3 | Classify provenance (`src/update.rs:1105`) | none — yields `UnprovableOwnership` rather than an error |
-| 4 | Resolve target and asset (`src/update.rs:1110-1118`) | `None` target → `Provenance { CargoInstallOnlyHost }`; no asset → `HostUnsupported` |
-| 5 | **Provenance gate** (`src/update.rs:1136-1138`) | `Provenance` refusal — **before any network request** (mutating runs only) |
-| 6 | Fetch metadata, 1 MiB bound (`src/update.rs:1024`) | `Acquisition` / `NoPublishedStableVersion`; no writes |
-| 7 | Extract `to_version` (`src/update.rs:1141`) | `NoPublishedStableVersion` |
-| 8 | Compare (`src/update.rs:1027-1053`) | `Equal` → `AlreadyCurrent`; `Less` → `NewerThanPublished` (**no-downgrade**); `None` → `NoPublishedStableVersion`; `Greater` → continue |
-| 9 | Build plan; tag **constructed** as `v{to_version}` (`src/update.rs:1055-1063`) | no scrape, no redirect follow |
-| 10 | `check_only` → return (`src/update.rs:1184-1186`) | **No filesystem write on this path** — see below |
-| 11 | Defence in depth: re-check `plan.provenance` (`src/update.rs:1188-1200`) | `Provenance` refusal; unreachable today |
-| 12 | `execute` (`src/update.rs:1278`) | the transaction |
+| 1 | Resolve `current_exe` (`src/update.rs:1033`) | `Transaction`; nothing written |
+| 2 | Read `current_version` (`src/update.rs:1034`) | infallible in production |
+| 3 | Classify provenance (`src/update.rs:1035`) | none — yields `UnprovableOwnership` rather than an error |
+| 4 | Resolve target and asset (`src/update.rs:1040-1045`) | `None` target → `Provenance { CargoInstallOnlyHost }`; no asset → `HostUnsupported` |
+| 5 | **Provenance gate** (`src/update.rs:1058-1059`) | `Provenance` refusal — **before any network request** (mutating runs only) |
+| 6 | Fetch metadata, 1 MiB bound (`src/update.rs:948-954`) | `Acquisition` / `NoPublishedStableVersion`; no writes |
+| 7 | Extract `to_version` (`src/update.rs:1062`) | `NoPublishedStableVersion` |
+| 8 | Compare (`src/update.rs:957-983`) | `Equal` → `AlreadyCurrent`; `Less` → `NewerThanPublished` (**no-downgrade**); `None` → `NoPublishedStableVersion`; `Greater` → continue |
+| 9 | Build plan; tag **constructed** as `v{to_version}` (`src/update.rs:985-993`) | no scrape, no redirect follow |
+| 10 | `check_only` → return (`src/update.rs:1106-1112`) | **No filesystem write on this path** — see below |
+| 11 | Defence in depth: re-check `plan.provenance` (`src/update.rs:1109-1121`) | `Provenance` refusal; unreachable today |
+| 12 | `execute` (`src/update.rs:1199`) | the transaction |
 
 **The ordering is the fix, and it is now literally true.** The gate at step 5
 sits *above* the metadata fetch at step 6. The comment above it
-(`src/update.rs:1004-1019`) says so, and explains why: "When local provenance
+(`src/update.rs:934-949`) says so, and explains why: "When local provenance
 alone makes mutation impossible, there is nothing the registry can tell us that
 changes the answer." A mutating run on forbidden provenance therefore makes
 **zero** registry requests — asserted by
 `a_mutating_run_on_forbidden_provenance_makes_zero_registry_requests`
-(`src/update.rs:2462`) and by the integration test
+(`src/update.rs:2297`) and by the integration test
 `json_update_refusal_emits_no_document_and_exits_non_zero`
 (`tests/cli_contract.rs:3677`).
 
@@ -533,80 +533,80 @@ changes the answer." A mutating run on forbidden provenance therefore makes
 `--dry-run`,** and that is deliberate: "reporting a candidate is the entire
 point of a dry run, and the classification it reports alongside is the honest
 description of why a real run would stop"
-(`src/update.rs:1017-1019`). The dry run therefore *reports* the real
+(`src/update.rs:947-949`). The dry run therefore *reports* the real
 provenance in the plan it returns — asserted by
 `a_dry_run_still_reports_a_candidate_and_names_the_real_provenance`
-(`src/update.rs:2513`).
+(`src/update.rs:2348`).
 
-### `execute` (`src/update.rs:1281-1445`) — the transaction
+### `execute` (`src/update.rs:1202-1354`) — the transaction
 
 1. Re-extract `live_digest` from the plan, refusing anything not
-   `VerifiableSelfManaged` (`src/update.rs:1286-1293`) — **defence in depth,
+   `VerifiableSelfManaged` (`src/update.rs:1207-1214`) — **defence in depth,
    not the gate**. The gate that decides is step 5 of `run`
-   (`src/update.rs:1102-1104`); by here `check_only` has already returned and the
+   (`src/update.rs:1032-1034`); by here `check_only` has already returned and the
    provenance is known to be `VerifiableSelfManaged`, so the `else` arm cannot
    be reached today. It stays because `plan.provenance` is a field a future
    step could rebuild, and a commit that trusts it must be able to refuse on
    its own. It does **not** save the user's bandwidth: by this point the
    metadata fetch has already happened.
-2. Create the private staging directory (`src/update.rs:1295`).
-3. All of the following runs inside a closure (`src/update.rs:1293-1442`) so
+2. Create the private staging directory (`src/update.rs:1216`).
+3. All of the following runs inside a closure (`src/update.rs:1214-1354`) so
    `cleanup` is unconditional.
-4. Fetch `<asset>.sha256` into staging (`src/update.rs:1294-1298`); parse with
-   `eggup_core::parse_sha256_sidecar` (`src/update.rs:1307-1313`). *Failure:*
+4. Fetch `<asset>.sha256` into staging (`src/update.rs:1215-1219`); parse with
+   `eggup_core::parse_sha256_sidecar` (`src/update.rs:1228-1230`). *Failure:*
    `ReleaseEvidence`.
-5. Fetch the asset (`src/update.rs:1342-1343`). Zero bytes → `ReleaseEvidence`
-   (`src/update.rs:1344-1348`).
-6. **Sidecar cross-check** (`src/update.rs:1314-1340`): if the sidecar names a
+5. Fetch the asset (`src/update.rs:1263-1264`). Zero bytes → `ReleaseEvidence`
+   (`src/update.rs:1265-1269`).
+6. **Sidecar cross-check** (`src/update.rs:1235-1261`): if the sidecar names a
    file other than `plan.asset`, refuse — "so a sidecar copied from another
    release cannot silently authorize these bytes." A bare hash with no filename
    skips the binding entirely, so it is rejected just like a wrong name.
-7. Build the `InstallPlan` (`src/update.rs:1385-1397`): install root is the
-   executable's parent (`src/update.rs:1350-1355`); the member is declared
-   `.with_permissions(PermissionsIntent::Executable)` (`src/update.rs:1379`) and
+7. Build the `InstallPlan` (`src/update.rs:1306-1318`): install root is the
+   executable's parent (`src/update.rs:1271-1276`); the member is declared
+   `.with_permissions(PermissionsIntent::Executable)` (`src/update.rs:1300`) and
    `.with_integrity(IntegrityRequirement::Sha256(*manifest.digest()))`
-   (`src/update.rs:1380`).
-8. `prepare()` (`src/update.rs:1399-1404`) — Eggup stages and copies.
-   `verify_integrity()` (`src/update.rs:1405-1409`) — **integrity checked here,
+   (`src/update.rs:1301`).
+8. `prepare()` (`src/update.rs:1320-1325`) — Eggup stages and copies.
+   `verify_integrity()` (`src/update.rs:1326-1327`) — **integrity checked here,
    before identity and before commit.**
 9. `ExactIdentityValidator::new(.., expected_identity(&to_version)).args(["--version"])`
-   (`src/update.rs:1423-1425`) — runs the candidate. The validator is wrapped in
-   `RetryingCandidateValidator` (`src/update.rs:1426`), so a spawn the kernel
+   (`src/update.rs:1335-1337`) — runs the candidate. The validator is wrapped in
+   `RetryingCandidateValidator` (`src/update.rs:1338`), so a spawn the kernel
    refused as `ETXTBSY` is retried a bounded number of times before it is
    reported.
 10. Commit with `CommitOwnership::new(&LiveDigestVerifier{..}, AbsentPolicy::DenyCreate)`
-    (`src/update.rs:1440-1444`).
-11. `let cleanup = environment.cleanup(&staging)` (`src/update.rs:1450`) —
+    (`src/update.rs:1352-1354`).
+11. `let cleanup = environment.cleanup(&staging)` (`src/update.rs:1362`) —
     **unconditional**, both paths, and its result is captured rather than
     `?`-propagated so a leftover temp directory cannot mask the transaction's own
     outcome. A cleanup failure on an otherwise-committed transaction is reported
     as `Transaction` reading "the executable was replaced, but its staging
-    directory … could not be removed" (`src/update.rs:1273-1280`) — the user is
+    directory … could not be removed" (`src/update.rs:1194-1201`) — the user is
     told plainly which half failed, because reporting plain success is the lie
     this replaced. On the *failure* path a cleanup error is written to stderr and
-    the transaction error is still returned (`src/update.rs:1257-1265`).
-12. Receipt (`src/update.rs:1275-1287`): `Committed` → success
-    (`src/update.rs:1270`); `RolledBack` → `Receipt {"rolled_back"}`;
+    the transaction error is still returned (`src/update.rs:1179-1188`).
+12. Receipt (`src/update.rs:1196-1208`): `Committed` → success
+    (`src/update.rs:1191`); `RolledBack` → `Receipt {"rolled_back"}`;
     `RecoveryRequired` → `Receipt {"recovery_required"}`.
 
 ### `LiveDigestVerifier` / `OwnershipVerifier`, precisely
 
 The expected value is the SHA-256 of the live executable **as observed before the
 transaction began** — `classify_provenance`'s `digest`
-(`src/update.rs:582-584`), captured at step 3 of `run` and threaded into the map
-at `src/update.rs:1171-1179`. `verify` (`src/update.rs:253-268`) maps eight
+(`src/update.rs:533-535`), captured at step 3 of `run` and threaded into the map
+at `src/update.rs:1092-1100`. `verify` (`src/update.rs:219-232`) maps eight
 outcomes:
 
 | Condition | `Ownership` | Consequence |
 |---|---|---|
-| Member not in the expected map (`src/update.rs:254-256`) | `Unknown` | refuse |
-| `symlink_metadata` → `NotFound` (`src/update.rs:258`) | `Absent` | refused, via `AbsentPolicy::DenyCreate` (`src/update.rs:1441`) |
-| Other I/O error (`src/update.rs:259`) | `Unknown` | refuse |
-| **Is a symlink** (`src/update.rs:260`) | `Foreign` | refuse |
-| Not a regular file (`src/update.rs:261`) | `Foreign` | refuse |
-| `hash_file` == expected (`src/update.rs:263`) | `Owned` | commit proceeds |
-| `hash_file` differs (`src/update.rs:242`) | `Foreign` | refuse |
-| `hash_file` errors (`src/update.rs:243`) | `Unknown` | refuse |
+| Member not in the expected map (`src/update.rs:220-222`) | `Unknown` | refuse |
+| `symlink_metadata` → `NotFound` (`src/update.rs:224`) | `Absent` | refused, via `AbsentPolicy::DenyCreate` (`src/update.rs:1353`) |
+| Other I/O error (`src/update.rs:225`) | `Unknown` | refuse |
+| **Is a symlink** (`src/update.rs:226`) | `Foreign` | refuse |
+| Not a regular file (`src/update.rs:227`) | `Foreign` | refuse |
+| `hash_file` == expected (`src/update.rs:229`) | `Owned` | commit proceeds |
+| `hash_file` differs (`src/update.rs:203-209`) | `Foreign` | refuse |
+| `hash_file` errors (`src/update.rs:203-209`) | `Unknown` | refuse |
 
 The proof is: *the file is a regular file (not a symlink), still exists, and its
 bytes still hash to what they hashed to before the download.* Eggup re-runs this
@@ -616,7 +616,7 @@ file it can prove it owns and may never create one.
 
 ### The identity check (C016) — fix present
 
-`src/update.rs:1224-1226`:
+`src/update.rs:1145-1147`:
 
 ```rust
 let validator =
@@ -624,21 +624,21 @@ let validator =
         .args(["--version"]);
 ```
 
-**Present**, and the comment at `src/update.rs:1212-1223` documents the defect in
+**Present**, and the comment at `src/update.rs:1133-1144` documents the defect in
 full: with no arguments the binary runs its default routine scan, printing a
 scan report to stdout and filesystem diagnostics to stderr — so an argv-less check
 "compares stdout against a version string that can never match, and it scans the
 whole machine on the way to failing." The same comment names why the suite
 missed it: "the live commit path had never succeeded, and the fixture could not
 see it because its candidate stub ignored argv and printed the identity for any
-invocation" (`src/update.rs:1220-1223`). The release consequence is on the
+invocation" (`src/update.rs:1141-1144`). The release consequence is on the
 record: v0.1.1 and v0.1.2 shipped an updater that could not complete a commit
 (`plans/registry.md:219-220`).
 
 The expected string is `expected_identity(v) = format!("cargo-cleanme {v}\n")`
-(`src/update.rs:115-117`) — trailing newline included, matching `--version`
+(`src/update.rs:88-92`) — trailing newline included, matching `--version`
 output exactly. This is the only check that the thing about to replace this
-process is really us (`src/update.rs:1212-1214`).
+process is really us (`src/update.rs:1133-1134`).
 
 ### Atomicity of the replace
 
@@ -668,7 +668,7 @@ and the previous binary intact inside `.eggup-backup-*`. Recoverable by hand, bu
 not atomic in the strict sense, and nothing in `src/update.rs` narrows or
 documents the window.
 
-Residue: the module's `cleanup` (`src/update.rs:1085`) removes only the temp
+Residue: the module's `cleanup` (`src/update.rs:1015`) removes only the temp
 staging directory it created. `.eggup-stage-*` and `.eggup-backup-*` are
 Eggup's, removed on the success path
 (`eggup-core-0.1.2/src/transaction.rs:521`,
@@ -688,7 +688,7 @@ in the dependency, renaming the backup back over the destination
 (`eggup-core-0.1.2/src/transaction.rs:583` on the restore path) and reporting
 `RolledBack` (`eggup-core-0.1.2/src/transaction.rs:925`) or, if that also fails,
 `RecoveryRequired` (`eggup-core-0.1.2/src/transaction.rs:962`).
-`src/update.rs:1275-1287` only *translates* those dispositions into
+`src/update.rs:1196-1208` only *translates* those dispositions into
 `UpdateError::Receipt`. What this module does own is rollback *policy*: refuse
 rather than force.
 
@@ -699,19 +699,19 @@ inspection.
 
 ### `--dry-run` guarantees
 
-`check_only` returns at `src/update.rs:1184-1186`. The provenance gate is
-*conditioned* on `!check_only` (`src/update.rs:1020`), so a dry run never trips
-it, and it returns before `execute` (`src/update.rs:1278`). Guaranteed: no
+`check_only` returns at `src/update.rs:1106-1112`. The provenance gate is
+*conditioned* on `!check_only` (`src/update.rs:948-954`), so a dry run never trips
+it, and it returns before `execute` (`src/update.rs:1199`). Guaranteed: no
 staging directory, nothing downloaded beyond the metadata document, no file
 written, no candidate executed, no lock taken. The plan is fully resolved, so a
 dry run still proves version comparison and target resolution.
-`a_dry_run_downloads_nothing` (`src/update.rs:3112`) asserts no release-asset URL
+`a_dry_run_downloads_nothing` (`src/update.rs:2880`) asserts no release-asset URL
 , `the_staging_cleanup_message_follows_the_receipt_disposition` (2977), `a_receipt_error_carries_the_retained_backup_and_the_rollback_failure` (3006), `the_staging_directory_is_private_to_its_owner` (3036), `a_busy_executable_is_retried_and_a_real_failure_is_not` (2693)was requested; `scripts/post-release-smoke.sh:213-221` rehearses it live.
 
 Consequence worth stating: a dry run on a **Cargo-managed** installation
 *succeeds*, because the gate is explicitly skipped for `check_only`. The JSON's
 `provenance` field carries `"cargo_managed"`
-(`src/output.rs:1046`, via `Provenance::code`), so the information is available,
+(`src/output.rs:1000`, via `Provenance::code`), so the information is available,
 but the exit code is 0. Only a real run refuses — and a real run refuses
 *before* the network.
 
@@ -728,14 +728,14 @@ Declared at `Cargo.toml:90-92`.
 
 | Crate | Used here for | Reference |
 |---|---|---|
-| `eggup-acquisition` | The transport *seam*: `AcquisitionRequest`, `AcquisitionTransport`, `CancelFlag`, `FetchLimits`, `FetchOutcome`, `AcquisitionError` — all in `HttpEnvironment` | `src/update.rs:63-66`, `src/update.rs:880-887`, `src/update.rs:927-970` |
-| `eggup-core` | All mechanics: `hash_file`, `parse_sha256_sidecar`, `Sha256Manifest`, `IntegrityRequirement`, `PermissionsIntent`, `InstallPlan::prepare`, `verify_integrity`, `ExactIdentityValidator`, `OwnershipVerifier`, `CommitOwnership`, `AbsentPolicy`, `TransactionReceipt` | `src/update.rs:67-72`, used at `src/update.rs:240`, `src/update.rs:517`, `src/update.rs:1113`, `src/update.rs:1181` |
-| `eggup-eggfetch` | The production transport and its `User-Agent` seam | `src/update.rs:861`, `src/update.rs:869-872` |
+| `eggup-acquisition` | The transport *seam*: `AcquisitionRequest`, `AcquisitionTransport`, `CancelFlag`, `FetchLimits`, `FetchOutcome`, `AcquisitionError` — all in `HttpEnvironment` | `src/update.rs:33-36`, `src/update.rs:810-815`, `src/update.rs:857-898` |
+| `eggup-core` | All mechanics: `hash_file`, `parse_sha256_sidecar`, `Sha256Manifest`, `IntegrityRequirement`, `PermissionsIntent`, `InstallPlan::prepare`, `verify_integrity`, `ExactIdentityValidator`, `OwnershipVerifier`, `CommitOwnership`, `AbsentPolicy`, `TransactionReceipt` | `src/update.rs:37-41`, used at `src/update.rs:203-209`, `src/update.rs:474`, `src/update.rs:1043`, `src/update.rs:1102` |
+| `eggup-eggfetch` | The production transport and its `User-Agent` seam | `src/update.rs:791`, `src/update.rs:799-802` |
 
 ### Why `eggup-eggfetch` and not the smaller `eggup-curl`
 
 Documented at length in `Cargo.toml:79-91` and restated in the module header
-(`src/update.rs:32-54`). The chain:
+(`src/update.rs:26`). The chain:
 
 1. `eggup-curl` is smaller, because `eggup-acquisition` has zero dependencies
    (`Cargo.toml:80`) — avoiding an embedded HTTP/TLS stack in a CLI that
@@ -744,12 +744,12 @@ Documented at length in `Cargo.toml:79-91` and restated in the module header
    adapter clears the child environment (`Cargo.toml:81-83`), so every request
    goes out as `curl/x.y`.
 3. crates.io answers **403** to any non-descriptive User-Agent
-   (`Cargo.toml:82-84`, `src/update.rs:39-40`), so the curl transport could not
+   (`Cargo.toml:82-84`, `src/update.rs:26`), so the curl transport could not
    read the version authority *at all*, on any host.
 4. "A transport that cannot reach the version authority is not qualified,
    regardless of its size" (`Cargo.toml:84-85`).
 5. `EggfetchConfig::user_agent` is the seam the requirement needs
-   (`Cargo.toml:85-86`, `src/update.rs:48-49`).
+   (`Cargo.toml:85-86`, `src/update.rs:26`).
 
 **The cost, stated rather than assumed:** an embedded HTTP/TLS stack —
 `eggfetch-core` + rustls + tokio (`Cargo.toml:87-89`), with `eggfetch-core 0.4.0`
@@ -761,7 +761,7 @@ measured figure.** The closure record for C011 does state one:
 (`plans/closure/distribution-release-update/c011-status.md:34-36`).
 
 The defect was found by the first live release smoke, not by the suite
-(`src/update.rs:38-39`), corroborated by the M010C closure record: the released
+(`src/update.rs:26`), corroborated by the M010C closure record: the released
 binary's `update --dry-run` against the live registry failed with
 `Transport("HTTP 403 ...")`
 (`plans/closure/distribution-release-update/010c-status.md:115-117`).
@@ -785,7 +785,7 @@ If upstream accepted it, this crate could drop `eggup-eggfetch` and the
 `eggfetch-core`/rustls/tokio subtree, constructing `eggup_curl` with a
 descriptive agent instead. Two costs would remain: loss of
 `EggfetchConfig::strict()`'s bounded-redirect and explicit-proxy behaviour
-(`src/update.rs:866-868`), and reintroduction of a subprocess dependency
+(`src/update.rs:796-798`), and reintroduction of a subprocess dependency
 (`curl` on `PATH`) for a code path whose whole point is recovering a broken
 installation. The migration would be a transport swap behind the
 `UpdateEnvironment` seam, not a rewrite — the practical payoff of that seam
@@ -814,8 +814,8 @@ Each item is a verified finding, not an assumption.
 
 **Once classified as such, no — provably not**, via three gates: `run` refuses
 anything but `VerifiableSelfManaged` before the registry is contacted
-(`src/update.rs:1133-1135`); `execute` re-checks
-(`src/update.rs:1283-1290`); and the commit needs `Ownership::Owned`, which a
+(`src/update.rs:1054-1056`); `execute` re-checks
+(`src/update.rs:1204-1211`); and the commit needs `Ownership::Owned`, which a
 Cargo-managed file still satisfies. So the protection lives entirely in
 classification, which is correctly stated rather than redundantly re-derived.
 
@@ -841,14 +841,14 @@ than closed.
 
 - **Class 1** — closed by the typed `CargoRecord`. An unreadable or malformed
   record at the *explicit* Cargo home is `UnprovableOwnership`
-  (`src/update.rs:529-542`); an unreadable record at an *ancestor* root stops
-  the walk with `UnprovableOwnership` (`src/update.rs:573-582`).
+  (`src/update.rs:486-499`); an unreadable record at an *ancestor* root stops
+  the walk with `UnprovableOwnership` (`src/update.rs:524-533`).
 - **Class 3** — closed by the non-UTF-8 short-circuit
-  (`src/update.rs:480-487`), which fires before the ancestor walk can read the
+  (`src/update.rs:437-444`), which fires before the ancestor walk can read the
   resulting non-match as "Cargo records nothing".
 - **Class 4** — closed by the parser: a malformed entry that names this package
-  sets `saw_malformed_matching_package` (`src/update.rs:773-799`) and the
-  function returns `Uninterpretable` (`src/update.rs:739-747`) rather than
+  sets `saw_malformed_matching_package` (`src/update.rs:703-729`) and the
+  function returns `Uninterpretable` (`src/update.rs:670-677`) rather than
   skipping the entry.
 - **Class 2** — bounded. C018 ran real Cargo 1.89.0 (the MSRV) and 1.99.0 (the
   release builder) against `cargo install --root --locked`, and both wrote an
@@ -858,18 +858,18 @@ than closed.
   the executable — the bound of 4 exists to survive container and hermetic
   nesting, and the source now says so explicitly: "The bound cannot miss a
   supported layout, and that is now checkable rather than asserted"
-  (`src/update.rs:608-613`; the constant is `src/update.rs:611`). The closure
+  (`src/update.rs:550-553`; the constant is `src/update.rs:553`). The closure
   evidence is `the_cargo_root_search_cannot_miss_a_supported_layout`
-  (`src/update.rs:2434`), which builds each supported shape and proves the walk
+  (`src/update.rs:2269`), which builds each supported shape and proves the walk
   reaches it. The honest statement of what the bound costs is that it *could*
   miss a root five levels above; the evidence says Cargo does not write one
-  (`src/update.rs:536-538`).
+  (`src/update.rs:493-495`).
 
 **A fourth closure, later than the other three.** One further case now refuses
 outright rather than falling through: a **symlinked executable**
-(`src/update.rs:433-440`). The symlink case matters because
+(`src/update.rs:390-395`). The symlink case matters because
 `LiveDigestVerifier` would have refused the commit anyway
-(`src/update.rs:238`) — but it would have done so *after* the download, and the
+(`src/update.rs:203-209`) — but it would have done so *after* the download, and the
 refusal would have been a `Transaction` rather than a classification.
 
 **The asymmetry is unchanged and still deliberate:** over-detection costs a
@@ -880,21 +880,21 @@ install.
 
 **Yes, three times over.** (1) SHA-256 of the acquired artifact against the
 digest in the release's own `<asset>.sha256` — `IntegrityRequirement::Sha256`
-(`src/update.rs:1380`), enforced by `verify_integrity()`
-(`src/update.rs:1405-1409`). (2) The sidecar must name `plan.asset`
-(`src/update.rs:1127-1149`). (3) The candidate must identify itself as
+(`src/update.rs:1301`), enforced by `verify_integrity()`
+(`src/update.rs:1326-1327`). (2) The sidecar must name `plan.asset`
+(`src/update.rs:1048-1070`). (3) The candidate must identify itself as
 `cargo-cleanme <to_version>\n` (`ExactIdentityValidator`,
-`src/update.rs:1224-1235`).
+`src/update.rs:1145-1154`).
 
 **The trust root is HTTPS to GitHub, not a signature.** The expected digest comes
 from a file served by the same host as the artifact it describes
-(`release_asset_url`, `src/update.rs:161-166`). No signature, no pinned key, no
+(`release_asset_url`, `src/update.rs:131-133`). No signature, no pinned key, no
 independent digest channel. Integrity against corruption, truncation, and a
 mismatched sidecar is solid; integrity against a *compromised release host* is
 delegated entirely to TLS — a bound to state rather than imply. Pinned by
 `a_checksum_mismatch_leaves_the_live_binary_untouched`
-(`src/update.rs:2740`) and `a_verified_candidate_replaces_the_live_binary`
-(`src/update.rs:2752`).
+(`src/update.rs:2555`) and `a_verified_candidate_replaces_the_live_binary`
+(`src/update.rs:2567`).
 
 ### A read-only or unwritable install location
 
@@ -902,29 +902,29 @@ delegated entirely to TLS — a bound to state rather than imply. Pinned by
 the *parent* of the install root
 (`eggup-core-0.1.2/src/stage.rs:196-215`, mode `0700`) and copies bytes into it
 (`eggup-core-0.1.2/src/stage.rs:87`), so for `/usr/bin` an unprivileged process
-fails at `src/update.rs:1399-1404` with `Transaction`. Even if staging
+fails at `src/update.rs:1320-1325` with `Transaction`. Even if staging
 succeeded, the mutation lock is `.eggup-mutation.lock` **in the install root**
 (`eggup-core-0.1.2/src/lock.rs:54`) and `require_ready_parent` re-checks the
 destination's parent
 (`eggup-core-0.1.2/src/transaction.rs:788-806`). A read-only filesystem, full
 disk, or permission-denied target therefore all surface as `Transaction` at the
-staging step, with `cleanup` running unconditionally at `src/update.rs:1447`
+staging step, with `cleanup` running unconditionally at `src/update.rs:1359`
 and the live binary untouched.
 
 ### Symlinks
 
 `LiveDigestVerifier` returns `Ownership::Foreign` for a symlinked destination
-(`src/update.rs:260`) — the commit is refused. Independently,
+(`src/update.rs:226`) — the commit is refused. Independently,
 `revalidate_destination` requires the canonicalised ancestor under the
 canonicalised install root and the destination to be a regular file
 (`eggup-core-0.1.2/src/transaction.rs:743-765`), and `require_ready_parent`
 rejects a symlinked *parent*
 (`eggup-core-0.1.2/src/transaction.rs:802-806`). And the classifier now refuses
 a symlinked running executable outright, before the registry is consulted
-(`src/update.rs:489-496`). One residual: `current_exe` uses
-`std::env::current_exe()` (`src/update.rs:1003-1007`), which on Linux already
+(`src/update.rs:446-453`). One residual: `current_exe` uses
+`std::env::current_exe()` (`src/update.rs:933-937`), which on Linux already
 returns a resolved path, so the hazard is handled before it arrives.
-`ownership_is_never_inferred_from_the_file_name` (`src/update.rs:2651`) covers
+`ownership_is_never_inferred_from_the_file_name` (`src/update.rs:2477`) covers
 the classifier's half. **No path here follows a symlink to replace a file the
 user did not intend.**
 
@@ -935,19 +935,19 @@ user did not intend.**
 re-runs the ownership verifier under it immediately before backup/rename
 (`revalidate_ownership_locked`,
 `eggup-core-0.1.2/src/transaction.rs:624-640`). Staging names carry pid +
-nanoseconds (`src/update.rs:912-917`), so concurrent runs do not collide there.
+nanoseconds (`src/update.rs:842-844`), so concurrent runs do not collide there.
 No test here exercises concurrency; the property is inherited from `eggup-core`,
 and I read only the lock path construction, not its implementation.
 
 ### Temp-file residue on failure
 
 The module's own temp directory is removed unconditionally at
-`src/update.rs:1450` on both paths, because the transaction body is a closure
+`src/update.rs:1362` on both paths, because the transaction body is a closure
 whose result is bound before `cleanup`; a failure to remove it is now reported
 rather than swallowed. Covered by
-`staging_is_cleaned_up_on_success_and_on_failure` (`src/update.rs:2892`) and
+`staging_is_cleaned_up_on_success_and_on_failure` (`src/update.rs:2691`) and
 `a_staging_cleanup_failure_is_reported_not_swallowed`
-(`src/update.rs:2947`), and live, `scripts/post-release-smoke.sh:209`. Eggup's
+(`src/update.rs:2739`), and live, `scripts/post-release-smoke.sh:209`. Eggup's
 `.eggup-stage-*` / `.eggup-backup-*` directories are removed on success and
 after a verified rollback, but a hard crash mid-commit leaves them in the
 install root's parent. Nothing here, and nothing in the smoke script, asserts
@@ -956,11 +956,11 @@ their absence.
 ### Rollback if the new binary is non-functional
 
 **None.** The candidate is executed *before* the commit
-(`src/update.rs:1224-1235`) to prove identity, but that proves only that it
+(`src/update.rs:1145-1154`) to prove identity, but that proves only that it
 prints the right string — not that a scan, config load, or filesystem walk
 still works. Once `fs::rename(staged, destination)` succeeds
 (`eggup-core-0.1.2/src/transaction.rs:432`), the only outcomes are `Committed`
-(`src/update.rs:1481`) or a receipt-derived error. There is no post-commit
+(`src/update.rs:1393`) or a receipt-derived error. There is no post-commit
 validation, no smoke run of the new binary in place, and no
 `commit_with_post_commit` use — the dependency offers that API
 (`eggup-core-0.1.2/src/candidate.rs:465`) with a
@@ -968,47 +968,47 @@ validation, no smoke run of the new binary in place, and no
 
 This is the real bound on the guarantee: the transaction proves *identity and
 integrity before replacing*, not *function after replacing*. Recovery is manual —
-`cargo install --locked --force` (`src/update.rs:204`) or the installer link
-(`src/update.rs:209-212`).
+`cargo install --locked --force` (`src/update.rs:170`) or the installer link
+(`src/update.rs:175-178`).
 
 ### Yanked or unpublished versions
 
 Handled by field choice, not an explicit check: `crate.max_stable_version`
-excludes yanked releases, and `is_release_version` (`src/update.rs:879`) rejects
+excludes yanked releases, and `is_release_version` (`src/update.rs:809`) rejects
 anything not plain `X.Y.Z`, which is also what rejects a prerelease. No separate
 yanked check exists; the doc comment mentions "a prerelease or a yanked
-version" (`src/update.rs:757-758`) without a distinct yanked path — the comment
+version" (`src/update.rs:687-688`) without a distinct yanked path — the comment
 is slightly looser than the code.
 
 ### Downgrade or wrong-target installation
 
-- **Downgrade:** impossible via the registry (§4, `src/update.rs:1034-1042`).
+- **Downgrade:** impossible via the registry (§4, `src/update.rs:964-972`).
   The comparison is against `env!("CARGO_PKG_VERSION")`
-  (`src/update.rs:901-903`) — the version compiled into this binary — so a binary
+  (`src/update.rs:831-833`) — the version compiled into this binary — so a binary
   whose manifest disagrees with its compiled version is compared against the
   compiled one, correct for a shipped artifact.
 - **Wrong target:** the asset name comes from a compile-time table keyed by the
-  host triple (`src/update.rs:126`, `src/update.rs:151`) and the URL is
-  constructed, not followed (`src/update.rs:164-166`,
-  `src/update.rs:1054-1055`), so no release *response* can select the artifact.
+  host triple (`src/update.rs:96`, `src/update.rs:121`) and the URL is
+  constructed, not followed (`src/update.rs:137`,
+  `src/update.rs:984-985`), so no release *response* can select the artifact.
   What is not verified here is that the *hosted* asset for a triple is really
   the binary for that triple — that is `scripts/check-release-contract.py` and
   the Eggpack contract's job.
   `the_published_target_table_matches_the_eggpack_contract`
-  (`src/update.rs:3153`) pins the table, but only if that script runs in CI,
+  (`src/update.rs:2914`) pins the table, but only if that script runs in CI,
   which I did not verify.
 
 ### `HOME` / `CARGO_HOME` unset
 
-`default_cargo_home` (`src/update.rs:453-457`) returns `CARGO_HOME`, else
+`default_cargo_home` (`src/update.rs:410-414`) returns `CARGO_HOME`, else
 `$HOME/.cargo`, else `None`. With `None`, step 1 is skipped
-(`src/update.rs:447`) but **step 2 still runs**: the ancestor walk derives
+(`src/update.rs:399-404`) but **step 2 still runs**: the ancestor walk derives
 `/home/u/.cargo/bin` from the executable's own path, so a plain `cargo install`
 is still detected. Losing both variables degrades detection to the ancestor walk
 alone — which is why that walk exists, since it is the layout "every hermetic
 install script, CI job, and container image uses", and where the process
 `CARGO_HOME` "is frequently *not* where the running binary came from"
-(`src/update.rs:547-550`). It does not fail open in the common case.
+(`src/update.rs:501-508`). It does not fail open in the common case.
 
 ### Verified comment/code drift
 
@@ -1016,21 +1016,21 @@ Both items the previous revision of this document recorded as drift have been
 **fixed in the source**, and the comments are now accurate:
 
 - "Refuse before acquiring anything" — **now true for the mutating path.** The
-  gate at `src/update.rs:1020-1022` is above the metadata fetch at
-  `src/update.rs:1024`, and the comment above it says so
-  (`src/update.rs:1004-1019`). The caveat is that it is read against the
+  gate at `src/update.rs:948-954` is above the metadata fetch at
+  `src/update.rs:948-954`, and the comment above it says so
+  (`src/update.rs:934-949`). The caveat is that it is read against the
   *mutating* path only: `--dry-run` deliberately still fetches, because
   reporting a candidate is the point of a dry run. See
   `a_dry_run_still_reports_a_candidate_and_names_the_real_provenance`
-  (`src/update.rs:2500`).
+  (`src/update.rs:2335`).
 - `staging_dir` "never overwrites an existing path, it fails instead" — **now
   true as written.** The implementation is `std::fs::create_dir`
-  (`src/update.rs:918`), not `create_dir_all`, and the comment names exactly
-  why (`src/update.rs:906-911`): "`create_dir` — not `create_dir_all`, which
+  (`src/update.rs:846-851`), not `create_dir_all`, and the comment names exactly
+  why (`src/update.rs:836-841`): "`create_dir` — not `create_dir_all`, which
   *succeeds* on an existing path — makes the comment literal".
 
-One item remains: the dead binding `let _ = target;` at `src/update.rs:415`. The
-target is recomputed independently at `src/update.rs:994`.
+One item remains: the dead binding `let _ = target;` at `src/update.rs:372`. The
+target is recomputed independently at `src/update.rs:924`.
 
 ---
 
@@ -1040,7 +1040,7 @@ target is recomputed independently at `src/update.rs:994`.
 
 | Metric | Value | Method |
 |---|---|---|
-| Test module starts | line 1290 (`#[cfg(test)]` at `src/update.rs:1296`, `mod tests` at `src/update.rs:1297`) | direct read |
+| Test module starts | line 1290 (`#[cfg(test)]` at `src/update.rs:1217`, `mod tests` at `src/update.rs:1218`) | direct read |
 | Production lines | 1289 (1–1289) | 1290 − 1 |
 | Lines of test code | 1596 (1291–2886) | 2886 − 1291 + 1 |
 | `#[test]` functions | **47** | `grep -cE '^\s*#\[test\]' src/update.rs` |
@@ -1055,7 +1055,7 @@ cases in `tests/cli_contract.rs` now drive it —
   non-mutating updater request.
 - `json_update_refusal_emits_no_document_and_exits_non_zero`
   (`tests/cli_contract.rs:3677`) — drives the **real binary** staged under a
-  Cargo root with a verbatim `v1` record (`tests/cli_contract.rs:3233-3248`) and
+  Cargo root with a verbatim `v1` record (`tests/cli_contract.rs:3233-3247`) and
   asserts exit 2 and no document on stdout. Its doc comment
   (`tests/cli_contract.rs:3250-3258`) is the reason this is meaningful: the
   mutating refusal happens *before* the registry is asked anything, so the case
@@ -1083,14 +1083,14 @@ true when written and is now false; the three cases above are the correction.
 
 20 + 3 + 11 + 6 + 9 + 5 = **54 — every `#[test]` in the file is named above.**
 
-### `FixtureEnvironment` (`src/update.rs:1307-1556`)
+### `FixtureEnvironment` (`src/update.rs:1228-1449`)
 
 **What it fakes:** executable path, Cargo home, current version, the staging
-directory (real on disk, via `unique()` at `src/update.rs:1770`), `fetch` (writes
+directory (real on disk, via `unique()` at `src/update.rs:1646`), `fetch` (writes
 canned bytes to the destination, returns the byte count), and `fetch_metadata`
-(canned bytes). Three response modes — `respond` (`src/update.rs:1575`),
-`fail_transport` (`src/update.rs:1585`), `absent` (`src/update.rs:1670`) — plus
-`requested` (`src/update.rs:1554`), asserted at `src/update.rs:2488`.
+(canned bytes). Three response modes — `respond` (`src/update.rs:1469`),
+`fail_transport` (`src/update.rs:1479`), `absent` (`src/update.rs:1546`) — plus
+`requested` (`src/update.rs:1448`), asserted at `src/update.rs:2323`.
 
 **What it cannot fake:**
 
@@ -1098,14 +1098,14 @@ canned bytes to the destination, returns the byte count), and `fetch_metadata`
    crates.io 403 policy. This is the C011 gap exactly
    (`plans/registry.md:272-284`).
 2. **`env!("CARGO_PKG_VERSION")`.** `current_version` returns whatever the test
-   declares (`src/update.rs:1691-1693`), so a test can claim to be any version
+   declares (`src/update.rs:1567-1569`), so a test can claim to be any version
    without the binary being that version — the no-downgrade tests depend on
-   this (`src/update.rs:2807`).
+   this (`src/update.rs:2622`).
 3. **argv.** The candidate stub ignored argv and printed the identity for *any*
    invocation, which is precisely why C016 survived. The source now records
-   this at `src/update.rs:1219-1223`.
+   this at `src/update.rs:1140-1144`.
 4. **A real filesystem for provenance.** `run` calls `classify_provenance_in`
-   with the fixture's own `exe` and `cargo_home` (`src/update.rs:1108`), so
+   with the fixture's own `exe` and `cargo_home` (`src/update.rs:1038`), so
    classification *is* exercised, but against invented paths. Real layouts —
    symlinked `~/.cargo`, relocated `CARGO_HOME`, root-writable `/usr/local/bin` —
    are not modelled.
@@ -1119,10 +1119,10 @@ The registry's own evidence: this module shipped two defects no test caught
 (`plans/registry.md:272-284`). Concretely, these would all pass:
 
 1. **Any change to real transport wire behaviour.** Dropping `.user_agent(...)`
-   (`src/update.rs:870`) fails only if the constant changes too. Setting the
+   (`src/update.rs:800`) fails only if the constant changes too. Setting the
    agent to something the registry *rejects* — a bare token with no `/` or
    space, or a UA blocked by policy — passes everything, because no test models
-   registry policy (`src/update.rs:2844-2847`). This is C011 re-entering
+   registry policy (`src/update.rs:2654-2657`). This is C011 re-entering
    through a different door.
 2. **A provenance hole in the one *open* fail-open class in §8** — the
    `CARGO_ROOT_SEARCH_DEPTH` bound. No test builds an owning root beyond the
@@ -1204,7 +1204,7 @@ Concrete checks, each anchored to a line observed. Priority reflects blast radiu
 1. **Provenance misdetection.** Confirm every non-`VerifiableSelfManaged` result
    of `classify_provenance_in` is actually refused before any rename, and that a
    mutating refusal happens *before* the registry is contacted
-   (`src/update.rs:1020-1022` above `src/update.rs:1024`). The three closed
+   (`src/update.rs:948-954` above `src/update.rs:948-954`). The three closed
    classes are regression-tested individually
    (`unreadable_cargo_metadata_can_never_become_self_managed`,
    `a_malformed_cargo_cleanme_record_is_not_skipped_into_self_managed`,
@@ -1215,73 +1215,73 @@ Concrete checks, each anchored to a line observed. Priority reflects blast radiu
    layouts rather than asserted in a comment. Re-read the *unhappy* ordering:
    a test that only checks the classification would still pass if the gate
    were moved back after the registry fetch. The two short-circuits
-   (`src/update.rs:421-428`, `src/update.rs:433-440`) are newer than most of
+   (`src/update.rs:378-384`, `src/update.rs:390-395`) are newer than most of
    this list and are the easiest to lose in a refactor.
 2. **Integrity is checked before replace, against what.** Confirm
    `IntegrityRequirement::Sha256(*manifest.digest())` is attached to the member
-   (`src/update.rs:1181`) and that `verify_integrity()`
-   (`src/update.rs:1402-1406`) runs *before* `validate`
-   (`src/update.rs:1424-1431`) and *before* `commit` (`src/update.rs:1438`).
+   (`src/update.rs:1102`) and that `verify_integrity()`
+   (`src/update.rs:1323-1327`) runs *before* `validate`
+   (`src/update.rs:1336-1343`) and *before* `commit` (`src/update.rs:1350`).
    Then confirm the trust root: the expected digest comes from a sidecar served
-   by the same host as the artifact (`src/update.rs:164-166`,
-   `src/update.rs:1102-1106`) — no signature, no pinned key. Any change letting a
+   by the same host as the artifact (`src/update.rs:137`,
+   `src/update.rs:1032-1035`) — no signature, no pinned key. Any change letting a
    digest arrive from anywhere else is a critical regression.
-3. **The sidecar cross-check.** `src/update.rs:1127-1149` must refuse when
+3. **The sidecar cross-check.** `src/update.rs:1048-1070` must refuse when
    `manifest.filename() != plan.asset` — and must also refuse a sidecar that
    names no file at all, which skips the binding entirely. Removing it is how a
    sidecar from another release would authorize arbitrary bytes.
-4. **No-downgrade.** `src/update.rs:1150-1158` must remain; verify the `Less` arm
+4. **No-downgrade.** `src/update.rs:1071-1079` must remain; verify the `Less` arm
    returns `NewerThanPublished` and the comparison source is
-   `env!("CARGO_PKG_VERSION")` (`src/update.rs:901-903`), not anything scraped at
+   `env!("CARGO_PKG_VERSION")` (`src/update.rs:831-833`), not anything scraped at
    runtime.
-5. **Comparison must stay numeric.** `src/update.rs:790-801` parses to
+5. **Comparison must stay numeric.** `src/update.rs:720-731` parses to
    `[u64; 3]` and compares tuples. Any refactor toward string comparison — or
    toward a general semver crate that would accept and then order prereleases —
-   changes a proven property. `is_release_version` (`src/update.rs:879-888`) is
+   changes a proven property. `is_release_version` (`src/update.rs:809-815`) is
    the prerelease gate; it must reject `1.2.3-rc.1` and `1.2.3+build`.
 6. **Atomicity and the crash window.** Verify the old file is *renamed aside*
    into a backup, not deleted, and the new file renamed over it
    (`eggup-core-0.1.2/src/transaction.rs:583` and
    `eggup-core-0.1.2/src/transaction.rs:432`). Then record honestly
    that this is two renames with an absent-destination window which this module
-   neither narrows nor documents. Check `cleanup` (`src/update.rs:1447`) is
+   neither narrows nor documents. Check `cleanup` (`src/update.rs:1359`) is
    still on the unconditional path via the closure
-   (`src/update.rs:1293-1442`).
-7. **Identity invocation.** `src/update.rs:1226` must keep
+   (`src/update.rs:1214-1354`).
+7. **Identity invocation.** `src/update.rs:1147` must keep
    `.args(["--version"])`. This is the C016 fix; dropping it makes the identity
    check unmatchable *and* triggers a full filesystem scan inside the commit
-   path (`src/update.rs:1212-1223`).
-8. **The `User-Agent` seam.** `src/update.rs:984-986` must keep
-   `.user_agent(USER_AGENT)`, and `USER_AGENT` (`src/update.rs:967-971`) must
+   path (`src/update.rs:1133-1144`).
+8. **The `User-Agent` seam.** `src/update.rs:914-916` must keep
+   `.user_agent(USER_AGENT)`, and `USER_AGENT` (`src/update.rs:897-898`) must
    stay a `concat!` naming the product. This is the C011 defect, and the fixture
-   suite cannot catch its recurrence (`src/update.rs:38-39`).
+   suite cannot catch its recurrence (`src/update.rs:26`).
 9. **Exactly one transport.** `Cargo.toml:92-94` should still list exactly
    `eggup-acquisition`, `eggup-core`, `eggup-eggfetch`, with no `eggup-curl`
    fallback reintroduced (`Cargo.toml:90-91`). C010 (`plans/registry.md:119`)
    is upstream-only; a local curl path would be a regression, not a partial fix.
 10. **Fixture-vs-reality.** Classify every new test before writing it: does it
-    exercise `HttpEnvironment`, or only the fixture? `src/update.rs:2834` is the
-    model — real transport construction (`src/update.rs:3304-3305`) plus an
-    explicit statement of what it cannot prove (`src/update.rs:2844-2847`).
+    exercise `HttpEnvironment`, or only the fixture? `src/update.rs:2644` is the
+    model — real transport construction (`src/update.rs:3050`) plus an
+    explicit statement of what it cannot prove (`src/update.rs:2654-2657`).
     Confirm `scripts/post-release-smoke.sh` still rehearses both directions: a
     real update (`scripts/post-release-smoke.sh:184-198`) and a Cargo-managed
     refusal with the exact remediation string
     (`scripts/post-release-smoke.sh:257-275`).
 11. **Integration coverage.** The updater now has three integration cases
-    (`tests/cli_contract.rs:2438`, `tests/cli_contract.rs:3260`,
-    `tests/cli_contract.rs:3311`), but none of them reaches the network or the
+    (`tests/cli_contract.rs:2438-2439`, `tests/cli_contract.rs:3260`,
+    `tests/cli_contract.rs:3309-3311`), but none of them reaches the network or the
     commit path. A hermetic *successful* update is not representable: every
     success path resolves the version authority from crates.io and then
     replaces bytes (`tests/cli_contract.rs:3302-3309`). The cheapest real
     improvement is therefore an **environment override for the version
     authority** — the updater has none (`crates_io_metadata_url`,
-    `src/update.rs:157-159`, is a hard-coded const format), unlike
+    `src/update.rs:127-129`, is a hard-coded const format), unlike
     `packaging/install.sh:38-39`. That asymmetry is itself a finding, and it
     is now the main blocker on a hermetic success-path test.
 12. **Documentation drift.** Re-check the "refuse before acquiring anything"
-    claim (`src/update.rs:1010-1025` vs the gate at `src/update.rs:1020-1022`
-    and the fetch at `src/update.rs:1024`), the "it fails instead" claim
-    (`src/update.rs:906-911` vs `create_dir` at `src/update.rs:918`), the dead
-    binding at `src/update.rs:415`, and the M011C registry row
+    claim (`src/update.rs:940-955` vs the gate at `src/update.rs:948-954`
+    and the fetch at `src/update.rs:948-954`), the "it fails instead" claim
+    (`src/update.rs:836-841` vs `create_dir` at `src/update.rs:846-851`), the dead
+    binding at `src/update.rs:372`, and the M011C registry row
     (`plans/registry.md:123`) against the release-evidence table
     (`plans/registry.md:182-190`).

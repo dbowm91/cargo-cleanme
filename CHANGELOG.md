@@ -6,6 +6,41 @@ All notable changes to cargo-cleanme are documented here. The format follows
 stance: the `0.x` line may make breaking changes in any release, and the
 command-line, JSON, and release-asset contracts are the stable surface.
 
+## [Unreleased]
+
+### Changed
+
+- **The scan's resolution time is reported.** The human timings line gains a
+  `resolution=` field carrying the time the scan spent resolving manifests,
+  which was measured and then discarded. The JSON envelope is unchanged.
+
+- **Inline comments in the crate were reduced and the planning identifiers
+  removed.** The comment blocks in all sixteen modules were condensed, the
+  plan identifiers were removed from source comments, and the manifest, the
+  examples and the doc generator were cleaned of them.
+  `scripts/check-source-comments.py` was extended to cover those files and to
+  catch the identifiers in a second spelling.
+
+- **The architecture corpus's bare citations were re-pointed by reading the source.** The machine-decidable subset was re-pointed by content, and a stratified sample was re-pointed by hand: 152 citations renumbered and 11 re-formed by the first pass, 29 more by the second. The residual is recorded as an open finding in C036, and the coverage gap in the citation gate is unchanged — the bare form is still resolved by no gate.
+
+- **The 399 bare citations the resolver called stale were hand-verified.** Every one was read in the source before it was moved: 356 edits over 253 lines in ten documents, 34 left as already correct, 5 left unresolved and 4 left as found. The resolver's stale count fell from 399 to 119, and the residual — with the two sentences that need a prose rewrite — is recorded in C036.
+- **The architecture corpus's citations were re-derived against the current
+  tree.** All 5,969 citations were re-pointed by content rather than by
+  arithmetic, and the citation manifest was regenerated. The bare `:N` form is
+  resolved by no gate, and a measurement of it — with two verified instances —
+  is recorded as C036 D105.
+
+- **Three copies of one operation became one.** The path canonicalisation
+  helpers, the discovery prune predicate and the test helper that sets a
+  path's mtime each had more than one implementation; each now has one.
+
+### Fixed
+
+- **The corpus published line counts that no longer matched the tree.** The
+  counts in the architecture overview, the testing deep dive and `AGENTS.md`
+  are re-derived from the tree rather than carried forward, and the gate that
+  checks them covers all three.
+
 ## [0.2.18] - 2026-12-10
 
 ### Changed
