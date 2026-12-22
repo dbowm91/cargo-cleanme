@@ -117,7 +117,7 @@ pub fn automatic_root_is_maintainable(path: &Path, home: Option<&Path>) -> bool 
     if fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
         return true;
     }
-    let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let canonical = crate::traverse::canonical_or_raw(path);
     let mut forbidden = Vec::new();
     if let Some(home) = home {
         forbidden.extend([
@@ -152,13 +152,11 @@ pub fn automatic_root_is_maintainable(path: &Path, home: Option<&Path>) -> bool 
     // Test harnesses commonly place a synthetic home below the system temp
     // directory; the whole temp tree is then fixture namespace, so none of
     // the temp-family entries apply there. In real usage the home is never
-    // under the temp root. (`inside_synthetic_home` previously also required
-    // the candidate to sit under the home; sibling fixture paths outside the
-    // home but inside the temp tree need the same exemption.)
+    // under the temp root. A sibling fixture path outside the home but inside
+    // the temp tree needs the same exemption.
     let temp_root = std::env::temp_dir();
-    let canonical_temp_root = fs::canonicalize(&temp_root).unwrap_or(temp_root);
-    let canonical_home =
-        home.map(|home| fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf()));
+    let canonical_temp_root = crate::traverse::canonical_or_raw(&temp_root);
+    let canonical_home = home.map(crate::traverse::canonical_or_raw);
     let home_is_synthetic = canonical_home
         .as_ref()
         .is_some_and(|home| home.starts_with(&canonical_temp_root));
@@ -189,7 +187,7 @@ pub fn automatic_root_is_maintainable(path: &Path, home: Option<&Path>) -> bool 
         // candidate's canonical spelling must match the canonical entry.
         // Either direction only ever withholds a cleanup, never authorizes
         // one, so the wider comparison is the fail-safe one.
-        let canonical_root = fs::canonicalize(root).unwrap_or_else(|_| root.clone());
+        let canonical_root = crate::traverse::canonical_or_raw(root);
         canonical == canonical_root
             || canonical.starts_with(&canonical_root)
             || canonical == *root
@@ -206,13 +204,11 @@ pub fn automatic_root_is_maintainable(path: &Path, home: Option<&Path>) -> bool 
     true
 }
 
-/// Reconcile only after a complete Full traversal. Localized uncertainty retains
-/// intersecting old roots while positive observations are always merged.
 /// What a Full reconciliation may do when its traversal was incomplete.
 ///
-/// An incomplete traversal proves **no absence**: a root that was not seen
-/// may simply have been behind an unreadable region. What may be done about
-/// the learned state therefore depends on who consumes the result.
+/// An incomplete traversal proves **no absence**: unseen roots may be behind
+/// unreadable regions. Positive observations are still merged; consumers decide
+/// whether the resulting generation is published.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReconciliationMode {
     /// The traversal completed: publish the reconciled generation, expiring
@@ -222,15 +218,9 @@ pub enum ReconciliationMode {
     /// keeps this — an incomplete reconciliation must not rewrite the learned
     /// state.
     IncompleteDiscard,
-    /// The traversal was incomplete: produce a generation that **retains**
-    /// every prior learned root and adds the roots this pass observed.
-    ///
-    /// The Full cleanup's proof boundary is the learned root, so it
-    /// needs a generation to judge coverage against even when the platform
-    /// walk did not finish. Nothing is expired — absence was not proven — and
-    /// the generation is consumed **in memory**: the caller does not publish
-    /// it, so the persisted state keeps describing the last complete
-    /// reconciliation.
+    /// Incomplete traversal: retain all prior roots and add observations. Full
+    /// cleanup needs this in-memory generation to judge learned-root coverage,
+    /// but does not publish it; unproven absence never expires persisted roots.
     IncompleteRetain,
 }
 
@@ -296,7 +286,7 @@ pub fn reconcile_full(
             if !automatic_root_is_maintainable(candidate, home) {
                 continue;
             }
-            let path = fs::canonicalize(candidate).unwrap_or_else(|_| candidate.to_path_buf());
+            let path = crate::traverse::canonical_or_raw(candidate);
             learned.push(LearnedRoot {
                 path,
                 last_project_seen_at: observed_at,
@@ -305,8 +295,8 @@ pub fn reconcile_full(
     }
     // "Is there a fresh root at or below this path?" answered by one lookup
     // instead of a scan of every fresh root. Every ancestor of every fresh root
-    // is indexed; the walk stops as soon as it reaches an already-indexed
-    // ancestor, because that ancestor's own ancestors are indexed too (L5/O2).
+    // is indexed, so the walk stops as soon as it reaches an already-indexed
+    // ancestor.
     let mut covered: HashSet<PathBuf> = HashSet::new();
     for root in &learned {
         let mut cursor = Some(root.path.as_path());
@@ -319,13 +309,9 @@ pub fn reconcile_full(
     }
     for old in &prior.learned_roots {
         if retain_all {
-            // An incomplete traversal proves no absence, so no root is
-            // expired here — not by uncertainty, not by absence, not by age —
-            // and no root is narrowed either. A prior root is retained
-            // exactly as it was, even when a newly observed root sits under
-            // it: narrowing the retained set would hide the out-of-scope
-            // claimants of a shared output and promote `shared` bytes to
-            // `private`, which is the narrowing this design forbids.
+            // Incomplete traversal proves no absence: retain each prior root
+            // unchanged, even if a new root is nested under it. Narrowing could
+            // hide shared-output claimants and falsely make bytes `private`.
             if let Some(observed) = learned.iter_mut().find(|r| r.path == old.path) {
                 // The same root was observed again this pass: keep the
                 // fresher observation.
@@ -353,18 +339,9 @@ pub fn reconcile_full(
             continue;
         }
         // Narrow absence pruning: a learned-root directory positively
-        // confirmed nonexistent (`ENOENT` via `symlink_metadata`, never
-        // `Path::exists`) is removed independent of project-recency
-        // retention, but only after a complete Full pass whose coverage does
-        // not intersect the path with uncertainty. "Exists but no project was
-        // found" keeps the age-based retention rule; symlinks, files, permission
-        // failures and indeterminate errors are never positive absence.
-        //
-        // The "coverage does not intersect the path with uncertainty" half of
-        // that condition is enforced *above*, by the uncertainty rule that
-        // retains any intersecting root and continues. Repeating the test
-        // here would be a conjunct that can never be false — and a conjunct
-        // that reads like it guards something it cannot.
+        // confirmed nonexistent (`ENOENT` from `symlink_metadata`) is dropped
+        // only after a complete Full pass outside uncertain coverage. Existing
+        // paths, symlinks, files, and other errors are not positive absence.
         if matches!(
             fs::symlink_metadata(&old.path).map_err(|e| e.kind()),
             Err(std::io::ErrorKind::NotFound)
@@ -429,11 +406,11 @@ pub fn reconcile_scoped(
     now: u64,
     home: Option<&Path>,
 ) -> DiscoveryState {
-    let scope = fs::canonicalize(scope).unwrap_or_else(|_| scope.to_path_buf());
+    let scope = crate::traverse::canonical_or_raw(scope);
     // Keep home in the same spelling as canonicalized projects so the
     // "parent is home" filter does not promote `home/app` to `home` on
     // macOS (`/var` vs `/private/var`).
-    let home = home.map(|h| fs::canonicalize(h).unwrap_or_else(|_| h.to_path_buf()));
+    let home = home.map(crate::traverse::canonical_or_raw);
     let home = home.as_deref();
     let mut next = prior.clone();
     next.schema_version = CURRENT_SCHEMA;
@@ -477,7 +454,7 @@ pub fn reconcile_scoped(
         // Scope is canonicalized above; raw observation spellings (macOS
         // `/var` vs `/private/var`) must match that form before the
         // under-scope gate, or a real scoped scan silently learns nothing.
-        let project = fs::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
+        let project = crate::traverse::canonical_or_raw(project);
         if !path_is_under(&project, &scope) || !automatic_root_is_maintainable(&project, home) {
             continue;
         }
@@ -489,7 +466,7 @@ pub fn reconcile_scoped(
         if is_broad_root(&candidate) || !automatic_root_is_maintainable(&candidate, home) {
             continue;
         }
-        let path = fs::canonicalize(&candidate).unwrap_or(candidate);
+        let path = crate::traverse::canonical_or_raw(&candidate);
         if !path_is_under(&path, &scope) {
             continue;
         }
@@ -685,14 +662,9 @@ fn publish_at(path: &Path, state: &DiscoveryState) -> Result<(), String> {
     }
     Ok(())
 }
-/// Best-effort removal of this process's stale temp files from a previous
-/// crashed publish. A crash between `create_new` and `rename` leaves a
-/// `.{name}.{pid}.{attempt}.tmp` file; only pid reuse could exhaust the
-/// 32-attempt space, so sweeping own-pid litter keeps the directory tidy
-/// without affecting other publishers. Failures are ignored: state is an
-/// optimization and must never fail the scan. Only files older than an hour
-/// are removed, so a concurrent in-process publisher's fresh temp (which the
-/// 32-attempt skip must preserve) is never deleted.
+/// Best-effort removal of this process's stale temp files; only files over an
+/// hour old are removed, preserving fresh concurrent publishes. Errors never
+/// fail the scan because state is an optimization.
 fn sweep_own_stale_temps(path: &Path) {
     let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
         return;
@@ -1168,9 +1140,8 @@ mod tests {
     /// A retention window larger than a `u16` must not truncate.
     ///
     /// The retention days travelled as a `u16` from the config to the expiry
-    /// rule, so a window of 65536 days truncated to 0 — and 0 is the "never
-    /// expire" sentinel. A root that was 65537 days old would then have been
-    /// kept forever. The config range-checks the value it loads, but
+    /// rule, so a window of 65536 days truncated to 0 — the "never expire"
+    /// sentinel. The config range-checks the value it loads, but
     /// `ScanConfig` is public API, so the type itself has to carry the
     /// window: a truncation must not be expressible.
     #[test]

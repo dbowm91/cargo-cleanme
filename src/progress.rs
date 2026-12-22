@@ -192,16 +192,14 @@ fn spinner_style() -> indicatif::ProgressStyle {
 ///
 /// **One line, and one line only.** The renderer owns a single
 /// [`indicatif::ProgressBar`]; there is no `MultiProgress` fan-out and no
-/// candidate rows beneath the bar. The five transient candidate rows were
-/// retired: on a real run they were empty (a spinner glyph and nothing else)
-/// for almost the whole traversal, so the "progress" occupied six terminal
-/// lines and said nothing.
+/// candidate rows beneath the bar. The candidate rows were retired because
+/// they were empty for almost the whole traversal, so the "progress" occupied
+/// six terminal lines and said nothing.
 ///
 /// - The **phase** is the message. The phase transitions (`Discovery`,
-///   `Resolution`, `Analysis`, `Cleanup`) are visible, which they were not
-///   before: the phase used to be written into the bar's *prefix*, and
-///   indicatif's default spinner template is `{spinner} {msg}` — it does not
-///   render the prefix at all.
+///   `Resolution`, `Analysis`, `Cleanup`) are visible; the phase is not
+///   written into the bar's *prefix*, because indicatif's default spinner
+///   template is `{spinner} {msg}` and does not render the prefix at all.
 /// - The quiet surface shows the phase and, once the total is known, the
 ///   fraction done. `--verbose` adds the counters to the same line.
 /// - Refresh capped at 10 Hz; never redrawn per filesystem entry.
@@ -517,7 +515,7 @@ impl ProgressObserver for IndicatifRenderer {
     fn units_total(&self, phase: ScanPhase, total: u64) {
         // Re-scope on the phase carried by the event, not only on an explicit
         // `phase()` call: scan-analysis counts must never leak into cleanup
-        // counts even if a caller forgets to announce the transition (M8).
+        // counts even if a caller forgets to announce the transition.
         self.reset_totals_for_phase(phase);
         self.apply_total(total);
         self.maybe_draw();
@@ -534,14 +532,13 @@ impl ProgressObserver for IndicatifRenderer {
 /// The environment is process-global: a test that sets a variable changes it
 /// for every other test in the binary, and the readers are everywhere — a
 /// `getenv` on another thread while the environment is being rewritten is not
-/// safe.
+/// safe. A lock over the *writers* does not close that: every reader stayed
+/// outside it, so a test could set `TERM` while another thread read it.
 ///
-/// A lock over the *writers* does not close that. It stopped two writers from
-/// colliding, but every reader stayed outside it, so a test could set `TERM`
-/// while another thread read it. The environment is therefore mutated in a
-/// **child process**: the parent spawns the current test binary, filtered to a
-/// single probe, with an arming marker in the child's environment. The child
-/// has its own environment; the parent never mutates its own.
+/// The environment is therefore mutated in a **child process**: the parent
+/// spawns the current test binary, filtered to a single probe, with an arming
+/// marker in the child's environment. The child has its own environment; the
+/// parent never mutates its own.
 ///
 /// The probe passes vacuously without the marker, so a direct `cargo test`
 /// run can never poison the shared parallel-test environment, and the parent
@@ -845,7 +842,7 @@ mod tests {
 
     #[test]
     fn unit_events_rescope_totals_on_a_phase_change_without_an_explicit_phase_call() {
-        // M8: the renderer honours the phase carried by the event itself, so
+        // The renderer honours the phase carried by the event itself, so
         // cleanup totals can never inherit analysis counts even if a caller
         // forgets to announce the transition.
         let r = IndicatifRenderer::new(true, false);
@@ -948,7 +945,7 @@ mod tests {
     /// never reaches this code. Proving the ordering needs a pty harness, which
     /// this crate has no dependency for. What is proven is the renderer half it
     /// relies on, and the input that breaks it: a `finish_and_clear` that leaves
-    /// any bar live, or a path that draws again after the clear.
+    /// a bar live, or a draw after the clear.
     #[test]
     fn finish_and_clear_leaves_no_live_bar_for_a_later_error_or_drop() {
         let (r, term) = IndicatifRenderer::new_in_memory_for_test(false);

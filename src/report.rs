@@ -1,21 +1,10 @@
 use crate::domain::*;
 use std::path::{Path, PathBuf};
 
-/// The human surface's rendering options.
+/// Human rendering options: Quiet lists only acted-on items; Verbose lists all.
 ///
-/// Two decisions travel together here: **which shape** the report takes, and
-/// **how paths are spelled**.
-///
-/// - **Quiet** names only what the run acted on. It is the default, because a
-///   machine with a thousand Cargo workspaces would otherwise print a thousand
-///   lines saying "skipped".
-/// - **Verbose** names everything: every workspace considered, the scope
-///   census, the counters, the diagnostic detail.
-///
-/// The path base is a property of the **scope**, not of the verbosity: a
-/// bounded scope has a root to be relative to and a Full scope does not. The
-/// verbose surface always spells paths absolutely — it is the debugging
-/// surface, and an absolute path is unambiguous.
+/// Paths are relative only to a containing bounded-scope root. Full and Verbose
+/// surfaces use absolute paths.
 #[derive(Clone, Debug, Default)]
 pub struct HumanOptions {
     /// Scope roots. A path under one of them is shown relative to it; a path
@@ -26,11 +15,8 @@ pub struct HumanOptions {
 }
 
 impl HumanOptions {
-    /// The quiet surface of a scope.
-    ///
-    /// `roots` are the scope's roots. Pass an empty list for a Full scope:
-    /// there is no single root to be relative to, and a relative path under
-    /// `/` would be a lie.
+    /// Quiet surface, relative to containing `roots`; pass no roots for Full
+    /// scope, whose paths must stay absolute.
     pub fn quiet(roots: Vec<PathBuf>) -> Self {
         Self {
             roots,
@@ -51,17 +37,9 @@ impl HumanOptions {
         path_text(&self.relativized(p))
     }
 
-    /// The path relative to the scope root that contains it.
-    ///
-    /// A path no scope root contains stays absolute: a relative path with no
-    /// root to be relative to is a guess.
-    ///
-    /// A result of **one** component is qualified with the scope root's own
-    /// name — `~/projects/my-app` + `target` reads as `my-app/target`, not as
-    /// a bare `target`. Two reasons, and both are about the operator being
-    /// able to tell the rows apart: a bare `target` says nothing about
-    /// *which* project it belongs to, and two scope roots that each hold a
-    /// `target` child would produce two indistinguishable rows.
+    /// Relative to a containing scope root; otherwise absolute. A one-component
+    /// result is qualified with that root's name so same-named targets remain
+    /// distinguishable (for example, `my-app/target`).
     pub fn relativized(&self, p: &Path) -> PathBuf {
         for root in &self.roots {
             if let Ok(rest) = p.strip_prefix(root) {
@@ -85,27 +63,15 @@ impl HumanOptions {
     }
 }
 
-/// Render a path for human stdout.
-///
-/// A hostile directory name must not be able to drive the terminal, so control
-/// characters are escaped instead of written raw. Non-UTF-8 bytes degrade to
-/// U+FFFD here; only the machine-readable projection keeps the lossy form
-/// stable, and serde escapes it a second time.
+/// Render a human path with control characters escaped and non-UTF-8 bytes
+/// replaced by U+FFFD. The machine-readable projection keeps its own stable form.
 fn path_text(p: &Path) -> String {
     let text = p.to_string_lossy();
     escape_path_text(&text).into_owned()
 }
 
-/// Escape the control characters in a path (or any) text for a human surface.
-///
-/// Every human surface routes path text through here, so a directory name can
-/// never carry a raw newline, carriage return or escape byte into a terminal.
-/// The escaped form is printable, which is also what the frame geometry
-/// assumes: a frame line is one physical row, and a raw newline inside one
-/// would paint a row the frame never counted.
-///
-/// Public because the binary's stderr surfaces are human surfaces too, and
-/// they are a separate crate from this module.
+/// Escape control characters for human output, keeping paths single-line and
+/// printable for terminal frame geometry.
 pub fn escape_path_text(text: &str) -> std::borrow::Cow<'_, str> {
     if !text.chars().any(char::is_control) {
         return std::borrow::Cow::Borrowed(text);
@@ -125,12 +91,8 @@ pub fn format_bytes(n: u64) -> String {
     // Scaled in integer arithmetic: `n as f64` silently loses bytes above
     // 2^53, so the largest units could not be reported accurately at all.
     //
-    // The loop's own re-check is what promotes a value that rounds up to
-    // exactly 1024.00: the body rounds to the next unit's hundredths, and the
-    // condition is re-evaluated, so "1024.00 KiB" can never be printed. There
-    // is no second pass for it — one that could not run, because the loop
-    // exits either with the largest unit reached (no unit left to promote
-    // into) or with the value already below the threshold.
+    // Rechecking after rounding promotes values at 1024.00, never printing
+    // "1024.00 KiB".
     let mut hundredths = u128::from(n) * 100;
     let mut unit = 0usize;
     while unit + 1 < UNITS.len() && hundredths >= 1024 * 100 {
@@ -140,12 +102,8 @@ pub fn format_bytes(n: u64) -> String {
     let number = format!("{}.{:02}", hundredths / 100, hundredths % 100);
     format!("{number:>6} {}", UNITS[unit])
 }
-/// The human scan report.
-///
-/// One line per eligible output group, then one tally. The group list *is*
-/// the answer a scan gives — the groups are what a cleanup would pick — so
-/// the quiet surface keeps every group, with its ownership class, and only
-/// shortens the paths.
+/// Human scan report: one row per eligible cleanup group, with ownership,
+/// followed by a tally. Quiet mode shortens paths but keeps every group.
 pub fn render(report: &mut ScanReport, options: &HumanOptions) -> String {
     report.groups.sort_by(|a, b| {
         b.bytes

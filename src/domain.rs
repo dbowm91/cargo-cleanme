@@ -144,10 +144,7 @@ pub enum OutputRootKind {
 }
 
 impl OutputRootKind {
-    /// The wire label this kind carries in a diagnostic or a block reason.
-    ///
-    /// One label per kind, so every surface that names the output
-    /// directory says the same word for the same kind.
+    /// Stable wire label used by diagnostics and block reasons.
     pub(crate) fn as_str(&self) -> &'static str {
         match self {
             OutputRootKind::Target => "target",
@@ -180,25 +177,19 @@ pub struct ResolvedWorkspace {
     pub packages: Vec<WorkspacePackage>,
     pub output: OutputSet,
     pub capability: CargoCapabilities,
-    /// Package directories inside this workspace that Cargo refused to treat
-    /// as members ("current package believes it's in a workspace when it's
-    /// not") and named this workspace as their owner.
-    ///
-    /// They are not members, so metadata never lists a target directory for
-    /// them. A conventional `<package>/target` that exists is still Cargo
-    /// output of this workspace: `cargo clean` on the package manifest fails,
-    /// and `cargo clean` of the workspace target does not reach it.
+    /// Non-member package directories that name this workspace but Cargo
+    /// refuses to resolve. Metadata lists no target for them, yet an existing
+    /// `<package>/target` is still workspace output: cleaning that package fails
+    /// and cleaning the workspace target does not reach it.
     pub nested_package_roots: Vec<PathBuf>,
 }
 
 /// Evidence about an unresolved manifest's possible byte-ownership.
 ///
-/// A Cargo refusal proves Cargo could not use the manifest.
-/// Transport, parse, metadata, identity, and discovery failures do not.
-/// Cleanup applies the selected boundary and activity separately.
-/// Record the class when failure occurs.
-/// Never infer it from diagnostic text.
-/// The class alone does not decide whether cleanup blocks.
+/// A Cargo refusal proves Cargo could not use the manifest; transport, parse,
+/// metadata, identity, and discovery failures do not. Record the failure class
+/// at its source, never from diagnostic text. Cleanup separately applies the
+/// selected boundary and activity; this class alone does not decide blocking.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UnknownCapability {
     /// `cargo locate-project` ran and refused the manifest.
@@ -232,15 +223,10 @@ pub struct ResolutionCoverage {
     pub discovered_manifest_count: usize,
 }
 
-/// The coverage verdict for one walk root.
-///
-/// The Full cleanup's proof boundary is the learned root. A root is
-/// *proven* when its own traversal completed with no traversal error and no
-/// unusable-root condition, and *unproven* otherwise. The verdict is per root
-/// because the granularity of the underlying failure is the whole root:
-/// `dua-core`'s error event carries a bare `io::Error` with no child path,
-/// only the root index — so a subtree's incompleteness cannot be attributed
-/// below the root that contains it.
+/// Coverage verdict for one walk root, the Full cleanup's learned-root proof
+/// boundary. A root is *proven* only when its traversal completes without an
+/// error or unusable-root condition. Errors identify only the root index, not
+/// a child path, so an incomplete subtree cannot be attributed more narrowly.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RootCoverage {
     /// The root as it was spelled for the walk.
@@ -355,6 +341,11 @@ pub struct ScanCounters {
     pub missing_output_skipped: u64,
     pub uncertain_skipped: u64,
     pub discovery_nanos: u64,
+    /// Wall time spent resolving discovered manifests into workspaces.
+    ///
+    /// This is the phase that spawns `cargo metadata`, so it is normally the
+    /// dominant cost of a scan, and `--stats` attributes the time to it.
+    pub resolution_nanos: u64,
     pub cargo_locate_nanos: u64,
     pub cargo_metadata_nanos: u64,
     pub source_activity_nanos: u64,
@@ -371,30 +362,20 @@ pub struct ScanCounters {
     pub proof_output_sizing_nanos: u64,
 }
 
-/// Elapsed time as a counter value, saturating instead of truncating (L20).
+/// Elapsed time as a counter value, saturating instead of truncating.
 ///
-/// A `Duration` cannot actually reach u64 nanoseconds (~584 years), so this is
-/// defensive; a truncating cast on a user-visible counter is still a
-/// silent-wrong-number bug waiting for a slow machine.
+/// Although a `Duration` cannot reach u64 nanoseconds (~584 years), a
+/// truncating cast would silently report a wrong user-visible counter.
 pub fn elapsed_nanos(elapsed: std::time::Duration) -> u64 {
     u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX)
 }
 
 /// Whether `name` is a manifest-shaped file name.
 ///
-/// Cargo opens the manifest of a package directory as `Cargo.toml`. A file
-/// stored as `cargo.toml` is opened by Cargo exactly as `Cargo.toml` on a
-/// case-insensitive volume, and on a case-sensitive volume it is still a
-/// manifest-shaped file that a cleanup would take with it, so the spelling
-/// does not decide the question.
-///
-/// This is deliberately broader than the discovery's own rule
-/// (`discovery::is_manifest_name`), which answers a different question - would
-/// Cargo *open* this file - and therefore follows the platform's resolution
-/// rules. The ownership proof has to answer would a cleanup *lose* this file,
-/// and it may only ever withhold a cleanup, never authorize one. A directory
-/// the discovery calls a package directory is therefore always one this rule
-/// protects.
+/// Broader than `discovery::is_manifest_name`, which asks whether Cargo would
+/// *open* the file under platform resolution rules. Ownership proof asks whether
+/// cleanup could *lose* it; it may withhold cleanup, never authorize it, so this
+/// rule protects every directory discovery treats as a package directory.
 pub fn is_manifest_shaped_name(name: &std::ffi::OsStr) -> bool {
     name.to_str()
         .is_some_and(|name| name.eq_ignore_ascii_case("Cargo.toml"))
@@ -431,8 +412,9 @@ impl ScanCounters {
     /// Phase/process timing line for `--stats` stderr output.
     pub fn timings_line(&self) -> String {
         format!(
-            "discovery={:.2}ms locate={:.2}ms metadata={:.2}ms source_activity={:.2}ms output_sizing={:.2}ms",
+            "discovery={:.2}ms resolution={:.2}ms locate={:.2}ms metadata={:.2}ms source_activity={:.2}ms output_sizing={:.2}ms",
             self.discovery_nanos as f64 / 1_000_000.0,
+            self.resolution_nanos as f64 / 1_000_000.0,
             self.cargo_locate_nanos as f64 / 1_000_000.0,
             self.cargo_metadata_nanos as f64 / 1_000_000.0,
             self.source_activity_nanos as f64 / 1_000_000.0,
@@ -442,15 +424,10 @@ impl ScanCounters {
 
     /// Merge final-proof counters into the dedicated proof fields.
     ///
-    /// Final ownership-universe re-resolution work is real work that
-    /// `--stats` must account for. It is merged into separate `proof_*` fields
-    /// (never into the initial-scan counters) so the extra bounded Cargo cost
-    /// at the destructive boundary stays visible.
-    ///
-    /// `proof_workspaces_refreshed` counts workspace re-resolutions, never
-    /// Cargo subprocess calls: the universe is refreshed once per run and each
-    /// candidate re-resolves its own workspace, so the number is a count of
-    /// workspaces, not of processes.
+    /// The extra bounded Cargo cost at the destructive boundary is real
+    /// work that `--stats` must account for, so it lands in separate
+    /// `proof_*` fields and never in the initial-scan counters.
+    /// `proof_workspaces_refreshed` counts workspaces, not Cargo spawns.
     pub(crate) fn merge_saturating(target: &mut u64, incoming: u64) {
         *target = (*target).saturating_add(incoming);
     }

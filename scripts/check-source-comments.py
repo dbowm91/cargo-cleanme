@@ -30,6 +30,13 @@ What it matches, and only this:
                           colon is required, so an ordinary `F4` key name
                           is not a match.
 
+The same labels **without** the hyphen: `L7`, `H3`, `O2`, `M5`, and
+the joined forms `H3/O1` and `M5/M9`. The hyphenated spelling is only
+one of the two the repository used, and the 2026-12-08 removal pass took
+the hyphenated one and left these behind, so a reader who follows `(L7)`
+still finds nothing. `F` keeps its colon requirement, because `F4` is a
+key name.
+
 What it deliberately does not match:
 
   - The bare word "plan". `src/update.rs` legitimately uses `UpdatePlan`
@@ -60,9 +67,25 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 SRC = REPO / "src"
 
+# The trees this gate reads. `src/` is the crate's own source; `examples/`
+# and `xtask/` are Rust too and are read with the same scanner. The package
+# manifest is read with the hash-comment scanner below.
+RUST_ROOTS = [REPO / "src", REPO / "examples", REPO / "xtask"]
+HASH_COMMENT_FILES = [REPO / "Cargo.toml"]
+
 IDENTIFIER = re.compile(
     r"(?<![0-9A-Za-z_])"
     r"(?:C[0-9]{3}|M[0-9]{3}[A-F]?|ADR[ ]+[0-9]{3}|[LHM]-[0-9]{1,3}|F[0-9]{1,2}:)"
+    r"(?![0-9A-Za-z_])"
+)
+
+# The un-hyphenated spelling of the same section labels: `L7`, `H3`, `O2`,
+# `M5`, and the joined forms `H3/O1` and `M5/M9`. A three-digit milestone
+# (`M018`) is not a match here: the trailing lookahead rejects `M01` of
+# `M018` because the next character is a digit.
+LABEL = re.compile(
+    r"(?<![0-9A-Za-z_])"
+    r"(?:[LHMO][0-9]{1,2})"
     r"(?![0-9A-Za-z_])"
 )
 
@@ -147,7 +170,10 @@ def scan_text(text: str, label: str) -> list[str]:
     """The findings for one file: one line per offending comment line."""
     findings: list[str] = []
     for lineno, line in comment_lines(text):
-        hits = sorted({m.group(0) for m in IDENTIFIER.finditer(line)})
+        hits = sorted(
+            {m.group(0) for m in IDENTIFIER.finditer(line)}
+            | {m.group(0) for m in LABEL.finditer(line)}
+        )
         if hits:
             findings.append(
                 f"{label}:{lineno}: comment names a planning identifier: "
@@ -156,12 +182,84 @@ def scan_text(text: str, label: str) -> list[str]:
     return findings
 
 
-def scan_tree(src: Path) -> list[str]:
-    """Every finding in the source tree, in a stable order."""
+def hash_comment_lines(text: str) -> list[tuple[int, str]]:
+    """Every `#` comment line in a TOML file, with its line number.
+
+    A `#` inside a quoted string is not a comment. The scanner tracks the
+    two quote characters TOML strings use and treats a `#` outside one as
+    the start of a comment.
+
+    TOML's multi-line string forms are not handled: the scanner would read
+    their contents as code. The manifest this gate reads does not use them,
+    and the failure mode is a false report rather than a missed one.
+    """
+    found: list[tuple[int, str]] = []
+    line = 1
+    in_string: str | None = None
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\n":
+            line += 1
+            in_string = None
+            i += 1
+            continue
+        if in_string is not None:
+            if ch == "\\" and in_string == '"':
+                i += 2
+                continue
+            if ch == in_string:
+                in_string = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            in_string = ch
+            i += 1
+            continue
+        if ch == "#":
+            end = text.find("\n", i)
+            segment = text[i:] if end == -1 else text[i:end]
+            found.append((line, segment))
+            if end == -1:
+                break
+            line += 1
+            i = end + 1
+            continue
+        i += 1
+    return found
+
+
+def scan_hash_comments(text: str, label: str) -> list[str]:
+    """The findings for one hash-comment file: one line per offending line."""
     findings: list[str] = []
-    for path in sorted(src.rglob("*.rs")):
+    for lineno, line in hash_comment_lines(text):
+        hits = sorted(
+            {m.group(0) for m in IDENTIFIER.finditer(line)}
+            | {m.group(0) for m in LABEL.finditer(line)}
+        )
+        if hits:
+            findings.append(
+                f"{label}:{lineno}: comment names a planning identifier: "
+                + ", ".join(hits)
+            )
+    return findings
+
+
+def scan_tree() -> list[str]:
+    """Every finding in the scanned trees, in a stable order."""
+    findings: list[str] = []
+    for root in RUST_ROOTS:
+        if not root.is_dir():
+            continue
+        for path in sorted(root.rglob("*.rs")):
+            label = path.relative_to(REPO).as_posix()
+            findings.extend(scan_text(path.read_text(encoding="utf-8"), label))
+    for path in HASH_COMMENT_FILES:
+        if not path.is_file():
+            continue
         label = path.relative_to(REPO).as_posix()
-        findings.extend(scan_text(path.read_text(encoding="utf-8"), label))
+        findings.extend(scan_hash_comments(path.read_text(encoding="utf-8"), label))
     return findings
 
 
@@ -171,6 +269,13 @@ def self_test() -> int:
 
     def expect(label: str, text: str, should_fail: bool) -> None:
         got = scan_text(text, "sample.rs")
+        if should_fail and not got:
+            failures.append(f"{label}: expected a failure, got none")
+        elif not should_fail and got:
+            failures.append(f"{label}: expected clean, got {got}")
+
+    def expect_hash(label: str, text: str, should_fail: bool) -> None:
+        got = scan_hash_comments(text, "Cargo.toml")
         if should_fail and not got:
             failures.append(f"{label}: expected a failure, got none")
         elif not should_fail and got:
@@ -224,6 +329,17 @@ def self_test() -> int:
     # A finding label, which needs its colon.
     expect("finding label", "// F1: a private group cannot carry a shared build\n", True)
 
+    # The un-hyphenated spelling of a section label. The 2026-12-08 pass took
+    # the hyphenated form and left these, so a reader following `(L7)` found
+    # nothing.
+    expect("bare label", "// the walk stopped at the boundary (L7).\n", True)
+    expect("bare label prefix", "// L6: the counter claimed directories\n", True)
+    expect("bare hazard label", "// H3: the universe is re-proven once\n", True)
+    expect("bare joined labels", "// H3/O1: the ownership universe is re-proven\n", True)
+    expect("bare joined labels", "// M5/M9: an inherited value no longer forces\n", True)
+    expect("bare sub-label", "// the ancestor is indexed too (L5/O2).\n", True)
+    expect("bare milestone-shaped label", "// M5: an inherited value\n", True)
+
     # --- The cases that must stay clean. ---
 
     # The bare word "plan" is not an identifier.
@@ -247,6 +363,13 @@ def self_test() -> int:
     # A function-key name is not a finding label.
     expect("bare F-key", "// press F4 to reload the view\n", False)
 
+    # A three-digit milestone is not the un-hyphenated label form: the
+    # trailing lookahead rejects `M01` of `M018`. This asserts the label
+    # rule alone; `M018` is still a planning identifier under the milestone
+    # rule, so it is reported once, by that rule.
+    if LABEL.search("// M018 is a milestone\n"):
+        failures.append("milestone is not a bare label: the label rule matched M018")
+
     # An identifier inside a quoted span in a doc comment is still a comment
     # naming a ticket. The plan exempts string literals in *code*, because
     # only comments are scanned; a quoted span inside a comment is part of the
@@ -269,6 +392,20 @@ def self_test() -> int:
     # A char literal holds a quote-like character and must not desynchronise
     # the scanner.
     expect("char literal", "let c = '\\'';\n", False)
+
+    # --- The hash-comment scanner, used for the package manifest. ---
+
+    # A comment naming a milestone is a comment.
+    expect_hash("manifest comment", "# Interactive selection (M014): raw mode\n", True)
+
+    # The same token inside a quoted value is not a comment.
+    expect_hash("manifest value", 'name = "M014"\n', False)
+
+    # A single-quoted value is a string too.
+    expect_hash("manifest literal", "path = 'C014'\n", False)
+
+    # The un-hyphenated label form is caught here as well.
+    expect_hash("manifest label", "# the gate reported (L7).\n", True)
 
     if failures:
         print("check-source-comments: self-test FAILED", file=sys.stderr)
@@ -298,7 +435,7 @@ def main() -> int:
         )
         return 1
 
-    problems = scan_tree(SRC)
+    problems = scan_tree()
     if problems:
         print("check-source-comments: FAILED", file=sys.stderr)
         for problem in problems:

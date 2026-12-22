@@ -16,14 +16,12 @@ pub enum OutputFormat {
 /// The cleanup surface: **one** declaration, shared by the root and the
 /// hidden `clean` alias.
 ///
-/// The root is the canonical cleanup front door and
-/// `clean` is a hidden compatibility alias for the spellings published since
-/// v0.2.0. Both levels accept the same cleanup flags, so the flags are
-/// declared once here and flattened into both. A flag that exists on one
-/// level and not the other is not a detail — it is a published spelling that
-/// stopped working — which is why
-/// `the_alias_accepts_every_cleanup_flag_the_root_declares` reads the clap
-/// model and fails if the two levels ever diverge.
+/// The root is the canonical cleanup front door and `clean` is a hidden
+/// compatibility alias. Both levels accept the same cleanup flags, so they
+/// are declared once here and flattened into both. A flag that exists on one
+/// level and not the other is a published spelling that stopped working —
+/// which is why `the_alias_accepts_every_cleanup_flag_the_root_declares`
+/// reads the clap model and fails if the two levels ever diverge.
 ///
 /// The flags that belong to one level only are *not* here: `--interactive` is
 /// global on the root, and `--known` and `--yes` belong to the alias.
@@ -507,16 +505,15 @@ impl Cli {
 
     /// The cleanup intent behind one invocation, across the root and the alias.
     ///
-    /// The root and `clean` are two spellings of one intent. A value
-    /// given at the root wins; a value given on `clean` is used when the root
-    /// did not supply one; the same override at both levels is a usage error,
-    /// because silently preferring one of two values is the discarded-flag
-    /// failure mode exists to prevent.
+    /// The root and `clean` are two spellings of one intent. A value given at
+    /// the root wins; a value given on `clean` is used when the root did not
+    /// supply one; the same override at both levels is a usage error, because
+    /// silently preferring one of two values is the discarded-flag failure
+    /// mode exists to prevent.
     ///
-    /// This is the **only** scope rule. The bare invocation is this
+    /// This is the **only** scope rule: the bare invocation is this
     /// derivation with an empty alias, so the two spellings cannot drift
-    /// apart in root selection, policy, proof, or reporting — there is one
-    /// cleanup engine and one set of gates behind both.
+    /// apart in root selection, policy, proof, or reporting.
     fn cleanup_request(&self, alias: &CleanAlias) -> Result<CleanupRequest, String> {
         // The scope selectors: `--full` and the ROOT positional at either
         // level, and `--known` on `clean`.
@@ -882,8 +879,8 @@ const CARGO_EXTERNAL_TOKEN: &str = "cleanme";
 /// bounded cleanup into a machine-wide one.
 ///
 /// Cargo exports `CARGO` in the environment of an external subcommand, and a
-/// direct invocation does not, so the launch context is observable. The strip
-/// therefore fires only for a process Cargo actually launched.
+/// direct invocation does not, so the launch context is observable and the
+/// strip fires only for a process Cargo actually launched.
 pub fn normalize_cargo_argv(args: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
     normalize_cargo_argv_with(args, launched_by_cargo())
 }
@@ -1250,9 +1247,8 @@ mod tests {
     /// The root and the hidden alias are two spellings of one intent, so every
     /// scope selector, every policy override and every mode must resolve to
     /// the same `Invocation` at either level. The table is the cross product,
-    /// not a hand-picked sample: the earlier guard named four pairs, and a
-    /// hand-written list is green for the pairs it names and silent about
-    /// every pair it does not.
+    /// not a hand-picked sample: a hand-written list is green for the pairs it
+    /// names and silent about every pair it does not.
     ///
     /// *Fails if:* one spelling resolves differently from its twin — the shape
     /// of a consolidation that drops or mis-merges one override, or that

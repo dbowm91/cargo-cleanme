@@ -33,28 +33,20 @@ impl Filters {
             unignore: unignore.to_vec(),
         })
     }
-    fn lossy_path_text(path: &Path) -> std::borrow::Cow<'_, str> {
-        path.to_string_lossy()
-    }
-
     /// Whether a user rule names this directory **itself**.
     ///
-    /// This is the only place globs are matched, so it also pins the
-    /// repository's existing matching model: the lossy string form of the
-    /// path, so a broad pattern such as `*` must still match when a name is not
+    /// Only here are globs matched, against lossy path text; a broad `*` still
+    /// matches when a name is not
     /// valid UTF-8 (Linux only). A pattern that spells the valid part still
     /// only matches what it spells.
     fn directly_ignored(&self, p: &Path) -> bool {
         if self.globs.is_empty() {
             return false;
         }
-        self.globs.is_match(Self::lossy_path_text(p).as_ref())
+        self.globs.is_match(traverse::lossy_path_text(p).as_ref())
     }
-    /// Whether `p`, or any directory above it, is named directly by an ignore
-    /// rule — that is, whether `p` carries excluded state rather than merely
-    /// matching nothing.
-    ///
-    /// `Path::ancestors` yields `p` first and walks up to the filesystem root,
+    /// Whether `p` or an ancestor is directly named by an ignore rule.
+    /// A directly named directory is included in the ancestor check.
     /// so a directory a rule names outright is covered here too. The empty
     /// component a relative path would contribute is skipped: it is not a
     /// directory, and a bare `*` would otherwise match it.
@@ -62,18 +54,10 @@ impl Filters {
         p.ancestors()
             .any(|a| !a.as_os_str().is_empty() && self.directly_ignored(a))
     }
-    /// The filter disposition of one directory, derived from the configured
-    /// rules and the path alone.
-    ///
-    /// The whole point of this filter is that excluded state is inherited. A literal
-    /// ignored ancestor does not textually match its children, so a stateless
-    /// "does this exact path match a glob?" test loses the fact that
-    /// `/archive/other` is still underneath `/archive`, and the sibling is
-    /// walked. Testing the ancestry restores it.
-    ///
-    /// The cost is bounded by path depth and rule count — never by the size of
-    /// the discovered tree — and it is paid on the directory that is about to be
-    /// refused, so a broad ignored region still prunes before it is descended.
+    /// The disposition derives from configured rules and path ancestry: ignored
+    /// state passes to descendants even when a literal ancestor rule does not
+    /// textually match them. Cost is bounded by path depth and rule count, and
+    /// decided before descending into the directory.
     fn disposition(&self, p: &Path) -> Disposition {
         // The exact unignore path and everything below it are in scope. Tested
         // first because it is the cheapest test and the only one that can
@@ -97,16 +81,11 @@ impl Filters {
 }
 /// What the user ignore/unignore policy says about one directory.
 ///
-/// The two excluded states are not interchangeable, because they lead to
-/// opposite decisions about the walk:
+/// `Pruned` refuses the subtree. `PassThrough` stays excluded but permits the
+/// ancestry route to an exact `unignore` path; it does **not** include siblings.
 ///
-/// - `Pruned` refuses the subtree;
-/// - `PassThrough` is *still excluded*, but the walk must enter it to reach an
-///   exact `unignore` path below. That permission is for the ancestry route to
-///   the exception and does **not** extend to the directory's other children.
-///
-/// `ReIncluded` is the only state that clears excluded state, and it clears it
-/// for the whole subtree rooted at the exact unignore path.
+/// `ReIncluded` alone clears excluded state for the exact unignore path's
+/// whole subtree.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Disposition {
     Included,
@@ -116,11 +95,8 @@ enum Disposition {
 }
 /// Whether an on-disk name is a Cargo manifest on this platform's volumes.
 ///
-/// macOS and Windows volumes are case-insensitive by default, so a manifest
-/// *stored* as `cargo.toml` is opened by Cargo exactly like `Cargo.toml` and
-/// is a real, buildable project - matching it case-sensitively would silently
-/// drop it from every report. Linux volumes are case-sensitive, where a
-/// lowercase manifest is not a project Cargo can build, so it must not match.
+/// On case-insensitive macOS/Windows volumes, `cargo.toml` is buildable and
+/// must match. On case-sensitive Linux volumes, it is not a Cargo manifest.
 fn is_manifest_name(name: &OsStr) -> bool {
     #[cfg(any(target_os = "macos", windows))]
     {
@@ -281,17 +257,44 @@ fn record_walk_error(counts: &mut (u64, u64, u64), kind: std::io::ErrorKind) {
 
 /// Whether a *global-only* system prune covers this entry.
 ///
-/// A walk root strictly inside a system prune re-opens that prune for its own
-/// subtree: the platform policy listed both, and the more specific list wins.
-/// Without this, macOS's `/usr` prune also swallows the `/usr/local` exception
-/// root the same policy adds — `entry_is_within` matches on `parent_path`, so
-/// every entry under `/usr/local` is "within" `/usr` and the subtree is never
-/// walked. Only global-only prunes get the exemption: a Cargo or rustup home
-/// stays refused even when a root sits inside it.
+/// A walk root strictly inside a system prune reopens it for that subtree, so
+/// macOS's `/usr/local` exception is not swallowed by `/usr` (`parent_path`
+/// would otherwise match every descendant). Cargo and rustup homes remain
+/// pruned even when the walk root is inside them.
 fn entry_is_system_pruned(entry: &dua_core::Entry, root: &Path, prefixes: &[PathBuf]) -> bool {
     prefixes.iter().any(|prefix| {
         !(root != prefix && root.starts_with(prefix)) && entry_is_within(entry, root, prefix)
     })
+}
+
+/// Why a subtree was refused by an internal prune.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PruneKind {
+    System,
+    Cargo,
+    Rustup,
+}
+
+/// Which internal prune covers `entry`, in walk priority order.
+///
+/// The descend decision and refusal counter share this priority so reported
+/// reasons cannot diverge from the prune the walk enforced.
+fn prune_kind(
+    entry: &dua_core::Entry,
+    root: &Path,
+    cargo_prunes: &[PathBuf],
+    rustup_prunes: &[PathBuf],
+    system_prunes: &[PathBuf],
+) -> Option<PruneKind> {
+    if entry_is_system_pruned(entry, root, system_prunes) {
+        Some(PruneKind::System)
+    } else if entry_is_within_any(entry, root, cargo_prunes) {
+        Some(PruneKind::Cargo)
+    } else if entry_is_within_any(entry, root, rustup_prunes) {
+        Some(PruneKind::Rustup)
+    } else {
+        None
+    }
 }
 
 fn top_level_entry_map(
@@ -473,7 +476,7 @@ pub fn discover_manifests_with_attribution(
 fn canonical_roots(roots: &[PathBuf]) -> Vec<PathBuf> {
     let mut roots: Vec<_> = roots
         .iter()
-        .map(|p| fs::canonicalize(p).unwrap_or_else(|_| p.clone()))
+        .map(|p| traverse::canonical_or_raw(p))
         .collect();
     roots.sort();
     roots.dedup();
@@ -482,9 +485,8 @@ fn canonical_roots(roots: &[PathBuf]) -> Vec<PathBuf> {
 
 /// A scan root must be an existing, real directory.
 ///
-/// `Path::exists` and `Path::is_dir` follow symlinks, but the walker never does,
-/// so a symlinked root has to be refused explicitly: it would otherwise report a
-/// successful *empty* scan for a directory the user asked for (L7).
+/// Refuse symlink roots explicitly: the walker does not follow them, and would
+/// otherwise report a successful *empty* scan for the requested directory.
 fn root_is_usable(root: &Path, diagnostics: &mut Vec<ScanDiagnostic>) -> bool {
     match root_unusable_reason(root) {
         None => true,
@@ -500,11 +502,8 @@ fn root_is_usable(root: &Path, diagnostics: &mut Vec<ScanDiagnostic>) -> bool {
     }
 }
 
-/// Why a root cannot be walked, in the words the diagnostic uses.
-///
-/// Split out from [`root_is_usable`] so the coverage verdict can name the
-/// same cause the diagnostic does, instead of inventing a second wording for
-/// one fact.
+/// Why a root cannot be walked, using the diagnostic's wording.
+/// The coverage verdict reuses this cause rather than inventing another.
 fn root_unusable_reason(root: &Path) -> Option<&'static str> {
     if path_is_symlink(root) {
         Some("scan root is a symlink; pass the real directory instead")
@@ -515,12 +514,8 @@ fn root_unusable_reason(root: &Path) -> Option<&'static str> {
     }
 }
 
-/// The traversal knobs a global walk uses.
-///
-/// The verification pass stands in for the platform walk, so it must
-/// use the same knobs. A verdict computed under different traversal settings
-/// is not comparable to the verdict it replaces, and comparing them would
-/// make the gate meaningless.
+/// The traversal knobs shared by the global walk and verification pass.
+/// A verdict under different settings cannot replace the platform walk's.
 struct GlobalWalkKnobs {
     workers: usize,
     profile_subtrees: bool,
@@ -528,10 +523,7 @@ struct GlobalWalkKnobs {
     order: dua_core::Order,
 }
 
-/// Read the global walk's knobs from the environment.
-///
-/// Shared by the platform walk and the verification pass so the two
-/// cannot drift: the knobs are read once, from one place, by both.
+/// Read once the knobs shared by the platform walk and verification pass.
 fn global_walk_knobs() -> GlobalWalkKnobs {
     let profile_subtrees = env::var_os("CARGO_CLEANME_PROFILE_SUBTREES").is_some();
     GlobalWalkKnobs {
@@ -555,30 +547,21 @@ fn global_walk_knobs() -> GlobalWalkKnobs {
     }
 }
 
-/// The `skip_metadata` bit an explicit discovery walk uses.
-///
-/// The same default `global_walk_knobs` computes when profiling is off: Linux
-/// and macOS skip, Windows does not. The profiling environment is not read
-/// here, and `global_walk_knobs` itself is unchanged so the verification
-/// pass keeps the knobs it shares with the platform walk.
+/// The explicit walk's unprofiled default: Linux/macOS skip metadata; Windows
+/// does not. This ignores profiling overrides so verification uses the same
+/// default knobs as the platform walk.
 fn explicit_walk_skips_metadata() -> bool {
     cfg!(any(target_os = "linux", target_os = "macos"))
 }
 
 /// Verify each root as its own walk root and report its coverage.
 ///
-/// The Full cleanup's proof boundary is the learned root. When the
-/// platform walk could not complete, each learned root is re-walked as its
-/// own walk root, so the existing per-walk-root attribution decides — per
-/// root — whether that root's subtree was fully read. A root with no
-/// traversal error and no unusable-root condition is proven; every other root
-/// is unproven and carries the reason.
+/// The Full cleanup's proof boundary is the learned root. Each root is proven
+/// only when its traversal has no error or unusable-root condition; otherwise
+/// it is unproven with the reason.
 ///
-/// The pass uses the same prune and filter sets as the platform walk: a
-/// verdict computed under different rules is not comparable to the verdict it
-/// stands in for. It collects no manifests — the platform walk already
-/// discovered them — so this is a coverage measurement, not a second
-/// discovery.
+/// Use the platform walk's prune/filter sets so verdicts are comparable. This
+/// pass collects no manifests: it measures coverage, not a second discovery.
 pub fn verify_root_coverage(
     roots: &[PathBuf],
     policy: &EffectiveScanPolicy,
@@ -642,7 +625,7 @@ fn discover_global_roots(
     // never reaches the walker at all — still has a verdict.
     let mut coverage: Vec<RootCoverage> = Vec::new();
     for root in roots {
-        let canonical = fs::canonicalize(root).unwrap_or_else(|_| root.clone());
+        let canonical = traverse::canonical_or_raw(root);
         let coverage_index = coverage.len();
         if !root_is_usable(root, diagnostics) {
             *coverage_complete = false;
@@ -718,9 +701,14 @@ fn discover_global_roots(
             if entry.depth > 0 && (entry.file_name == "target" || vcs(&entry.file_name)) {
                 return false;
             }
-            if entry_is_system_pruned(entry, root, &descend_system_prunes)
-                || entry_is_within_any(entry, root, &descend_cargo_prunes)
-                || entry_is_within_any(entry, root, &descend_rustup_prunes)
+            if prune_kind(
+                entry,
+                root,
+                &descend_cargo_prunes,
+                &descend_rustup_prunes,
+                &descend_system_prunes,
+            )
+            .is_some()
             {
                 return false;
             }
@@ -789,7 +777,7 @@ fn discover_global_roots(
         batch_visited += 1;
         if entry.file_type.is_dir() {
             // `directories_visited` counts directories only; `visited` keeps
-            // counting every entry (files included) as the traversal total (L6).
+            // counting every entry (files included) as the traversal total.
             visited_dirs += 1;
         }
         if batch_visited >= 512 {
@@ -800,9 +788,14 @@ fn discover_global_roots(
             let Some((_, root)) = roots.get(root_idx) else {
                 continue;
             };
-            let system = entry.depth > 0 && entry_is_system_pruned(&entry, root, &system_prunes);
-            let cargo = entry.depth > 0 && entry_is_within_any(&entry, root, &cargo_prunes);
-            let rustup = entry.depth > 0 && entry_is_within_any(&entry, root, &rustup_prunes);
+            // A depth-zero entry is a walk root, and a root inside a prune is
+            // the root's own problem, not a refused subtree, so it is not
+            // counted here.
+            let pruned_kind = if entry.depth > 0 {
+                prune_kind(&entry, root, &cargo_prunes, &rustup_prunes, &system_prunes)
+            } else {
+                None
+            };
             let target = entry.depth > 0 && (entry.file_name == "target" || vcs(&entry.file_name));
             // Counted only when the walk actually refused the subtree, so the
             // counter reports skips and nothing else. A `PassThrough` ancestor
@@ -817,18 +810,18 @@ fn discover_global_roots(
             } else {
                 false
             };
-            if system {
+            if pruned_kind == Some(PruneKind::System) {
                 system_count += 1;
-            } else if cargo {
+            } else if pruned_kind == Some(PruneKind::Cargo) {
                 cargo_count += 1;
-            } else if rustup {
+            } else if pruned_kind == Some(PruneKind::Rustup) {
                 rustup_count += 1;
             } else if target {
                 target_count += 1;
             } else if ignored {
                 ignore_count += 1;
             }
-            if system || cargo || rustup || target || ignored {
+            if pruned_kind.is_some() || target || ignored {
                 *pruned += 1;
                 batch_pruned += 1;
             }
@@ -1065,7 +1058,7 @@ fn discover_manifests_root(
         *visited = visited.saturating_add(1);
         if entry.file_type.is_dir() {
             // `directories_visited` counts directories only; `visited` keeps
-            // counting every entry (files included) as the traversal total (L6).
+            // counting every entry (files included) as the traversal total.
             *visited_dirs = visited_dirs.saturating_add(1);
         }
         batch_visited += 1;
@@ -1223,18 +1216,9 @@ mod tests {
         fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o700)).unwrap();
     }
 
-    /// Collect the walk entries `dua_core` actually produces for `roots`, using
-    /// the same `walk_roots` machinery production drives in
-    /// [`discover_manifests`](super::discover_manifests).
-    ///
-    /// A test that hand-builds a `dua_core::Entry` literal can only do so on a
-    /// platform where `Entry`'s fields are `std::fs` types. On macOS and Windows
-    /// `dua_core` exports its own `FileType`/`Metadata`, so a literal written
-    /// against `std::fs::FileType` compiles on Linux and fails on macOS — a
-    /// helper that is green on the lane that reviewed it and red on the lane
-    /// that runs it. Walking a real tree instead means the
-    /// entry under test is always the platform's own representation, produced by
-    /// the same code path production uses.
+    /// Collect real walk entries through the same `walk_roots` machinery used
+    /// by production, so fixtures always use the platform's `dua_core::Entry`
+    /// representation.
     fn walk_entries(roots: &[(usize, PathBuf)]) -> Vec<(usize, dua_core::Entry)> {
         let mut collected = Vec::new();
         let walk = dua_core::walk_roots(
@@ -1343,20 +1327,9 @@ mod tests {
         ));
     }
 
-    /// The `/usr/local` exception root is walked by the *production* walk.
-    ///
-    /// [`a_root_inside_a_global_prune_reopens_that_prune`] is the shape of
-    /// defect this commit describes: it asserts on `entry_is_system_pruned`
-    /// over entries collected by a walk whose descend callback is `|_, _|
-    /// true`, so it holds whether or not production ever consults the prune
-    /// list. This one drives [`discover_global_roots`] itself — the production
-    /// descend closure, the production prune counters, the production manifest
-    /// validation — over the macOS root/prune shape with a **non-empty**
-    /// `system_prunes`. No other test in this module passes a non-empty one.
-    ///
-    /// The tree sits under a temp root rather than the literal `/`, so the
-    /// premise is exercised identically on every lane: production compares
-    /// prefixes, never absolute spellings.
+    /// The production walk must apply the `/usr/local` exception with a
+    /// non-empty `system_prunes` list. A temp-root fixture exercises its prefix
+    /// comparison identically on every platform.
     #[test]
     fn global_walk_descends_into_a_root_that_reopens_a_system_prune() {
         let d = tempdir().unwrap();
@@ -1678,7 +1651,7 @@ mod tests {
     }
 
     /// Routine-scope discovery, as `scan --config` runs it: the mode that
-    /// consults `scan.ignore` against canonical walk paths (M2/H1).
+    /// consults `scan.ignore` against canonical walk paths.
     fn routine_manifests(
         roots: Vec<PathBuf>,
         ignore: &[String],
@@ -1701,7 +1674,7 @@ mod tests {
     #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn manifest_name_is_matched_case_insensitively_where_the_volume_is() {
-        // H2: on a case-insensitive volume a project may be stored as
+        // On a case-insensitive volume a project may be stored as
         // `cargo.toml`. Cargo opens it, so the tool must find it too.
         let d = tempdir().unwrap();
         let p = d.path().join("lowercase");
@@ -1721,8 +1694,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn non_utf8_directory_still_matches_a_broad_ignore_pattern() {
-        // L4: a non-UTF-8 name used to bypass every ignore glob, so `*` did not
-        // prune it and the walker descended into a directory the user excluded.
+        // A non-UTF-8 name must not bypass every ignore glob: `*` has to prune
+        // it so the walker does not descend into a directory the user excluded.
         use std::ffi::OsString;
         use std::os::unix::ffi::OsStringExt;
         let d = tempdir().unwrap();
@@ -1754,7 +1727,7 @@ mod tests {
 
     #[test]
     fn directories_visited_counts_directories_not_files() {
-        // L6: the counter claimed directories but tallied every entry.
+        // The counter claimed directories but tallied every entry.
         let d = tempdir().unwrap();
         let p = d.path().join("p");
         fs::create_dir_all(p.join("sub/deeper")).unwrap();
@@ -1772,7 +1745,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn symlinked_scan_root_is_refused_instead_of_scanning_nothing() {
-        // L7: `is_dir` follows symlinks, so a symlinked root used to produce a
+        // `is_dir` follows symlinks, so a symlinked root would produce a
         // successful *empty* scan.
         use std::os::unix::fs::symlink;
         let d = tempdir().unwrap();
@@ -1864,13 +1837,8 @@ mod tests {
         assert_eq!(ordinary.counters, qualified.counters);
         assert!(!qualified.top_level_entries.is_empty());
     }
-    /// The verification pass judges **each learned root on its own
-    /// traversal**. A root whose subtree was fully read is proven; a root with
-    /// an unreadable region is not — and the diagnostic must name the root
-    /// that failed, not its neighbour.
-    ///
-    /// A global verdict would pass a weaker assertion ("some root was
-    /// skipped") and fail this one: the readable root would be skipped too.
+    /// Coverage is per learned root: only the unreadable root is unproven,
+    /// and its diagnostic names that root.
     #[cfg(unix)]
     #[test]
     fn verification_pass_attributes_coverage_to_the_root_that_failed() {
@@ -1931,13 +1899,7 @@ mod tests {
         );
     }
 
-    /// The code the gate judges must be one a **real traversal**
-    /// produced, not a literal.
-    ///
-    /// The old shape asserted `full_cleanup_roots(1, Some(state())).is_err()`
-    /// — a literal `1` proving only that a non-zero code was refused. That
-    /// is why the defect survived: nothing in the corpus ever showed a real
-    /// traversal producing the code the gate saw.
+    /// The gate must judge a code produced by a real traversal, not a literal.
     #[cfg(unix)]
     #[test]
     fn a_real_traversal_produces_the_code_the_gate_judges() {
@@ -1975,7 +1937,7 @@ mod tests {
             &NoopObserver,
         )
         .unwrap();
-        let canonical = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let canonical = |path: &Path| traverse::canonical_or_raw(path);
         let state = crate::discovery_state::DiscoveryState {
             schema_version: crate::discovery_state::CURRENT_SCHEMA,
             last_full_at: Some(1),
@@ -2042,9 +2004,8 @@ mod tests {
     ///
     /// *Fails if:* a registry under `CARGO_HOME` is walked as a candidate
     /// workspace. The environment mutation runs in a child process:
-    /// `CARGO_HOME` is process-global, and the lock this test used to take
-    /// covered the writers only — another thread in this binary could read
-    /// it while it was being rewritten.
+    /// `CARGO_HOME` is process-global, and a lock over the writers only
+    /// leaves another thread free to read it while it is being rewritten.
     #[test]
     fn manifest_discovery_prunes_cargo_home_registry() {
         let out = crate::progress::test_env::run_in_child(
@@ -2119,10 +2080,11 @@ mod tests {
             let p = archive.join(name);
             fs::create_dir_all(p.join("target")).unwrap();
             fs::write(p.join("Cargo.toml"), "").unwrap();
+            // literal prefix; the walker itself compares canonical spellings.
         }
         // Global and routine scans walk canonical roots, so ignore patterns are
         // matched against canonical paths. `config::load` normalizes a pattern's
-        // literal prefix (M2/H1); the walker itself compares canonical spellings.
+        // literal prefix; the walker itself compares canonical spellings.
         let canonical = fs::canonicalize(d.path()).unwrap();
         let canonical_archive = canonical.join("archive");
         let found = routine_manifests(
@@ -2166,11 +2128,8 @@ mod tests {
     }
     #[test]
     fn filters_ignored_parent_keeps_exception_route() {
-        // The historical `/*` shape, asserted through the disposition states
-        // that replaced the old `ignored`/`exception_below` pair. The parent is
-        // not itself matched, so it is simply included; `old` is matched
-        // directly and refused; `keep` is the exception and everything under it
-        // is re-included.
+        // The parent is included, the directly ignored child is refused, and
+        // the exact `keep` exception re-includes its subtree.
         let f = Filters::new(
             &["/tmp/archive/*".into()],
             &[PathBuf::from("/tmp/archive/keep")],
@@ -2196,10 +2155,8 @@ mod tests {
 
     #[test]
     fn literal_ignored_ancestor_becomes_pass_through_and_not_inherited_by_siblings() {
-        // 's defect, at the level of the state model. A literal ignore rule
-        // does not textually match the children of the directory it names, so
-        // the ancestry of `/archive` has to carry the excluded state down to
-        // `other` while still letting the walk in to reach `keep`.
+        // A literal ignored ancestor excludes `other` by inheritance while
+        // permitting traversal through it to reach `keep`.
         let f = Filters::new(
             &["/tmp/archive".into()],
             &[
@@ -2271,10 +2228,8 @@ mod tests {
 
     #[test]
     fn literal_ignored_ancestor_does_not_readmit_ignored_siblings() {
-        // The mandatory premise negative. `ignore` names the ancestor with a
-        // literal path, so no pattern matches `other` on its own; only the
-        // exclusion inherited from `/archive` keeps it out. The previous
-        // implementation discovers 2 manifests here.
+        // Only inherited exclusion from the literal `/archive` rule keeps
+        // `other` out; no pattern matches it directly.
         let d = tempdir().unwrap();
         let root = fs::canonicalize(d.path()).unwrap();
         let archive = root.join("archive");
@@ -2298,10 +2253,8 @@ mod tests {
 
     #[test]
     fn pass_through_directory_manifest_itself_stays_excluded() {
-        // The file-accept path must test disposition too. `/archive` is
-        // `PassThrough` (entered only to reach `keep`); a manifest directly
-        // under it is a sibling of the exception, not the exception, and must
-        // not be discovered. Fails without the parent-disposition check.
+        // `/archive` is `PassThrough` only to reach `keep`; its direct manifest
+        // is a sibling of the exception and must remain excluded.
         let d = tempdir().unwrap();
         let root = fs::canonicalize(d.path()).unwrap();
         let archive = root.join("archive");
@@ -2319,10 +2272,8 @@ mod tests {
         );
     }
 
-    /// Explicit discovery with the platform `skip_metadata` bit returns the
-    /// same manifests and the same prune total as a walk that stats every
-    /// entry. The manifest check re-stats with `symlink_metadata`, so the
-    /// walker's metadata is not an input.
+    /// `skip_metadata` preserves manifests and prune counts because manifest
+    /// validation independently re-stats each path with `symlink_metadata`.
     #[test]
     fn explicit_walk_manifest_and_prune_counts_agree_across_metadata_modes() {
         let d = tempdir().unwrap();
@@ -2633,10 +2584,8 @@ mod tests {
 
     #[test]
     fn an_exact_unignore_does_not_reopen_an_internal_prune() {
-        // The internal prunes are decided before the user filters, so even a
-        // literal unignore aimed straight at a `target` or `.git` tree leaves it
-        // refused. This is the ordering that keeps unignore from becoming a way
-        // around VCS/target/symlink policy.
+        // Internal target/VCS/symlink prunes precede user filters; unignore
+        // cannot bypass them.
         let d = tempdir().unwrap();
         let root = fs::canonicalize(d.path()).unwrap();
         let archive = root.join("archive");
@@ -2694,10 +2643,8 @@ mod tests {
 
     #[test]
     fn a_broad_ignored_region_is_pruned_before_its_siblings_are_read() {
-        // 's cost requirement: refusing a sibling must be a refusal, not a
-        // cheap-looking check that still walks the subtree. Each sibling holds
-        // its own project, so a walk that entered them would both discover them
-        // and inflate the traversal total far past the refused-entry count.
+        // A refused sibling must not be traversed or discovered; each contains
+        // a project, so entering it would inflate the traversal count.
         const SIBLINGS: usize = 200;
         let d = tempdir().unwrap();
         let root = fs::canonicalize(d.path()).unwrap();

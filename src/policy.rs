@@ -2,7 +2,7 @@ use crate::{
     config::ScanConfig,
     domain::{DiscoveryFilters, EffectiveScanPolicy, ScanRequest, ScanScope},
     error::AppError,
-    traverse::path_is_symlink,
+    traverse::{canonical_or_raw, path_is_symlink},
 };
 use std::{
     fs,
@@ -82,15 +82,16 @@ pub fn routine_seed_candidates(home: &Path) -> Vec<PathBuf> {
 /// Provenance of a cleanup root candidate.
 ///
 /// Explicit roots are caller-selected (`scan.root`, `scan ROOT`,
-/// `cargo cleanme ROOT`) and authoritative: any defect is fatal. Automatic roots (seed hints and
-/// learned state) are search hints only: proven absence/non-directory omits
-/// them from the current invocation, while uncertainty blocks mutation.
+/// `cargo cleanme ROOT`) and authoritative: any defect is fatal. Automatic
+/// roots (seed hints and learned state) are search hints only: proven
+/// absence/non-directory omits them from the current invocation, while
+/// uncertainty blocks mutation.
 ///
 /// Operator roots are the roots the working directory contributes to the
-/// maintenance scope. The operator chose them by standing there, so
-/// the maintainability rule does not apply to them: that rule stops the tool
-/// from *choosing* a transient origin on its own, and `cargo cleanme ROOT`
-/// already permits the same subtree. Every other defect keeps the automatic root's
+/// maintenance scope. The operator chose them by standing there, so the
+/// maintainability rule does not apply: that rule stops the tool from
+/// *choosing* a transient origin on its own, and `cargo cleanme ROOT` already
+/// permits the same subtree. Every other defect keeps the automatic root's
 /// handling — a symlink blocks the scope, an absent or non-directory root is
 /// omitted — because a scope that quietly reduced itself is worse than one
 /// that stops.
@@ -389,7 +390,7 @@ fn classify_cleanup_roots_with_home(
 ///
 /// Any violation invalidates the boundary the proof was built on, so the
 /// caller must block rather than spawn. Returns the first invalidating path
-/// and its reason, if any.
+/// and its reason.
 pub fn recheck_admission_premise(
     admitted: &[PathBuf],
     omitted: &[AutomaticOmission],
@@ -552,9 +553,9 @@ impl FullCleanupVerdict {
 /// refuses cleanup. Every returned root is [`RootProvenance::Automatic`] so
 /// the shared admission path applies.
 ///
-/// A non-zero reconciliation code no longer refuses wholesale. The
-/// platform walk's incompleteness is not evidence that *every* learned root
-/// is unproven — it is evidence that the platform walk did not finish. The
+/// A non-zero reconciliation code does not refuse wholesale. The platform
+/// walk's incompleteness is not evidence that *every* learned root is
+/// unproven — it is evidence that the platform walk did not finish. The
 /// per-root verdict is `coverage`, the verification pass that re-walks each
 /// learned root as its own walk root; each root is then judged on its own
 /// traversal.
@@ -581,7 +582,7 @@ pub fn full_cleanup_roots(
     let mut proven = CleanupCandidates::new();
     let mut unproven = Vec::new();
     for learned in state.learned_roots {
-        let canonical = fs::canonicalize(&learned.path).unwrap_or_else(|_| learned.path.clone());
+        let canonical = canonical_or_raw(&learned.path);
         let verdict = if reconciliation_code == 0 {
             // The platform walk completed: it read every learned root's
             // subtree, so there is nothing left to measure.
@@ -809,22 +810,20 @@ fn canonical_dedup_roots(roots: Vec<PathBuf>) -> Vec<PathBuf> {
 /// A protected root is one the caller listed *in addition to* the ancestor that
 /// contains it, because it is that ancestor's exception (see
 /// [`compose_global_policy`]). Collapsing it would re-create the ambiguity the
-/// caller resolved, and the scan would double-count nothing while losing the
-/// exception.
+/// caller resolved, losing the exception.
 ///
 /// The collapse itself is [`crate::traverse::collapse_outermost_protecting`] —
 /// the one implementation the scan, display and cleanup surfaces share. What is
-/// specific to this surface is the *protection*: a protected root survives
-/// even when an ancestor contains it. The protection is compared by identity
-/// too, so it holds for a root whose spelling differs from its physical
-/// location.
+/// specific to this surface is the *protection*: a protected root survives even
+/// when an ancestor contains it. The protection is compared by identity too, so
+/// it holds for a root whose spelling differs from its physical location.
 fn canonical_dedup_roots_protecting(roots: Vec<PathBuf>, protected: &[PathBuf]) -> Vec<PathBuf> {
-    // Dedup and collapse on the best available identity for each root. A root
-    // that cannot be canonicalized previously kept its raw spelling, so it was
-    // neither deduped nor collapsed against a parent root and an overlapping
-    // subtree was scanned twice (L16). Each surviving root keeps its own
-    // spelling, so "scan root is unavailable" still names what the user asked
     // for.
+    // Dedup and collapse on the best available identity for each root. A root
+    // that cannot be canonicalized keeps its raw spelling, so it is neither
+    // deduped nor collapsed against a parent root and an overlapping subtree
+    // would be scanned twice. Each surviving root keeps its own spelling, so
+    // "scan root is unavailable" still names what the user asked for.
     let protected_identities: Vec<PathBuf> = protected
         .iter()
         .map(|root| {

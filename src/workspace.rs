@@ -31,20 +31,11 @@ pub trait CargoRunner: Sync {
 }
 
 /// Anchor a manifest path for use as Cargo's `--manifest-path`.
-///
-/// The child's working directory is set to the manifest's own parent, so a
-/// *relative* manifest path is resolved against the wrong directory: for a
-/// discovered `fixture/Cargo.toml`, Cargo is asked for
-/// `<root>/fixture/fixture/Cargo.toml`, which does not exist. The scan then
-/// degrades to zero resolved workspaces, still exits 0, and reports no groups.
-///
-/// This is a lexical absolutization against the process working directory, not
-/// a canonicalization: it does not resolve symlinks, so the path Cargo sees
-/// keeps the spelling the user gave and Cargo's own config discovery from the
-/// manifest's directory is unchanged. A relative path that cannot be anchored
-/// is passed through unchanged, and Cargo produces the error it always would.
+/// Makes it absolute against the process working directory, without canonicalizing or resolving
+/// symlinks. This avoids resolving a relative manifest against its own parent twice, preserves the
+/// user's spelling and Cargo config discovery, and passes an unanchorable relative path through.
 fn manifest_path_for_cargo(manifest: &Path) -> PathBuf {
-    absolute_or_raw(manifest)
+    traverse::absolute_or_raw(manifest)
 }
 
 /// Refresh one previously resolved root manifest directly through Cargo metadata.
@@ -156,22 +147,12 @@ pub fn capability_from_metadata(
     }
 }
 
-/// Selector capabilities are qualified against real Cargo behavior, not the
-/// cargo-cleanme crate MSRV. Unknown/future versions are deliberately false.
-///
-/// The qualification is by **exact release**: a Cargo release is claimed only
-/// where hosted real-Cargo evidence exists for *that* release, and a patch
+/// Selector support is qualified against exact Cargo releases; unknown or future releases are false.
 /// release of a claimed minor is a different release with no evidence of its
-/// own. The policy and its evidence lifecycle live in
-/// `release/selector-qualification.json`, and
+/// own. The qualification is gated; the
 /// `scripts/check-selector-qualification.py` is the gate that keeps this
-/// function and that file in exact agreement.
-///
-/// The consequence — which the operator is told about — is that a selector is
-/// refused on a Cargo the tool has no qualification for. The refusal is
-/// fail-closed and correct; what is *not* correct is stating it as a fact
-/// about the host's capabilities, which is why the refusal names the
-/// qualification rather than the host.
+/// function and that file in exact agreement. Unsupported selectors fail closed, and the refusal names the qualification, not
+/// an unverified fact about host capabilities.
 pub fn clean_capabilities_from_version(version: &str) -> CargoCleanCapabilities {
     let profile_selector = matches!(
         version,
@@ -220,40 +201,6 @@ fn canonical_or_absolute(path: &Path) -> Result<PathBuf, String> {
             path.display()
         ))
     }
-}
-
-/// The raw-path fallback: the path exactly as spelled.
-///
-/// A path that cannot be canonicalized still has to be comparable - two
-/// paths are matched for containment - and comparing the spelling is
-/// what these call sites already did. One definition, so the rule is
-/// stated once.
-pub(crate) fn canonical_or_raw(path: &Path) -> PathBuf {
-    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
-}
-
-/// The working-directory-joined fallback: an absolute spelling of the
-/// path.
-///
-/// A relative path is joined to the working directory; a path that is
-/// already absolute is left alone; an unreadable working directory
-/// leaves the path as spelled. This is a different answer from
-/// `canonical_or_raw`, and the difference is load-bearing, so the two
-/// helpers stay separate.
-pub(crate) fn absolute_or_raw(path: &Path) -> PathBuf {
-    if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .map(|cwd| cwd.join(path))
-            .unwrap_or_else(|_| path.to_path_buf())
-    }
-}
-
-/// Canonicalize `path`, falling back to the working-directory-joined
-/// spelling rather than the raw one.
-pub(crate) fn canonical_or_joined(path: &Path) -> PathBuf {
-    fs::canonicalize(path).unwrap_or_else(|_| absolute_or_raw(path))
 }
 
 /// Bounded causal excerpt from a failed Cargo invocation's stderr.
@@ -403,7 +350,7 @@ fn canonical_manifest_key(path: &Path) -> PathBuf {
     // relative one; the identity key it produced was the canonical path,
     // the absolute spelling, or the raw path - which is exactly what the
     // canonicalize-or-raw fallback yields in every one of those cases.
-    canonical_or_raw(path)
+    traverse::canonical_or_raw(path)
 }
 
 /// The workspace manifest Cargo names when a package claims a workspace that
@@ -440,24 +387,11 @@ fn named_workspace_manifest(reason: &str) -> Option<PathBuf> {
     None
 }
 
-/// Whether a refusal reason is Cargo's "this package believes it is in a
-/// workspace that does not claim it" refusal.
-///
-/// The detection is on Cargo's **structured** output — the `current:` manifest
-/// it examined and the `workspace:` manifest it believes the package belongs
-/// to — with the English sentence accepted as one spelling of the same
-/// condition.
-///
-/// Matching the sentence alone made the *guidance* depend on Cargo's prose:
-/// a Cargo that reworded the sentence, while still naming both manifests,
-/// silently stopped producing the hint that tells an operator what to do
-/// about the refusal. The hint is guidance, so the bias is towards tolerance:
-/// offering it for a refusal that is not this one costs a sentence, while
-/// withholding it costs the operator the whole explanation.
-///
-/// This is deliberately *not* [`believed_workspace_manifest`]: that one gates a
-/// safety decision (a refused manifest rides as a passenger of the workspace
-/// Cargo names), so it stays strict.
+/// Recognizes Cargo's nested-workspace refusal from structured `current:` and `workspace:`
+/// manifest paths, also accepting Cargo's English sentence. Matching the sentence alone made the *guidance* depend on Cargo's prose:
+/// a false-positive hint costs a sentence, while a false-negative withholds the explanation. Unlike
+/// [`believed_workspace_manifest`], a refused manifest rides as a passenger of the workspace Cargo names;
+/// that is a safety decision, so its classifier remains strict.
 pub(crate) fn refused_nested_workspace(reason: &str) -> bool {
     if reason.contains("believes it's in a workspace") {
         return true;
@@ -523,27 +457,12 @@ pub fn attribute_unknown(
     }
 }
 
-/// Resolve manifests to unique workspaces with caching.
-///
-/// Returns workspaces in deterministic order plus diagnostics. Cache key is the
-/// canonical workspace root manifest from locate-project.
-///
-/// Resolution runs in bulk phases. Path ancestry only schedules the first
-/// locate wave: a manifest is located immediately when no other discovered
-/// manifest's directory is a strict ancestor of its directory. Those locates
-/// run with bounded parallelism, one metadata runs per distinct located root,
-/// and a manifest a *successful* metadata result names is not located again.
-/// Everything else is located in a second wave, then metadata runs for any
-/// newly located root. A sequential emulation pass replays manifest order
-/// over the precomputed results. The emulation keeps the historical
-/// per-manifest semantics: a manifest already listed by earlier metadata is a
-/// dedup hit with no new metadata, a repeat trigger of a failed root
-/// re-accounts metadata like a fresh spawn, and diagnostics, coverage,
-/// workspace order, and the unresolved ledger stay those of sequential
-/// evaluation. A covered member that was never located does not increment
-/// `cargo_locate_calls`. Metadata stays one spawn per unique root; failed
-/// roots re-account without re-spawning. Membership is never inferred from
-/// path ancestry or hand-parsed TOML.
+/// Resolves manifests to unique workspaces with caching; returns deterministic workspaces and diagnostics.
+/// The cache key is Cargo's canonical root manifest. The first locate wave's work runs with bounded parallelism, one metadata runs per distinct located root,
+/// and successful metadata membership avoids another locate. A second wave handles remaining roots;
+/// results replay in manifest order, preserving coverage, diagnostics, order, and unresolved entries.
+/// Covered-but-unlocated members add no locate call; repeated failed roots re-account without respawn.
+/// Membership is never inferred from path ancestry or TOML.
 pub fn resolve_workspaces(
     manifests: &[PathBuf],
     runner: &dyn CargoRunner,
@@ -684,24 +603,10 @@ fn locate_one(manifest: &Path, runner: &dyn CargoRunner) -> LocateOutcome {
     }
 }
 
-/// The workspace that encloses `dir`, if any.
-///
-/// Cargo's own answer, obtained by running `cargo locate-project --workspace`
-/// *in* the directory: Cargo walks up from the child's working directory to
-/// the nearest manifest and reports the workspace that owns it. A directory
-/// with no manifest above it has no enclosing workspace, and Cargo says so by
-/// failing — which is a normal answer here, not an error.
-///
-/// The child gets the directory as its working directory and **no**
-/// `--manifest-path`. That option names a manifest to report on, not a place
-/// to search from, so it would answer for a manifest instead of for the
-/// operator's position.
-///
-/// A failure of any kind — a transport error, a Cargo refusal, an
-/// unparseable answer — yields "no enclosing workspace". The working
-/// directory remains a scope root on its own, so the worst case is that the
-/// enclosing workspace is not cleaned, never that something is cleaned
-/// without proof.
+/// Returns Cargo's enclosing workspace by running `locate-project --workspace` *in* the directory: Cargo walks up from the child's working directory to
+/// the nearest manifest. No manifest, transport/Cargo failure, or invalid output returns `None`;
+/// the caller can retain `dir` as its own scope root, so failure can only omit the enclosing
+/// workspace, never authorize cleanup without proof.
 pub fn enclosing_workspace_root(dir: &Path, runner: &dyn CargoRunner) -> Option<PathBuf> {
     let args: Vec<std::ffi::OsString> = ["locate-project", "--workspace"]
         .into_iter()
@@ -722,23 +627,10 @@ pub fn enclosing_workspace_root(dir: &Path, runner: &dyn CargoRunner) -> Option<
     Some(root)
 }
 
-/// The scope roots the working directory contributes to the maintenance scope.
-///
-/// Two roots: the workspace that encloses the working directory, when there
-/// is one, and the working directory itself.
-///
-/// The enclosing workspace is not optional. A member directory's manifest
-/// sits *above* the member, so a root at the member cannot discover it — and
-/// an operator standing in `workspace/crates/member/src` expects that
-/// workspace's output to be reclaimed, exactly as `cargo clean` would. The
-/// anchor already admits that workspace in both directions
-/// (`CleanupSelection::Ancestry`); this is the discovery half of the same
-/// rule.
-///
-/// The enclosing workspace always contains the working directory, so the two
-/// roots collapse to one when there is a workspace; the working directory is
-/// still named separately so the scope reads as the operator's position when
-/// there is not.
+/// Contributes the enclosing workspace, when present, and the working directory itself. A member
+/// root alone cannot discover its workspace manifest above it; retaining the enclosing root lets
+/// a member-positioned operator reach the workspace output. The workspace root covers the current
+/// directory; the explicit directory root preserves position when no workspace is found.
 pub fn working_directory_scope_roots(dir: &Path, runner: &dyn CargoRunner) -> Vec<PathBuf> {
     let mut roots = Vec::new();
     if let Some(workspace) = enclosing_workspace_root(dir, runner)
@@ -1549,39 +1441,19 @@ fn is_package_directory(dir: &Path) -> bool {
 /// Cargo's conventional source directories, relative to a package root.
 const SOURCE_DIR_NAMES: [&str; 4] = ["src", "tests", "benches", "examples"];
 
-/// True when `covering` lies inside a workspace's source tree.
-///
-/// The conventional source directories are where a crate's own files live. An
-/// output root *inside* one of them is that crate's source, not a build
-/// artifact: `cargo clean --target-dir <root>` removes the whole root, so
-/// `target-dir = "src/foo"` would delete the crate's `.rs` files.
-///
-/// [`is_conventional_source_dir`] is the name-based guard and only sees the
-/// covering root's own final component, so `src/foo` slips past it. This is
-/// the containment form of the same guard, and it fails safe - it can only
-/// ever *withhold* a cleanup, never authorize one.
-///
-/// The set of source directories is a parameter rather than something derived
-/// here: it does not depend on the covering root being tested, so a caller
-/// that tests several covering roots computes it once.
+/// Refuses a covering root inside conventional workspace source directories: Cargo clean would
+/// remove the source tree (for example, `target-dir = "src/foo"`). This containment guard catches
+/// nested paths the final-component name check misses, and only withholds cleanup. Source dirs are
+/// supplied for reuse across covering roots.
 pub(crate) fn inside_source_tree_dirs(covering: &Path, source_dirs: &[PathBuf]) -> bool {
     source_dirs.iter().any(|dir| contains(dir, covering))
 }
 
 /// True when `path` is exactly a resolved workspace's own output directory.
-///
-/// Cargo's metadata names the target directory a workspace owns, so a path
-/// that matches it is build output by construction rather than by
-/// inference. Both spellings are compared: the physical path is what the
-/// measurement walked, the logical path is what the operator wrote.
-///
-/// This is the exemption a nested independent workspace needs. Its own
-/// target directory can sit inside another workspace's source tree — under
-/// a `tests/` directory, say — and that overlap is incidental: the
-/// enclosing workspace's `cargo clean` cannot reach it, and the directory
-/// holds build output rather than sources. The two checks that name the
-/// *victim* package, the conventional-directory name and the on-disk
-/// containment check, still refuse such a root.
+/// Match both physical identity (the measured path) and logical spelling (the operator's path)
+/// against Cargo-declared target/build roots. This exempts an independent workspace's own target
+/// nested in another workspace's source tree; victim-package and on-disk checks still refuse
+/// roots that contain or enter actual package sources.
 pub(crate) fn is_workspace_output_path(path: &Path, workspaces: &[ResolvedWorkspace]) -> bool {
     workspaces.iter().any(|workspace| {
         [&workspace.output.target, &workspace.output.build]
@@ -1635,23 +1507,9 @@ pub(crate) fn source_tree_dirs(workspaces: &[ResolvedWorkspace]) -> Vec<PathBuf>
     dirs
 }
 
-/// True when a covering root is nested inside a package directory.
-///
-/// This is the mirror of the structural `contains` check: that one refuses an
-/// output root that *contains* a member's source tree, and this one refuses an
-/// output root that *lives inside* one. `cargo clean` removes whatever is under
-/// the root it is given, so a target directory pointed at another package's
-/// tree destroys that package's checked-in files.
-///
-/// The victim does not have to be a workspace the tool could resolve. Cargo
-/// refuses a nested package that is not a workspace member ("current package
-/// believes it's in a workspace when it's not"), so the package sitting inside
-/// the output root is exactly the one the resolved universe does *not* contain:
-/// the resolved-member check cannot see it, and the filesystem can.
-///
-/// The owning workspace's own root is the boundary. `<ws>/target` sits inside
-/// the owner's package directory, and that is the ordinary case; the walk stops
-/// there and never asks whether the workspace root is itself a package.
+/// This is the mirror of the structural `contains` check: that one refuses an output root that contains a member source tree; this refuses a root inside a package.
+/// Cargo clean removes its contents, including checked-in files. The package may be unresolved,
+/// so inspect on-disk ancestors too, stopping at the owner workspace root.
 pub(crate) fn nested_package_overlap(
     covering: &[PathBuf],
     workspace_root: &Path,
@@ -1821,24 +1679,11 @@ fn group_overlaps_uncertain(covering: &[PathBuf], uncertain_aliases: &[PathBuf])
 }
 
 /// Build physical-output groups from resolved workspaces.
-///
-/// Only existing non-symlink canonical roots participate. Symlink roots make
-/// their workspace uncertain. Equal/ancestor-descendant overlaps form connected
-/// groups. Classification:
-/// - Uncertain: symlink, unresolvable, or missing physical identity, or an
-///   output root that is (or contains) any resolved workspace's member source
-///   tree, or one that is nested inside a package directory, or one of Cargo's
-///   conventional source directories (`src`, `tests`, `benches`, `examples`).
-///   A package's own `target/` directory is the exception: it is that
-///   package's Cargo output, cleaned through the owning workspace.
-/// - Shared: multiple idle-capable workspaces own overlapping physical output
-///   that is still an artifact directory, or the group's covering overlaps an
-///   unrepresentable root's known aliases. A shared directory that contains a
-///   source tree is Uncertain, not Shared.
-/// - PrivateBounded: single owner, every covering root strictly below the
-///   workspace root, disjoint from every resolved member source root, and
-///   disjoint from every unrepresentable root's known aliases.
-/// - ExternalUnproven: single owner, output outside workspace root.
+/// Existing non-symlink canonical roots form connected groups by equality or ancestry. Symlink,
+/// unresolved, unidentified, and source-overlapping roots are Uncertain; a package's own `target/`
+/// is Cargo output. Shared groups overlap owners or known aliases of unrepresentable roots; source
+/// overlap is Uncertain. PrivateBounded needs one owner, roots strictly below the workspace, and
+/// disjointness from member sources and unknown-root aliases. ExternalUnproven is outside the root.
 struct Node {
     ws: usize,
     physical: PathBuf,
@@ -2450,21 +2295,9 @@ fn size_and_assemble_group_outcomes(
             });
             continue;
         }
-        // A covering root that holds a package directory is not a build
-        // artifact. `cargo clean` removes whatever is under the root it is
-        // given, so the package's checked-in sources would go with it, and the
-        // discovery cannot see the package: it does not descend into an
-        // output root, so the victim is exactly the package the resolved
-        // universe does not contain.
-        //
-        // Cargo's own `cargo package` staging area is not such a package: it
-        // is a copy Cargo made under the target directory, and Cargo removes
-        // it with the rest of that directory. The measurement tells the two
-        // apart, so a target directory that holds build output and a staging
-        // area stays eligible.
-        //
-        // The traversal that sized the root visited every entry under it, so
-        // this costs nothing extra.
+        // A root containing a package may contain checked-in files; discovery cannot see the package: it does not descend into an
+        // output root. Cargo staging is a copy owned by Cargo and removed with the target tree;
+        // measurement distinguishes it from source. The traversal already visited every entry.
         let package_dir = survivors.iter().find_map(|pos| {
             bytes_by_survivor
                 .get(pos)
@@ -2638,19 +2471,8 @@ pub fn analyze_groups(
     eligible
 }
 
-/// Physical groups a workspace's complete OutputSet can touch.
-///
-/// Every existing, provably-identified physical target/build root of one
-/// workspace maps to exactly one physical group. Equal or nested roots map to
-/// the same group and are therefore counted once. Missing roots (nothing for
-/// Cargo clean to remove) and unprovable roots (symlink or unresolvable
-/// identity, which `build_groups` excludes) are not affected groups.
-///
-/// `physical path → group index` for one group set.
-///
-/// Built once and shared. `build_cleanup_units` calls the mapper per workspace,
-/// and rebuilding the whole map each time made a Full scan quadratic in
-/// workspaces × groups before it did any work.
+/// Maps each workspace's existing, identified physical target/build roots to groups; equal or
+/// nested roots share one group. Missing roots and symlinked or unresolvable identities are excluded.
 fn physical_group_index(groups: &[RawGroup]) -> HashMap<&Path, usize> {
     let mut by_physical: HashMap<&Path, usize> = HashMap::new();
     for (gi, g) in groups.iter().enumerate() {
@@ -2865,18 +2687,9 @@ fn workspace_source_activity(
     }
 }
 
-/// The output roots that can exclude an entry under `member_roots`.
-///
-/// Every path the walk visits is at or under one of the member roots, so an
-/// output root can only ever match one when the two are prefix-related: the
-/// output root is at or under the member root, or the member root is at or
-/// under it. Every other output root in the universe matches nothing, and
-/// testing every visited entry against all of them is what made the walk
-/// quadratic in the number of workspaces.
-///
-/// The ancestor direction is kept on purpose: an output root above the member
-/// root prunes the whole walk, and dropping it would turn a quiet workspace
-/// into an active one.
+/// Filters output roots to those prefix-related to a member root, in either direction. Descendants
+/// can exclude entries; ancestors must remain because they prune the entire walk. Other outputs
+/// cannot match visited entries.
 fn outputs_relevant_to(member_roots: &[PathBuf], all_outputs: &[PathBuf]) -> Vec<PathBuf> {
     all_outputs
         .iter()
@@ -3422,18 +3235,9 @@ mod tests {
         m
     }
 
-    /// A filesystem root declared as the target directory is refused, not
-    /// sized.
-    ///
-    /// `cargo metadata` really can declare `/`:
-    /// `CARGO_TARGET_DIR=/ cargo metadata` reports
-    /// `"target_directory":"/"`. The guard that refuses it is the only thing
-    /// keeping `/` out of the group graph — without it the refusal degrades
-    /// to a *false* message ("contains a workspace source tree", which `/`
-    /// does not) while `/` becomes a real group member, and sizing one walks
-    /// the entire machine.
-    ///
-    /// *Fails if:* the guard is deleted or its message changes.
+    /// A filesystem root target must be refused before sizing: Cargo metadata can report `/`,
+    /// and admitting it to the group graph would size the entire machine. Refusal must not become
+    /// an unrelated source-overlap message.
     #[test]
     fn a_filesystem_root_target_directory_is_refused_and_never_sized() {
         struct RootTargetRunner {
@@ -4834,14 +4638,7 @@ mod tests {
         assert!(!diags.is_empty());
     }
 
-    /// The nested-workspace refusal is recognised from Cargo's *structured*
-    /// output, not from one English sentence.
-    ///
-    /// The sentence is accepted, because it is the spelling the host Cargo
-    /// uses today. But the guidance that follows a refusal must not depend on
-    /// Cargo's prose: a Cargo that reworded the sentence while still naming
-    /// both manifests used to silence the hint entirely, leaving an operator
-    /// with a refusal and no explanation of what to do about it.
+    /// Recognize nested-workspace refusals from structured manifest paths, not only Cargo's English sentence, so rewording does not suppress guidance.
     #[test]
     fn refused_nested_workspace_is_recognised_without_the_english_sentence() {
         // The sentence Cargo uses today.
@@ -4895,13 +4692,7 @@ mod tests {
 
     #[test]
     fn misconfigured_member_with_resolved_parent_still_blocks_but_attributes_as_passenger() {
-        // Cargo refuses `fuzz/Cargo.toml` and names the resolved parent `ws`.
-        // The refusal proves the child manifest owns no bytes.
-        // Keep it in the unresolved ledger for cleanup to classify.
-        // It is a report-only passenger of the resolved workspace.
-        // Retain the diagnostic so the misconfiguration stays visible.
-        //
-        // This test covers resolution/attribution, not cleanup's blocking gate.
+        // Keep Cargo's refused child in the unresolved ledger; its resolved parent makes it a visible, report-only passenger, not a cleanup blocker.
         struct BelievesRunner {
             parent_manifest: PathBuf,
             parent_root: PathBuf,
@@ -5068,13 +4859,8 @@ mod tests {
         );
     }
 
-    /// Every unproven failure class yields `MergeAll`.
-    ///
-    /// The key case pairs a believed-workspace reason with `Unproven`.
-    /// Classification follows stored capability, not diagnostic prose.
+    /// Every unproven class yields `MergeAll`, based on stored capability rather than diagnostic wording.
     /// Cleanup applies boundary and activity policy separately.
-    /// Each input uses the branch's recorded reason text.
-    /// Fails if classification depends on the message.
     #[test]
     fn attribute_unknown_merges_every_unproven_class() {
         let empty: &[ResolvedWorkspace] = &[];
@@ -5585,17 +5371,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn an_output_root_nested_inside_a_package_directory_is_never_private() {
-        // The mirror of the three tests above, and the shape that destroyed a
-        // package's checked-in files: `cargo clean` removes whatever is under
-        // the root it is given, so an output root that *lives inside* another
-        // package's tree takes that package's files with it.
-        //
-        // The victim does not have to be a workspace the tool could resolve.
-        // Cargo refuses a nested package that is not a workspace member
-        // ("current package believes it's in a workspace when it's not"), so
-        // the package sitting inside the output root is exactly the one the
-        // resolved universe does *not* contain — and the member-source check
-        // cannot see it. The filesystem can.
+        // A root nested inside an on-disk package can erase its checked-in files. That package may be unresolved and absent from the workspace member list, so filesystem inspection must catch the overlap.
         let d = tempfile::tempdir().unwrap();
         let base = std::fs::canonicalize(d.path()).unwrap();
         let ws_root = base.join("ws");
@@ -5784,14 +5560,7 @@ mod tests {
 
     #[test]
     fn an_output_root_holding_a_package_directory_is_not_private() {
-        // A package directory *inside* the output root is the shape the
-        // discovery cannot see: it does not descend into an output root, so
-        // the nested package is never resolved and never enters the universe.
-        // `cargo clean` removes whatever is under the root it is given, so the
-        // nested package's checked-in sources would go with it.
-        //
-        // The classification cannot see it either - it works from the resolved
-        // universe - so the measurement is where the shape has to be caught.
+        // Discovery and grouping cannot see an unresolved package inside an output root; measurement must refuse it because `cargo clean` would remove its sources too.
         let d = tempfile::tempdir().unwrap();
         let ws_root = std::fs::canonicalize(d.path()).unwrap().join("ws");
         std::fs::create_dir_all(ws_root.join("target/nested/src")).unwrap();
@@ -5858,14 +5627,7 @@ mod tests {
         );
     }
 
-    /// Cargo's own `cargo package` staging area does not cost the operator
-    /// the whole output root.
-    ///
-    /// `cargo package` stages the crate it is about to publish under
-    /// `<target-dir>/package/<name>-<version>/` and writes the manifest it
-    /// normalized beside the manifest it read. The staging tree is Cargo's
-    /// own output, and `cargo clean` removes it with the rest of the target
-    /// directory, so it holds no checked-in sources.
+    /// Cargo staging under `<target-dir>/package/<name>-<version>/` is output, not checked-in source, and is removed with the target tree.
     #[test]
     fn a_cargo_package_staging_area_does_not_disqualify_the_output_root() {
         let d = tempfile::tempdir().unwrap();
@@ -5937,16 +5699,7 @@ mod tests {
         );
     }
 
-    /// A nested workspace's own target directory is cleanable in the
-    /// enclosing scope.
-    ///
-    /// A crate that declares its own `[workspace]` table is an independent
-    /// workspace, and the target directory it names is its own Cargo output.
-    /// When that target directory happens to sit inside the enclosing
-    /// workspace's `tests/` directory, the enclosing scope used to refuse it
-    /// while a scoped run cleaned it — one directory, two verdicts. The
-    /// enclosing workspace's `cargo clean` cannot reach that directory, so
-    /// refusing it withheld reclaimable bytes for nothing.
+    /// An independent nested workspace's target remains its own Cargo output even inside the enclosing workspace's `tests/`; the enclosing `cargo clean` cannot reach it.
     #[test]
     fn a_nested_workspaces_own_target_directory_is_cleanable_in_the_enclosing_scope() {
         let d = tempfile::tempdir().unwrap();
@@ -6004,21 +5757,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn another_workspaces_source_tree_inside_a_covering_root_is_never_private() {
-        // The two tests above both use a *single* workspace, which is the only
-        // shape where `ws.members` is the complete set of relevant members. The
-        // gap was the neighbour: an outer workspace whose output directory is
-        // not literally named `target`, with a second real workspace whose
-        // sources live inside that output directory. `cargo clean` on the outer
-        // deleted the inner's Cargo.toml, Cargo.lock, and `src/` with exit 0 and
-        // no diagnostic, because the inner's *own* output was outside the
-        // covering root and so was refused -- which does not protect its source.
+        // A neighboring workspace's sources can lie inside a non-`target` output root while its own output lies outside; cleaning the outer root must still refuse.
         let d = tempfile::tempdir().unwrap();
-        // `workspace_with_output` canonicalizes every root, member and target,
-        // so `covering` holds canonical paths. On macOS the temporary directory
-        // sits under a symlinked prefix (`/var` -> `/private/var`), so a group
-        // built from `d.path()` was compared against a spelling production
-        // never produces and the case failed on the shape rather than on the
-        // invariant. Derive every path from the canonical root.
+        // Derive fixture paths from the canonical temp root; macOS may spell it `/var` or `/private/var`.
         let base = std::fs::canonicalize(d.path()).unwrap();
         let outer_root = base.join("outer");
         let outer_out = outer_root.join("out");
@@ -6069,7 +5810,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn another_workspaces_unrepresentable_root_blocks_a_private_claim() {
-        // H4: workspace B's target is a symlink into A's target. B contributes
+        // Workspace B's target is a symlink into A's target. B contributes
         // no node to the physical graph, so A's group must not claim to be
         // private while B is in the universe.
         use std::os::unix::fs::symlink;
@@ -6097,12 +5838,7 @@ mod tests {
 
     #[test]
     fn disjoint_groups_stay_private_despite_a_far_away_unrepresentable_root() {
-        // One unrepresentable root anywhere used to demote every disjoint
-        // group to `Shared`. Exclusivity is per group: groups disjoint from
-        // every known alias of the unrepresentable root keep their claim,
-        // while the overlapping shape above still blocks. This fails on the
-        // old global flag (both groups `Shared`) and passes on per-group
-        // overlap.
+        // Only groups overlapping an unrepresentable root's known aliases lose exclusivity; disjoint groups retain their private claim.
         let d = tempfile::tempdir().unwrap();
         let base = std::fs::canonicalize(d.path()).unwrap();
         let root_a = base.join("a");
@@ -6199,7 +5935,7 @@ mod tests {
 
     #[test]
     fn nested_build_inside_target_is_counted_once() {
-        // M3: with `build-dir` nested inside `target-dir` both physicals land in
+        // With `build-dir` nested inside `target-dir` both physicals land in
         // one group whose covering root is the parent, so the reported size is
         // the parent's size - never the sum of parent and child.
         let d = tempfile::tempdir().unwrap();
@@ -6219,7 +5955,7 @@ mod tests {
         for directory in [&build, &target, &ws_root] {
             // The workspace root's own mtime participates in the inactivity
             // verdict, so this must genuinely apply on every platform.
-            set_path_modified(directory, old).unwrap();
+            crate::traverse::set_path_modified(directory, old).unwrap();
         }
         let canonical_target = std::fs::canonicalize(&target).unwrap();
         let canonical_build = std::fs::canonicalize(&build).unwrap();
@@ -6457,94 +6193,6 @@ mod tests {
         }
     }
 
-    /// Set a path's modification time, for a file *or* a directory.
-    ///
-    /// `std::fs::File::open` cannot open a directory on Windows, so a plain
-    /// `set_modified` on a directory is a no-op there. `traverse::workspace_member_activity`
-    /// includes the member root directory in its recency verdict, so a
-    /// silently un-backdated workspace root would make every "this group is
-    /// inactive" fixture mean something different per platform. Windows needs a
-    /// handle opened with `FILE_FLAG_BACKUP_SEMANTICS` plus `SetFileTime`.
-    fn set_path_modified(path: &Path, when: SystemTime) -> io::Result<()> {
-        #[cfg(windows)]
-        {
-            use std::os::windows::ffi::OsStrExt;
-            use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
-            use windows_sys::Win32::Storage::FileSystem::{
-                CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE,
-                FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, SetFileTime,
-            };
-
-            // Windows file times count 100-nanosecond intervals since
-            // 1601-01-01, which is 11644473600 seconds after the Unix epoch.
-            const EPOCH_OFFSET_TICKS: u128 = 11_644_473_600 * 10_000_000;
-            // FILE_WRITE_ATTRIBUTES: the minimum right that permits setting a
-            // timestamp, and the one right a directory handle can be granted.
-            const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
-            let since_epoch = when.duration_since(SystemTime::UNIX_EPOCH).map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "timestamp predates the Unix epoch",
-                )
-            })?;
-            let ticks =
-                u64::try_from(since_epoch.as_nanos() / 100 + EPOCH_OFFSET_TICKS).map_err(|_| {
-                    io::Error::new(io::ErrorKind::InvalidInput, "timestamp out of range")
-                })?;
-            let filetime = FILETIME {
-                dwLowDateTime: (ticks & 0xFFFF_FFFF) as u32,
-                dwHighDateTime: (ticks >> 32) as u32,
-            };
-
-            let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
-            wide.push(0);
-            // SAFETY: `wide` is a NUL-terminated UTF-16 buffer that outlives
-            // the call, the security-attributes pointer is null as documented,
-            // and the returned handle is closed on every path below.
-            let handle = unsafe {
-                CreateFileW(
-                    wide.as_ptr(),
-                    FILE_WRITE_ATTRIBUTES,
-                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                    std::ptr::null(),
-                    OPEN_EXISTING,
-                    FILE_ATTRIBUTE_NORMAL | FILE_FLAG_BACKUP_SEMANTICS,
-                    std::ptr::null_mut(),
-                )
-            };
-            if handle == INVALID_HANDLE_VALUE || handle.is_null() {
-                return Err(io::Error::last_os_error());
-            }
-            // SAFETY: `handle` was opened above and is closed exactly once;
-            // `filetime` outlives the call.
-            let ok = unsafe {
-                SetFileTime(
-                    handle,
-                    std::ptr::null(),
-                    std::ptr::null(),
-                    &filetime as *const FILETIME,
-                )
-            };
-            // SAFETY: `handle` was successfully opened above.
-            unsafe { CloseHandle(handle) };
-            if ok == 0 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(())
-        }
-        #[cfg(not(windows))]
-        {
-            if std::fs::symlink_metadata(path)?.is_dir() {
-                std::fs::File::open(path)?.set_modified(when)
-            } else {
-                std::fs::OpenOptions::new()
-                    .write(true)
-                    .open(path)?
-                    .set_modified(when)
-            }
-        }
-    }
-
     fn backdate_tree(path: &Path, old: SystemTime) {
         let mut stack = vec![path.to_path_buf()];
         while let Some(current) = stack.pop() {
@@ -6563,19 +6211,13 @@ mod tests {
             if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&current) {
                 let _ = f.set_modified(old);
             } else {
-                let _ = set_path_modified(&current, old);
+                let _ = crate::traverse::set_path_modified(&current, old);
             }
         }
-        let _ = set_path_modified(path, old);
+        let _ = crate::traverse::set_path_modified(path, old);
     }
 
-    /// Inventory source activity and the proof walk agree on a stable tree.
-    ///
-    /// *Fails if:* the shared pool reports a different `Recent` / `Quiet` /
-    /// `Err`, or `Quiet`'s max timestamp moves. `Recent`'s timestamp is
-    /// scheduling-dependent and is not compared. Returning from the recent
-    /// case drops the walk before every root finishes; the call returning is
-    /// the join.
+    /// The pooled inventory matches proof activity on stable trees; early `Recent` return still joins workers. Only deterministic `Quiet` timestamps are compared.
     #[test]
     fn inventory_source_activity_agrees_with_the_proof_walk() {
         let old = SystemTime::now() - Duration::from_secs(48 * 3600);
@@ -6596,7 +6238,7 @@ mod tests {
         let recent_file = recent_root.join("src/new.rs");
         std::fs::write(&recent_file, "new").unwrap();
         backdate_tree(&recent_root, old);
-        set_path_modified(&recent_file, SystemTime::now()).unwrap();
+        crate::traverse::set_path_modified(&recent_file, SystemTime::now()).unwrap();
         assert_activity_pair(&recent_root, &[], start, cutoff, ActivityExpect::Recent);
 
         #[cfg(unix)]
@@ -6608,7 +6250,7 @@ mod tests {
             std::fs::write(linked_root.join("lib.rs"), "old").unwrap();
             let outside = linked.path().join("outside.rs");
             std::fs::write(&outside, "new").unwrap();
-            set_path_modified(&outside, SystemTime::now()).unwrap();
+            crate::traverse::set_path_modified(&outside, SystemTime::now()).unwrap();
             let link = linked_root.join("alias.rs");
             symlink(&outside, &link).unwrap();
             backdate_tree(&linked_root, old);
@@ -6640,7 +6282,7 @@ mod tests {
         let buried = nested_root.join("vendor/new.rs");
         std::fs::write(&buried, "new").unwrap();
         backdate_tree(&nested_root, old);
-        set_path_modified(&buried, SystemTime::now()).unwrap();
+        crate::traverse::set_path_modified(&buried, SystemTime::now()).unwrap();
         assert_activity_pair(&nested_root, &[], start, cutoff, ActivityExpect::Quiet);
 
         let missing = quiet.path().join("does-not-exist");
@@ -6884,11 +6526,7 @@ mod tests {
         assert!(counters.active_skipped > 0);
     }
 
-    /// `stats_line` prints `active_skipped` next to `groups_measured`, so the
-    /// counter has to count groups, not workspaces. One workspace owning two
-    /// output groups is one "active project" to a human and two skipped groups
-    /// to that ratio; the assertion above cannot tell the two apart because its
-    /// fixture has one workspace and one group, where both countings give 1.
+    /// `active_skipped` is compared with `groups_measured`, so count skipped groups, not owning workspaces.
     #[test]
     fn one_workspace_with_two_groups_counts_one_active_skip_per_group() {
         let d = tempfile::tempdir().unwrap();
@@ -7159,16 +6797,7 @@ mod tests {
         std::fs::write(src_dir.join("main.rs"), "fn main() {}\n").unwrap();
     }
 
-    /// A fixture that lives **under** the process working directory, plus its
-    /// forward relative spelling.
-    ///
-    /// The defect needs a *forward* relative spelling, which is what a user produces by running
-    /// `cd project && cargo-cleanme scan fixture`: the manifest is
-    /// `fixture/Cargo.toml` and the child's working directory is `fixture/`, so
-    /// the two compose to a path that does not exist.
-    ///
-    /// The fixture is created under the repo's gitignored `target/` so the tree
-    /// is not polluted, and is removed on drop.
+    /// Exercise a forward relative root under CWD (the manifest is `fixture/Cargo.toml`, and Cargo runs from `fixture/`) without polluting the tree.
     struct ForwardFixture {
         root: PathBuf,
         relative_root: PathBuf,
@@ -7203,14 +6832,9 @@ mod tests {
         }
     }
 
-    /// The premise of every locate-project call: the `--manifest-path` we hand
+    /// Assert each relative `--manifest-path` is anchored against Cargo's supplied CWD.
     /// Cargo must resolve against the working directory we hand it.
-    ///
-    /// This is the assertion. Before the fix, a discovered relative
-    /// manifest was passed through verbatim while `cwd` was the manifest's own
-    /// parent, so Cargo was asked for a path that cannot exist -- the scan
-    /// resolved zero workspaces, exited 0, and reported no groups. A recording
-    /// runner catches that at the argument level, without needing the network.
+    /// The recording runner catches the former silent zero-workspace result.
     #[test]
     fn the_composed_locate_arguments_resolve_against_the_supplied_working_directory() {
         struct RecordingRunner {
@@ -7273,12 +6897,7 @@ mod tests {
         }
     }
 
-    /// A relative root and its absolute spelling must agree.
-    ///
-    /// The relative spelling silently resolved zero Cargo workspaces,
-    /// reported no groups, and still exited 0. This uses the real Cargo, because
-    /// the defect was in the arguments the real Cargo receives; a stub that
-    /// ignores the manifest path would not have detected it.
+    /// Relative and absolute roots must resolve identically; use real Cargo because a stub ignoring `--manifest-path` would miss the former silent empty result.
     #[test]
     fn a_relative_root_resolves_the_same_workspaces_as_its_absolute_spelling() {
         // The version this toolchain can actually resolve, or the case cannot
@@ -7847,13 +7466,8 @@ mod tests {
     // The working directory joins the maintenance scope.
     // ---------------------------------------------------------------------------
 
-    /// The enclosing workspace is Cargo's own answer, asked in the
-    /// operator's directory.
-    ///
-    /// The child gets the directory as its working directory and **no**
-    /// `--manifest-path`: that option names a manifest to report on, not a place
-    /// to search from, so it would answer for a manifest instead of for the
-    /// operator's position.
+    /// Ask Cargo for the enclosing workspace from the operator's directory.
+    /// The directory is the child CWD and takes no `--manifest-path`, which selects a manifest instead of a search location.
     #[test]
     fn the_enclosing_workspace_is_asked_for_in_the_working_directory() {
         struct RecordingRunner {
@@ -7908,11 +7522,7 @@ mod tests {
         );
     }
 
-    /// Cargo refusing to name an enclosing workspace is a normal answer.
-    ///
-    /// The working directory remains a scope root on its own, so the worst case
-    /// is that the enclosing workspace is not cleaned — never that something is
-    /// cleaned without proof.
+    /// If Cargo finds no enclosing workspace, keep the working directory as its own scope root; no unproven cleanup is authorized.
     #[test]
     fn a_refused_enclosing_workspace_is_not_an_error() {
         struct RefusingRunner;
@@ -7963,11 +7573,7 @@ mod tests {
         );
     }
 
-    /// The working directory contributes its enclosing workspace *and*
-    /// itself.
-    ///
-    /// The enclosing workspace is not optional. A member directory's manifest sits
-    /// above the member, so a root at the member cannot discover it.
+    /// Include the enclosing workspace and CWD: a member root cannot discover its workspace manifest above it.
     #[test]
     fn the_working_directory_contributes_the_enclosing_workspace_and_itself() {
         struct FixedRunner {

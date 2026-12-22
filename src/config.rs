@@ -1,4 +1,4 @@
-use crate::error::AppError;
+use crate::{error::AppError, traverse::lossy_path_text};
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -177,11 +177,7 @@ pub fn load(path: &Path) -> Result<Config, AppError> {
     c.cleanup.policy.include = canonical_policy_patterns(&c.cleanup.policy.include);
     c.cleanup.policy.exclude = canonical_policy_patterns(&c.cleanup.policy.exclude);
     // The rewrite above manufactures pattern text that no longer exists in the
-    // file, so what was validated on the way in is not what is compiled on the
-    // way out. Validating the results is what stops a canonical spelling from
-    // turning a good pattern into an uncompilable one (or, worse, a different
-    // one). No authorization depends on this list: `ignore`/`include`/`exclude`
-    // filter discovery and policy, never ownership.
+    // Revalidate rewritten patterns; filters never authorize ownership.
     validate_globs(&c.scan.ignore, "scan.ignore")?;
     validate_globs(
         c.cleanup
@@ -206,35 +202,16 @@ enum PatternKind {
     Literal,
 }
 
-/// A canonical path spelled the way `globset` matches it.
-///
-/// Both sides of the comparison are `/`-spelled. Candidates are normalized by
-/// `globset`'s `Candidate::new` (`normalize_path`), and on Windows patterns get
-/// the same treatment at compile time: `backslash_escape` defaults to
-/// `!is_separator('\\')`, and with it off `parse_backslash` pushes a `/` for
-/// every `\` — "normalize all patterns to use / as a separator".
-///
-/// That is also why the splice used to be a no-op here. It was gated on a
-/// spelling that could not be escaped, and `\` — which every canonical Windows
-/// path contains, and which `escape_glob_literal` used to reject outright — was
-/// one of the rejected characters. The separator was never the problem; it was
-/// only the reason the rewrite could not run.
+/// Canonical patterns and candidates are both slash-normalized by `globset`.
+/// Windows `\` separators therefore become `/`; the separator does not prevent
+/// a literal prefix from being escaped and spliced.
 fn glob_spelling(path: &Path) -> String {
     let spelling = lossy_path_text(path);
     glob_spelling_with(&spelling, std::path::MAIN_SEPARATOR)
 }
 
-fn lossy_path_text(path: &Path) -> Cow<'_, str> {
-    path.to_string_lossy()
-}
-
-/// [`glob_spelling`] for a spelling whose separators are known.
-///
-/// The separator is a parameter rather than a `cfg!` so the Windows answer can
-/// be asserted on a Unix lane: `\` is the one character whose treatment differs
-/// by platform, and it is the character this whole defect turned on.
-/// `separator == '\\'` is the same test `globset` uses to tell that it is on
-/// Windows (`backslash_escape: !is_separator('\\')`).
+/// `separator` is explicit so Windows handling can be tested on Unix; it
+/// follows the same separator rule as `globset`.
 fn glob_spelling_with(canonical: &str, separator: char) -> String {
     let canonical = if separator == '\\' {
         dereference(canonical)
@@ -244,19 +221,8 @@ fn glob_spelling_with(canonical: &str, separator: char) -> String {
     canonical.replace(separator, "/")
 }
 
-/// Drop a Win32 verbatim prefix (`\\?\`), restoring the spelling a user writes.
-///
-/// `fs::canonicalize` hands back `\\?\C:\…` whenever the path it was given was
-/// already verbatim, and can hand it back for paths that were not. The prefix is
-/// a Win32 API artefact, not part of the path: a walked candidate is compared as
-/// `Path::display` spells it, and — decisively — the `?` in `\\?\` is a glob
-/// metacharacter, so a prefix left in place both reopens the split-at-`?`
-/// problem and produces a pattern that matches nothing. Leaving it out would
-/// repeat the original defect's failure direction on exactly the inputs that
-/// exhibit it.
-///
-/// A verbatim UNC path is the other form: `\\?\UNC\server\share` names the same
-/// thing as `\\server\share`, so it loses `?` and keeps its two separators.
+/// Strip the Win32 `\\?\` prefix because its `?` is glob syntax, not part
+/// of the path. A verbatim UNC path keeps its two separators.
 fn dereference(canonical: &str) -> Cow<'_, str> {
     if let Some(unc) = canonical.strip_prefix(r"\\?\UNC\") {
         return Cow::Owned(format!(r"\\{unc}"));
@@ -267,19 +233,8 @@ fn dereference(canonical: &str) -> Cow<'_, str> {
     }
 }
 
-/// Escape globset metacharacters in a literal path so it splices in as itself.
-///
-/// The input is expected to be `/`-spelled already ([`glob_spelling`]), which
-/// is what makes the `\` arm reachable at all: after that normalization a `\` is
-/// a character of a *file name*, never a separator. No Windows file name may
-/// contain one, so on that platform the arm is unreachable; where it is
-/// reachable (Unix) `\` is the escape character, so a literal one is doubled.
-///
-/// Returns `None` for a spelling that cannot be escaped, so the caller can leave
-/// the user's pattern alone rather than guess. `{` opens an alternation that no
-/// bracket form closes. `\` was in this set for exactly the reason
-/// `glob_spelling` now handles, which is why that arm moved rather than
-/// narrowing the reachable inputs.
+/// Escape metacharacters in an already slash-spelled literal path. A
+/// backslash is doubled only on Unix; `None` means leave the pattern alone.
 fn escape_glob_literal(path: &str) -> Option<String> {
     let mut out = String::with_capacity(path.len());
     for c in path.chars() {
@@ -301,53 +256,22 @@ fn escape_glob_literal(path: &str) -> Option<String> {
     Some(out)
 }
 
-/// Rewrite a pattern's glob-free prefix to its canonical spelling.
-///
-/// Only the leading literal run can be canonicalized, so the suffix is copied
-/// verbatim. The pattern is left untouched when the prefix is relative (it could
-/// not be resolved against anything meaningful), when it ends in an escape
-/// (the split would land inside an escape sequence), when it does not
-/// resolve — a pattern naming a path that does not exist still means exactly
-/// what it says: it matches nothing — or when the canonical spelling cannot be
-/// escaped and therefore cannot be spliced without changing the match.
-///
-/// A `Glob` prefix is spliced in [`glob_spelling`]-normalized and escaped, so
-/// the rewrite is no longer a no-op on any platform. A `Literal` one is spliced
-/// in the filesystem's own spelling, because it is compared as a path rather
-/// than compiled.
-/// Whether a prefix ending in `\` is a dangling escape rather than a separator.
-///
-/// `\` is the escape character only where it is not a path separator —
-/// `backslash_escape` defaults to `!is_separator('\\')`, the same rule
-/// [`glob_spelling`] is built on. Where it *is* a separator, a prefix ending in
-/// one is the ordinary structural trailing separator of `…/x/*`, and refusing it
-/// would refuse every Windows pattern: `C:\dev\proj\*` has a prefix that ends in
-/// `\`, so the check used to decline the whole rewrite on that platform. That was
-/// the third Unix assumption to surface, and the hosted Windows lane found it the
-/// same way it found the other two.
+/// Canonicalize only the leading literal prefix; preserve the glob suffix.
+/// Leave relative, unresolved, dangling-escape, or unescapable prefixes
+/// unchanged. Normalize and escape glob prefixes; keep filesystem spelling
+/// for literal paths. A trailing `\` is an escape only off Windows.
 fn dangling_trailing_escape(prefix: &str, backslash_escapes: bool) -> bool {
     backslash_escapes && prefix.ends_with('\\')
 }
 
-/// A bare Windows drive root (`C:` left after trimming `C:\`).
-///
-/// `Path::is_absolute("C:")` is false: drive-relative, not rooted. For pattern
-/// canonicalization the trimmed spelling still names an absolute root, so it
-/// is treated as one here. The root is already canonical (canonicalize would
-/// only add a verbatim prefix glob cannot express), so callers return the
-/// pattern unchanged rather than rewriting it.
+/// After trimming `C:\\`, Windows `C:` is still an absolute drive root
+/// although `Path::is_absolute` says drive-relative; it is already canonical.
 fn is_windows_drive_root(bare: &str) -> bool {
     bare.len() == 2 && bare.as_bytes()[1] == b':' && bare.as_bytes()[0].is_ascii_alphabetic()
 }
 
-/// Rewrite a cleanup policy glob's literal prefix to its canonical spelling.
-///
-/// The patterns are matched against canonicalized workspace roots, so a
-/// pattern spelled the way the user's own shell shows it (`/tmp/...` where
-/// `/tmp` is a symlink) matches nothing. The config file's own patterns are
-/// rewritten when the config is loaded; a pattern that arrives on the command
-/// line needs the same rewrite, or an `--exclude` spelled through a symlink
-/// protects nothing and the tree it named is cleaned anyway.
+/// Cleanup policy globs match canonical workspace roots; rewrite command-line
+/// patterns too or symlink-spelled exclusions protect nothing.
 pub fn canonical_policy_patterns(patterns: &[String]) -> Vec<String> {
     patterns
         .iter()
@@ -381,21 +305,15 @@ fn canonical_pattern_prefix(pattern: &str, kind: PatternKind) -> String {
             if native == bare {
                 pattern.to_owned()
             } else {
-                // The canonical spelling is a real directory name, not a
-                // pattern. Splicing it raw lets *its* glob characters rewrite
-                // what the user's own pattern matches: a directory named
-                // `real[abc]` becomes a character class that stops matching the
-                // tree the user named and matches two they never wrote down.
+                // Escape canonical directory metacharacters or they change the
+                // user's glob match.
                 match kind {
                     // A literal path is compared as a `PathBuf`, not compiled,
                     // so escaping it would corrupt the path it names — and its
                     // separators are whatever the filesystem calls them.
                     PatternKind::Literal => format!("{native}{separators}{tail}"),
-                    // `/`-spelled first, then escaped. Both halves are
-                    // load-bearing: the spelling is what a candidate on any
-                    // platform is compared against, and the escaping is what
-                    // stops the directory's own `real[abc]` from being read as
-                    // a character class.
+                    // Normalize separators and escape metacharacters before
+                    // splicing a glob prefix.
                     PatternKind::Glob => match escape_glob_literal(&glob_spelling(&canonical)) {
                         Some(literal) => format!("{literal}{separators}{tail}"),
                         None => pattern.to_owned(),
@@ -440,18 +358,8 @@ fn require_absolute(p: &Path, field: &str) -> Result<(), AppError> {
         Ok(())
     }
 }
-/// Name the step that failed without changing the error's kind.
-///
-/// Every branch in `create_initial` decides what to do next by inspecting
-/// `e.kind()` — `AlreadyExists` means a concurrent writer won and is success,
-/// everything else is a failure. Wrapping an error to add context must
-/// therefore preserve its kind exactly, or the race handling below silently
-/// stops recognising its own benign outcome.
-///
-/// It is also the only way a diagnostic can say *which* call failed. A bare
-/// `AppError::Io` reports the kind and the OS message but not the step, and on
-/// Windows two different calls can report the same kind.
-/// Monotonic counter making each staging name unique within this process.
+/// Preserve the original error kind for race handling and include the
+/// failed step in diagnostics.
 static STAGING_NONCE: AtomicU64 = AtomicU64::new(0);
 
 fn step_error(step: &str, e: std::io::Error) -> std::io::Error {
@@ -479,18 +387,8 @@ fn create_initial(path: &Path) -> Result<(), AppError> {
         .file_name()
         .map(|s| s.to_os_string())
         .unwrap_or_else(|| std::ffi::OsString::from("config.toml"));
-    // The staging name must be unique among everything that can be creating a
-    // config at the same time, or "lost the race" becomes a routine event
-    // dressed up as an error. The pid separates *processes*, so threads within
-    // one process were the only remaining collision -- and they collided on
-    // every concurrent first use, because they all started at the same
-    // `attempt`. A process-wide nonce removes that collision instead of
-    // teaching the code to recognise a lost one.
-    //
-    // The `attempt` suffix stays as a second line for the case the nonce cannot
-    // cover: a stale `.tmp.` file left by a crashed process whose pid the OS
-    // later reuses. That one really is a name collision, and `AlreadyExists` is
-    // the authoritative answer to it.
+    // The process nonce separates concurrent threads; the attempt suffix
+    // handles stale names if the OS reuses a crashed process's PID.
     for attempt in 0..100 {
         let nonce = STAGING_NONCE.fetch_add(1, Ordering::Relaxed);
         let mut temp_name = file_name.clone();
@@ -502,21 +400,10 @@ fn create_initial(path: &Path) -> Result<(), AppError> {
             .open(&temp);
         let mut f = match created {
             Ok(f) => f,
-            // Only a stale name from a previous process can land here now, and
-            // `AlreadyExists` is the authoritative answer to that.
-            //
-            // It is deliberately NOT decided by probing `temp.exists()`. That
-            // probe was tried and is wrong on both platforms: the winner of the
-            // publication can unlink its staging file before a loser inspects
-            // the path, so the name reads free and the real `AlreadyExists`
-            // escapes as an error -- observed failing Linux, macOS, and the 1.89
-            // lane -- and a Windows `PermissionDenied` leaks through the same
-            // gap. A syscall answers whether the name was taken *then*; a probe
-            // answers whether it is taken *now*. Where they disagree, the kind.
-            //
             // A genuine permissions problem still hard-fails: with the nonce,
-            // nothing else is competing for this name, so `PermissionDenied`
-            // means exactly what it says.
+            // Trust the syscall result: probing `temp.exists()` races with
+            // winner cleanup. Only `AlreadyExists` means a lost race; other
+            // errors, including permission failures, remain fatal.
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(AppError::Io(step_error("creating a staging file", e))),
         };
@@ -530,25 +417,12 @@ fn create_initial(path: &Path) -> Result<(), AppError> {
             // concurrent winner. Both names are siblings on the same volume.
             match fs::hard_link(&temp, path) {
                 Ok(()) => {}
-                // Some filesystems have no hard links at all: FAT32 and exFAT,
-                // several CIFS mounts, and WSL's `/mnt/c` drvfs. There
-                // `link(2)` reports "unsupported" *after* the staging file is
-                // written, which used to make every single command fail at
-                // startup, because `config::load_or_create` is on every path.
-                //
-                // The fallback keeps the property the design cannot give up —
-                // never overwriting a concurrent winner — by creating the
-                // destination with `create_new`, which is equally exclusive.
-                // What it gives up is crash-atomicity of the *contents*: a
-                // crash mid-write leaves a truncated file, which `load` refuses
-                // rather than silently reading as defaults. That is the right
-                // trade against not running at all.
+                // When hard links are unsupported, publish with exclusive
+                // `create_new`. A crash may leave truncated contents, which
+                // loading rejects rather than treating as defaults.
                 Err(e) if e.kind() == std::io::ErrorKind::Unsupported => {
-                    // A successful `create_new` means this process owns the
-                    // destination and no racer can have created it, so a later
-                    // failure removes its own partial file — otherwise the
-                    // lost-race check below would read our truncated write as a
-                    // winner's complete config and call it success.
+                    // On write failure remove only this process's partial
+                    // destination, so it cannot be mistaken for a winner.
                     let mut published = fs::OpenOptions::new()
                         .write(true)
                         .create_new(true)
@@ -577,21 +451,9 @@ fn create_initial(path: &Path) -> Result<(), AppError> {
         })();
         if let Err(e) = write_result {
             let _ = fs::remove_file(&temp);
-            // "A racer already published a complete config" is success, not
-            // failure, and every caller reaching this point wants to carry on
-            // with that file.
-            //
-            // Here the *filesystem* is the discriminator, because unlike the
-            // staging name the destination is never unlinked: once published it
-            // stays, so `path.is_file()` is a stable answer rather than a race
-            // against a winner cleaning up. It is also the only file that can
-            // exist at this path, because this is the code that publishes it,
-            // and it is only ever published by hard-linking a fully written and
-            // synced staging file -- so a regular file here is a complete
-            // template, never a partial one. That makes the check independent
-            // of which error the platform chose for the lost race: POSIX
-            // reports `AlreadyExists`, and Windows can report
-            // `PermissionDenied` for the same contention.
+            // A regular destination is complete: publication links a synced
+            // staging file atomically. This filesystem check is stable and
+            // independent of platform-specific lost-race error kinds.
             if path.is_file() {
                 return Ok(());
             }
@@ -620,23 +482,8 @@ pub fn show(config: &Config) -> Result<String, AppError> {
 mod tests {
     use super::*;
 
-    /// A TOML array element holding exactly one string value.
-    ///
-    /// The fixtures below are built from `Path::display()`, which on Windows
-    /// contains backslashes — and inside a basic TOML string a backslash is an
-    /// escape introducer, so `C:\Users\RUNNER~1\...\real[abc]` does not parse:
-    /// `\U` is a valid escape for a 8-digit unicode escape and the rest is
-    /// not, so the *fixture* failed before the subject could be consulted.
-    /// Handing the value to the `toml` crate lets it choose the representation
-    /// that encodes it legally, which is the approach `tests/cli_contract.rs`
-    /// already uses for the same reason. The path text itself, brackets
-    /// included, is unchanged — the bracket must survive into the parsed
-    /// string, because it is what the canonical rewrite has to escape.
-    ///
-    /// Not platform-gated: the Windows lane writes a `\`-spelled pattern into
-    /// TOML for exactly this reason, so this is no longer a Unix-only helper.
-    /// A helper that is still single-platform is a liability; this one has a
-    /// caller on each side of the fence.
+    /// Serialize paths through `toml` so Windows backslashes and glob
+    /// brackets remain valid literal string content.
     fn toml_string(value: &str) -> String {
         toml::Value::String(value.to_owned()).to_string()
     }
@@ -644,9 +491,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn patterns_are_canonicalized_so_exclusions_actually_apply() {
-        // H1/M2/L22: patterns are matched against canonicalized paths, so a
-        // pattern spelled the way the shell shows the path matched nothing - an
-        // exclusion that silently excluded nothing.
+        // Patterns are matched against canonicalized paths, so a pattern
+        // spelled the way the shell shows the path matches nothing - an
+        // exclusion that silently excludes nothing.
         use std::os::unix::fs::symlink;
         let d = tempfile::tempdir().unwrap();
         let real = d.path().join("real");
@@ -717,25 +564,14 @@ mod tests {
         );
     }
 
-    // Unix-only, and the gate is the subject rather than the fixture. The
-    // premise is a canonical spelling that (a) differs from what the user
-    // wrote, which needs a second name for one directory, and (b) can be
-    // spliced, which `escape_glob_literal` defines as "carries no `\`". Every
-    // canonical path on Windows carries backslashes, so the glob rewrite is a
-    // no-op on that platform and there is nothing here for it to get wrong.
-    // The earlier `#[cfg(not(unix))]` branch sidestepped this by naming the
-    // bracketed directory directly, which voided the premise: the bracket was
-    // then in the *user's* pattern, the rewrite never ran, and the test could
-    // only ever have failed. Reporting that honestly is the point.
+    // Unix-only: this requires a changed canonical spelling; Windows is
+    // covered by its platform-specific end-to-end test.
     #[cfg(unix)]
     #[test]
     fn a_canonical_spelling_cannot_inject_glob_characters() {
         use std::os::unix::fs::symlink;
-        // The rewrite validated the *user's* pattern and then spliced in text
-        // that had never been validated. A directory named `real[abc]`, reached
-        // through a symlink, turned `link/*` into a character class: the tree
-        // the user named stopped matching, and two trees they never named
-        // started being pruned.
+        // The canonical prefix must be escaped and revalidated so directory
+        // metacharacters cannot change the user-named match.
         let d = tempfile::tempdir().unwrap();
         // Production canonicalizes a pattern's prefix before splicing it, so
         // the candidate it is matched against is always the *canonical*
@@ -1145,7 +981,7 @@ mod tests {
     }
     #[test]
     fn recency_seconds_of_zero_is_rejected() {
-        // H5: 0 silently disabled the inactivity guard. The default is 300, so an
+        // 0 silently disables the inactivity guard. The default is 300, so an
         // explicit 0 is always a mistake and must be reported as one.
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("config.toml");
@@ -1159,8 +995,8 @@ mod tests {
 
     #[test]
     fn out_of_range_retention_reports_a_range_not_a_parse_error() {
-        // L23: a value beyond the field's integer width used to surface as a TOML
-        // parse error ("invalid type: integer, expected u16").
+        // A value beyond the field's integer width surfaces as a TOML parse
+        // error ("invalid type: integer, expected u16").
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("config.toml");
         fs::write(&p, "[scan]\nlearned_root_retention_days = 99999\n").unwrap();
@@ -1175,8 +1011,8 @@ mod tests {
 
     #[test]
     fn invalid_scan_ignore_glob_is_reported_at_load() {
-        // M6: an invalid `scan.ignore` glob used to be silently ignored and only
-        // fail later (or never).
+        // An invalid `scan.ignore` glob must be reported, not silently
+        // ignored until it fails later (or never).
         //
         // The pattern must be absolute on *this* platform, otherwise the
         // absolute-path check fires first and the test would pass/fail for a
@@ -1340,9 +1176,7 @@ mod tests {
     /// syscall returns, on the real thread, with no seam in production code.
     ///
     /// The filter is per-thread and cannot be removed once installed, so this
-    /// must be called on a thread that is about to exit. Installed on a
-    /// long-lived libtest worker it would silently change every test that
-    /// follows it on that thread.
+    /// must run on a thread that is about to exit.
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     mod hard_link_trap {
         // Declared here rather than taken from a crate: `cargo-cleanme` has no

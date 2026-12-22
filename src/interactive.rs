@@ -1,34 +1,16 @@
 //! Interactive workspace selection for `cargo cleanme -i`.
 //!
-//! # What this is, and what it is not
-//!
 //! This module is a **selection surface**. It resolves the cleanup units the
-//! engine would consider, lets the operator choose among them, and returns the
-//! chosen workspace roots as [`crate::cleanup::CleanupSelection::Roots`]. It
-//! never deletes anything and it never becomes a second deletion path: the
-//! bytes it can release are removed by exactly the same `cargo clean` spawns,
-//! under exactly the same final proof, as a non-interactive run.
-//!
+//! engine would consider and returns chosen workspace roots. It never deletes
+//! anything; cleanup uses the ordinary `cargo clean` path and final proof.
 //! That is why the selection is expressed as a filter over *already proven*
-//! units rather than as a way to point the engine at new ones. Nothing here can
-//! add a candidate, reclassify one, or unblock a scope.
+//! candidates: it cannot add candidates, reclassify them, or unblock a scope.
 //!
-//! # Shape
-//!
-//! [`Session`] is a pure state machine: it owns mode, cursor, filter, and
-//! selection, and it renders itself to a `Vec<String>` with no terminal in
-//! scope. Everything that touches a real terminal lives behind [`Terminal`], so
-//! the whole of the operator-facing behaviour is testable against a fake, and
-//! the failure that actually matters — a session that exits without restoring
-//! the terminal — is testable too.
-//!
-//! # Rendering is inline
-//!
-//! No alternate screen. The list repaints in place below the shell prompt's
-//! position, and the region is erased on exit. Raw mode and alternate-screen
-//! rendering stay off for *progress*, where they strand the operator's
-//! scrollback and make a crash unrecoverable; this does not forbid a transient
-//! selection list, which redraws in place and leaves nothing behind.
+//! `Session` is a pure state machine that renders lines. [`Terminal`] owns real
+//! terminal I/O, making lifecycle behavior testable with a fake. The list
+//! repaints in place below the prompt and is erased on exit; it uses no
+//! alternate screen. Progress output must not use raw mode or an alternate
+//! screen, which can strand scrollback or make a crash unrecoverable.
 
 use std::ffi::OsStr;
 use std::fmt::Write as _;
@@ -250,14 +232,9 @@ const ANSI_YELLOW: &str = "\u{1b}[33m";
 #[derive(Clone, Debug)]
 pub struct Session {
     candidates: Vec<CleanupCandidate>,
-    /// The display name of each candidate, parallel to `candidates`.
-    ///
-    /// A row that showed the whole absolute path spent most of its width on a
-    /// prefix every row shares, and pushed the part that tells one workspace
-    /// apart from another to the far end of the line.
+    /// Display names parallel to `candidates`.
     labels: Vec<String>,
-    /// One flag per candidate, parallel to `candidates`. Never resized, so a
-    /// filter can never renumber an existing check.
+    /// Check flags parallel to `candidates`; filtering never renumbers them.
     checked: Vec<bool>,
     /// Candidate indices surviving the current filter, in candidate order.
     visible: Vec<usize>,
@@ -267,24 +244,21 @@ pub struct Session {
     scroll: usize,
     mode: Mode,
     filter: String,
-    /// NOR `Esc` arms an exit; the second `Esc` takes it. One `Esc` must never
-    /// destroy a session the operator may still be reading.
+    /// In NOR, `Esc` arms exit; a second `Esc` quits.
     exit_armed: bool,
     width: usize,
     height: usize,
-    /// Whether the frame carries ANSI styling.
-    ///
-    /// The driver decides this from the environment. A session that read the
-    /// environment itself would stop being a pure function of its own state.
+    /// ANSI styling, chosen by the driver to keep the session pure.
     color: bool,
 }
 
 impl Session {
-    /// Build a session over the resolved candidates.
+    /// Build a session with all candidates initially unchecked.
     ///
-    /// Nothing is checked initially. "All" is one keystroke away; pre-checking
-    /// everything would make `Enter` destructive by default, and a selection
-    /// UI whose default is "delete all of it" is a trap wearing a checkbox.
+    /// Nothing is checked initially: "All" is one keystroke away, and
+    /// pre-checking everything would make `Enter` destructive by default — a
+    /// selection UI whose default is "delete all of it" is a trap wearing a
+    /// checkbox.
     pub fn new(candidates: Vec<CleanupCandidate>) -> Self {
         let checked = vec![false; candidates.len()];
         let visible = (0..candidates.len()).collect();
@@ -305,10 +279,7 @@ impl Session {
         }
     }
 
-    /// Turn the ANSI styling on or off.
-    ///
-    /// The driver decides, from the environment: a session that read the
-    /// environment itself would stop being a pure function of its own state.
+    /// Set ANSI styling.
     pub fn with_color(mut self, color: bool) -> Self {
         self.color = color;
         self
@@ -320,18 +291,9 @@ impl Session {
         self
     }
 
-    /// Adopt new geometry on a live session, keeping mode, filter, and cursor.
-    ///
-    /// The driver re-measures before every frame so that a terminal resize
-    /// mid-session re-lays-out instead of painting over itself or leaving rows
-    /// stranded below the new bottom edge.
+    /// Adopt current terminal geometry, preserving state and reclamping layout.
     pub fn set_size(&mut self, width: u16, height: u16) {
-        // The frame adopts the terminal's geometry *exactly*. A clamp that
-        // rounded the terminal's width up painted a frame wider than the
-        // terminal it was painted on: every line wrapped, the frame occupied
-        // more rows than it claimed, and the erase that removes the frame
-        // counts its lines rather than the rows it occupies — so the residue
-        // was left standing above the operator's prompt.
+        // Keep width exact: a wider frame wraps and breaks row-count erasure.
         self.width = (width as usize).max(MIN_FRAME_WIDTH);
         self.height = (height as usize).max(1);
         let max = self.rows().saturating_sub(1);
@@ -346,11 +308,7 @@ impl Session {
         self.candidates.len()
     }
 
-    /// How many candidates survive the current filter.
-    ///
-    /// The filter matches the **full path**, even though a row is *named* by
-    /// the shortest suffix that identifies it. This is the count that says
-    /// whether the filter found what it was looking for.
+    /// Visible candidates; filtering matches full paths, not display labels.
     pub fn visible_count(&self) -> usize {
         self.visible.len()
     }
@@ -398,12 +356,9 @@ impl Session {
         self.visible.len() + 1
     }
 
-    /// How many candidate rows the page shows at once.
+    /// Candidate rows per page, bounded by both `PAGE_ROWS` and terminal height.
     ///
-    /// The page is **bounded**: it does not grow with the candidate count, and
-    /// it never outgrows the terminal. A scope with three units and a scope
-    /// with three hundred paint the same shape, and a long list is a list the
-    /// operator pages through rather than a screenful they have to scroll.
+    ///
     fn list_rows(&self) -> usize {
         let available = self.plan().list;
         let wanted = self.visible.len().max(MIN_LIST_ROWS);
@@ -415,10 +370,7 @@ impl Session {
         Plan::for_size(self.height)
     }
 
-    /// Apply one key.
-    ///
-    /// `Esc` from INS returns to NOR and *keeps* the filter, so an operator
-    /// who overshoots can get back to navigating without retyping their query.
+    /// Apply a key; `Esc` leaves INS but preserves the filter.
     pub fn on_key(&mut self, key: Key) -> Outcome {
         // Ctrl-C is the only key that quits from inside INS: `q` there is a
         // letter in a text field, not a command.
@@ -501,19 +453,13 @@ impl Session {
         self.set_cursor(next as usize);
     }
 
-    /// Move the cursor by one page of visible rows.
-    ///
-    /// A list that fills the screen can only be walked one row at a time, so a
-    /// scope with hundreds of units costs hundreds of keypresses to cross.
+    /// Move by one page of visible rows.
     fn move_page(&mut self, direction: isize) {
         let page = self.list_rows() as isize;
         self.move_cursor(direction * page);
     }
 
-    /// Move the cursor to the first candidate.
-    ///
-    /// The all-toggle is not a candidate, so `Home` lands on the first real
-    /// unit; the all-toggle stays one `Up` away.
+    /// `Home` selects the first candidate; the all-toggle remains one `Up` away.
     fn move_to_start(&mut self) {
         let target = if self.visible.is_empty() { 0 } else { 1 };
         self.set_cursor(target);
@@ -536,10 +482,10 @@ impl Session {
 
     /// Toggle the row under the cursor.
     ///
-    /// The all-toggle applies to the **whole** list, filtered or not, because
-    /// a toggle that secretly obeyed the filter would make "all" mean
-    /// "whatever happens to be on screen". The row states its own arithmetic
-    /// (`N/M selected`) so the scope is never in doubt.
+    /// The all-toggle applies to the **whole** list, filtered or not: a toggle
+    /// that secretly obeyed the filter would make "all" mean "whatever happens
+    /// to be on screen". The row states its own arithmetic (`N/M selected`), so
+    /// the scope is never in doubt.
     fn toggle_cursor_row(&mut self) {
         if self.cursor == 0 {
             let target = !self.all_checked();
@@ -550,12 +496,8 @@ impl Session {
         self.exit_armed = false;
     }
 
+    /// Rebuild filtered candidates and reset the cursor to the all-toggle.
     /// Rebuild the visible set from the filter, then park the cursor.
-    ///
-    /// The cursor resets to the all-toggle because the operator was editing a
-    /// query, not navigating. Carrying a row offset across a changing result
-    /// set is how a cursor ends up pointing at a different unit than the one it
-    /// was on when it was moved.
     fn refilter(&mut self) {
         let needle = self.filter.to_lowercase();
         self.visible = if needle.is_empty() {
@@ -575,17 +517,14 @@ impl Session {
         self.scroll = 0;
     }
 
-    /// Scroll the minimum amount that puts the cursor's candidate on screen.
-    ///
-    /// Row 0 is the all-toggle and lives in the chrome, so it is always
-    /// visible and never scrolls.
+    /// Scroll minimally to show the cursor; row 0 is fixed in the chrome.
+    /// Park the cursor on a row and cancel any pending exit.
     fn ensure_cursor_visible(&mut self) {
         let page = self.list_rows();
         if self.cursor == 0 {
             self.scroll = 0;
             return;
         }
-        // Candidate position within the window is `cursor - 1 - scroll`.
         if self.scroll > self.cursor - 1 {
             self.scroll = self.cursor - 1;
         }
@@ -600,12 +539,7 @@ impl Session {
         }
     }
 
-    /// Turn the current checkmarks into a selection.
-    ///
-    /// Committing nothing is not a silent no-op: it returns
-    /// [`Outcome::Continue`] so the operator keeps their list and their exit
-    /// keys. A session that closed on an empty selection would look exactly
-    /// like one that cleaned nothing — the silent no-op in a new costume.
+    /// Commit checked roots; an empty selection continues instead of closing.
     fn commit(&mut self) -> Outcome {
         let roots: Vec<PathBuf> = self
             .candidates
@@ -620,11 +554,7 @@ impl Session {
         Outcome::Commit(roots)
     }
 
-    /// Render one frame as terminal lines.
-    ///
-    /// Pure, so the entire operator-visible layout — including the scrolled
-    /// window, the column arithmetic, and the ownership annotation on each
-    /// row — is assertable without a terminal.
+    /// Render one frame as terminal lines, without terminal I/O.
     pub fn frame(&self) -> Vec<String> {
         let width = self.width;
         let plan = self.plan();
@@ -690,11 +620,7 @@ impl Session {
         if !self.color {
             return pad(&truncated, width);
         }
-        // The head is chrome; the arithmetic is the part worth reading. The
-        // truncation keeps the *tail*, so the arithmetic survives a narrow
-        // terminal and the head is what goes — and the styling has to follow
-        // it, or the one part worth reading is dimmed exactly when the
-        // terminal is too narrow to spare it.
+        // Keep the arithmetic emphasized when truncation removes the title.
         let body_cells = display_width(&body);
         let truncated_cells = display_width(&truncated);
         let styled = if truncated_cells >= body_cells {
@@ -710,19 +636,13 @@ impl Session {
         pad_visible(&styled, width)
     }
 
-    /// The mode/filter line.
-    ///
-    /// The filter field is on screen in both modes so the operator can see
-    /// what is narrowing the list without entering INS to check. The position
-    /// indicator rides on the right: it is navigation state, and this is the
-    /// only line with room for it.
+    /// Mode/filter line; reserve the armed-exit slot so the filter never shifts.
     ///
     /// The right-hand side carries two right-anchored fields — the armed-exit
     /// hint and the position indicator — and the left-hand side carries the
-    /// mode and the filter. The hint's slot is reserved *whether or not the
-    /// exit is armed*, so arming it never resizes the filter field under the
-    /// operator's eyes, and the filter is the only thing on this line that
-    /// gives way: it is the one of them that can be retyped.
+    /// mode and the filter. The hint's slot is reserved whether or not the exit
+    /// is armed, so arming it never resizes the filter field under the
+    /// operator's eyes.
     fn status_line(&self, width: usize) -> String {
         let mode = self.mode.as_str();
         let position = self.position_indicator();
@@ -738,33 +658,18 @@ impl Session {
             self.filter.clone()
         };
         let head = format!("{mode}  filter: ");
-        // The hint's slot is reserved in *every* state: filled when the exit is
-        // armed, blank when it is not, so arming the exit never resizes the
-        // filter field under the operator's eyes. A terminal too narrow for
-        // the full hint reserves the compact one.
-        //
-        // The slot also has a **floor** — the compact hint's width, at every
-        // width the surface admits. A terminal too narrow even for that would
-        // otherwise reserve nothing, in both states alike, and the frame after
-        // arming the exit would be byte-identical to the frame before it: the
-        // operator presses `Esc`, sees nothing change, and presses `Esc`
-        // again. An armed exit that announces nothing is an exit the operator
-        // cannot trust. So below the compact hint's width the *other* fields
-        // give way instead — the head is truncated, and the filter field,
-        // which is the one field on this line the operator can retype, gives
-        // way first.
+        // Reserve the slot in both states; use the compact hint below full width.
+        // At admitted widths keep its compact floor by truncating the head and
+        // retypable filter, so arming the exit always changes the visible frame.
         let fixed = display_width(&head) + display_width(&position) + display_width(caret);
         let available = width.saturating_sub(fixed + 1);
         let slot = if available >= display_width(ARMED_HINT) {
             display_width(ARMED_HINT)
         } else if width > display_width(ARMED_HINT_COMPACT) + display_width(&position) {
-            // The compact hint is the floor: it fits beside the position
-            // indicator, so the frame still fits and the hint is readable.
+            // Keep the compact hint readable beside the position indicator.
             display_width(ARMED_HINT_COMPACT)
         } else {
-            // Too narrow even for the compact hint beside the position
-            // indicator: the frame's own minimum width, below which the
-            // surface does not run at all.
+            // Below minimum width the surface refuses to run.
             0
         };
         let armed_text = if armed.is_empty() {
@@ -777,9 +682,7 @@ impl Session {
             String::new()
         };
         let right = format!("{armed_text:<slot$}{position}", slot = slot);
-        // The left-hand side gets what the right-hand side did not take, less
-        // the caret and one separating space. The head is truncated only when
-        // it cannot fit at all; the filter is what gives way.
+        // The filter gives way before the head, after the right side and caret.
         let left_budget = width.saturating_sub(display_width(&right) + display_width(caret) + 1);
         let head = truncate_end(&head, left_budget);
         let room = left_budget.saturating_sub(display_width(&head));
@@ -991,25 +894,15 @@ impl Session {
 
     /// Work out the column widths for the current geometry and candidate set.
     ///
-    /// The reclaimable column is right-aligned, so the sizes line up and the
-    /// eye can find the big one. The ownership column is sized to the widest
-    /// annotation it has to carry, and is **omitted** when every candidate is
-    /// private: a column that says the same word on every row carries no
-    /// information and costs a column's width on every row.
+    /// Size is right-aligned; ownership is omitted for uniformly private sets.
     fn columns(&self) -> Columns {
         let present = self.ownership_is_present();
         let size_fits = self.width >= LEAD_WIDTH + COLUMN_GAP + SIZE_WIDTH + MIN_NAME_WIDTH;
-        // The reclaimable column is the first thing to go. The title line
-        // carries the total, so a row without a size is still a row — and a
-        // row wider than the frame wraps it, which is the one thing the frame
-        // must never do.
+        // Drop size first to preserve ownership marking and prevent overflow.
         let mut size = size_fits;
         let mut columns = self.columns_with(size, present);
         if present && columns.own == 0 && size {
-            // The reclaimable column was about to squeeze the ownership
-            // column out of existence, and a row that is not marked must not
-            // look private. The reclaimable size yields instead: it is a
-            // ranking aid, and the ownership column is the safety signal.
+            // Size yields to the ownership safety signal.
             size = false;
             columns = self.columns_with(size, present);
         }
@@ -1048,8 +941,7 @@ impl Session {
                 own_gap: COLUMN_GAP,
             };
         }
-        // Too narrow for the full wording: the class label is the shortest
-        // honest description, and the name keeps its room.
+        // Fall back to the shorter class label.
         let class = self
             .candidates
             .iter()
@@ -1057,21 +949,13 @@ impl Session {
             .max()
             .unwrap_or(0);
         let own = class.min(available.saturating_sub(COLUMN_GAP + MIN_NAME_WIDTH));
-        // The ownership marker is the safety signal and the name is only a
-        // label: when the two cannot both fit, the marker wins and the name
-        // gives up the room it was holding. One cell carries the class's
-        // initial, which is enough to tell a marked row from a private one.
-        //
-        // The reclaimable column yields before this happens (see `columns`),
-        // so the size is already gone by the time the marker takes the room.
+        // Preserve at least the ownership initial before the display name.
         let own = if own == 0 && !size && available >= 1 {
             1
         } else {
             own
         };
-        // The gap that separates the ownership column from the name is spent
-        // only when there is a name on the far side of it: a gap needs a
-        // column on both sides, and the name may have none left.
+        // A gap needs both columns to have space.
         let own_gap = if own > 0 && available > own + COLUMN_GAP {
             COLUMN_GAP
         } else {
@@ -1099,13 +983,8 @@ impl Session {
     }
 }
 
-/// The frame's shape for the current geometry.
-///
-/// The frame must fit the terminal in both axes, and the *rows* it occupies
-/// are one more than the *lines* it has: every line ends with a newline, and
-/// the last one moves the cursor onto the row below. A frame whose lines
-/// equal the terminal's height therefore scrolls it — pushing its own title
-/// off the top and the operator's scrollback up.
+/// Frame plan fits both axes; occupied rows are line count plus the trailing
+/// newline's cursor advance.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Plan {
     /// Whether the title line is drawn.
@@ -1123,18 +1002,10 @@ struct Plan {
 }
 
 impl Plan {
-    /// The plan for a terminal `height` rows tall.
-    ///
-    /// The chrome gives way in the order of what it costs the operator least:
-    /// the key-hint bar teaches, but the operator can read the mode and the
-    /// position indicator without it; the column header names the columns, but
-    /// the title line carries the arithmetic; the all-toggle row and a
-    /// candidate row are the surface's reason to exist and go last.
+    /// Plan for terminal height; drop hint, header, then list rows as needed.
     fn for_size(height: usize) -> Self {
-        // The rows the frame may occupy: the terminal's height, less the one
-        // the trailing newline takes.
+        // Leave one terminal row for the trailing newline.
         let budget = height.saturating_sub(1);
-        // The title, the status line and the all-toggle row.
         const ESSENTIAL: usize = 3;
         let mut plan = Plan {
             title: true,
@@ -1144,11 +1015,6 @@ impl Plan {
             hint: true,
             list: 0,
         };
-        // The chrome gives way in the order of what it costs the operator
-        // least: the key-hint bar teaches, but the mode and the position
-        // indicator are readable without it; the column header names the
-        // columns, but the title line carries the arithmetic. The candidate
-        // rows are the surface's reason to exist and go last.
         let mut list = budget.saturating_sub(ESSENTIAL + 2);
         if list < MIN_LIST_ROWS {
             plan.hint = false;
@@ -1159,9 +1025,7 @@ impl Plan {
             list = budget.saturating_sub(ESSENTIAL);
         }
         if list < MIN_LIST_ROWS {
-            // Too short for the essential shape *and* a candidate row: the
-            // all-toggle row goes with the candidate rows. It is the list's
-            // first row, and a list of nothing is not a list.
+            // Without room for one candidate, omit the all-toggle too.
             plan.all = false;
             list = 0;
         }
@@ -1212,7 +1076,6 @@ fn ownership_text(candidate: &CleanupCandidate, full: bool) -> String {
     }
 }
 
-/// The ownership annotation as it appears in one row.
 ///
 /// The class label is the shortest honest description of a candidate's
 /// ownership, and the full wording is used when the column is wide enough.
@@ -1229,20 +1092,8 @@ fn ownership_cell(candidate: &CleanupCandidate, columns: &Columns) -> String {
     truncate_end(&ownership_text(candidate, columns.own_full), columns.own)
 }
 
-/// The shortest suffix of each candidate's path that identifies it uniquely.
-///
-/// A row that showed the whole absolute path spent most of its width on a
-/// prefix every row shares, and pushed the part that tells one workspace apart
-/// from another to the far end of the line.
-///
-/// The rule is a pure function of the whole candidate set, so two workspaces
-/// that share a basename are told apart — `a/x` and `b/x` — rather than
-/// silently rendered as the same name. The *filter* still matches the full
-/// path; this only decides what a row is called.
-///
-/// The label is **escaped**: a directory name may contain a newline, and a raw
-/// one would put a second physical row inside a frame line the geometry never
-/// counted (and a raw escape byte would reach the operator's terminal).
+/// Unique escaped path suffixes name rows; collisions expand toward the full
+/// path. Filtering remains against the full path.
 fn unique_labels(candidates: &[CleanupCandidate]) -> Vec<String> {
     let tails: Vec<Vec<&OsStr>> = candidates
         .iter()
@@ -1281,25 +1132,11 @@ fn join_components(components: &[&OsStr]) -> String {
     out.display().to_string()
 }
 
-/// The width of one character in terminal cells.
-///
-/// The frame's geometry is a promise about **cells**, not about characters: a
-/// path with CJK characters in it occupies two cells per character, and a
-/// frame measured in characters would paint past the right edge, wrap, and
-/// break the layout exactly as a missing carriage return does.
-///
-/// This is a small table rather than a dependency. The crate's minimal
-/// dependency set is a stated property, and the ranges below are
-/// the ones that decide the width of a *path*: East Asian wide and fullwidth
-/// forms, the emoji blocks, and the zero-width marks that must not count at
-/// all.
+/// Width of one character in terminal cells; wide, fullwidth, and emoji ranges
+/// count as two, combining marks as zero.
 fn char_width(c: char) -> usize {
     let cp = c as u32;
-    // Control characters never reach a frame: every path a frame renders is
-    // escaped first (`escape_path_text`), so this branch is a belt-and-braces
-    // floor rather than the thing that keeps them out. A control character
-    // that did arrive would occupy no cell while still moving the terminal's
-    // cursor — the width table must never be the only guard.
+    // Escaped paths exclude controls; count them as zero defensively.
     if cp < 0x20 || (0x7f..0xa0).contains(&cp) {
         return 0;
     }
@@ -1334,7 +1171,6 @@ fn char_width(c: char) -> usize {
     if wide { 2 } else { 1 }
 }
 
-/// The width of a string in terminal cells.
 fn display_width(text: &str) -> usize {
     text.chars().map(char_width).sum()
 }
@@ -1401,7 +1237,6 @@ fn pad(text: &str, width: usize) -> String {
     out
 }
 
-/// Right-align a fragment in its column.
 fn pad_left(text: &str, width: usize) -> String {
     let len = display_width(text);
     if len >= width {
@@ -1432,7 +1267,6 @@ fn visible_width(text: &str) -> usize {
     width
 }
 
-/// Pad a styled line to `width` visible columns.
 fn pad_visible(text: &str, width: usize) -> String {
     let visible = visible_width(text);
     if visible >= width {
@@ -1443,20 +1277,10 @@ fn pad_visible(text: &str, width: usize) -> String {
     out
 }
 
-/// Restores the terminal on every exit path, including a panic.
-///
-/// A tool that can leave a terminal in raw mode is not shippable: the operator
-/// loses echo and `Ctrl-C`, and gets a shell they must reset by hand. The
-/// **cursor** is the second half of the same obligation, and it is the half
-/// that is easy to miss: cursor visibility is a *separate escape sequence*
-/// from the terminal mode, so restoring raw mode does not restore the cursor.
-///
-/// This guard makes restoration a property of the *scope* rather than of every
-/// `return` and `?` that happens to be remembered at the end of a function.
-///
-/// It holds a mutable borrow of the terminal, so the guard's lifetime and the
-/// driver's ability to keep using the terminal are the same lifetime —
-/// restoration cannot be skipped by "using the terminal once more".
+/// Restores raw mode and cursor visibility on every exit, including panic;
+/// they are independent obligations, so restoring raw mode does not show a
+/// hidden cursor. The scope guard covers returns and `?`, and its mutable borrow
+/// prevents terminal reuse until restoration.
 struct TerminalGuard<'a> {
     terminal: &'a mut dyn Terminal,
     restored: bool,
@@ -1467,15 +1291,10 @@ impl TerminalGuard<'_> {
         if self.restored {
             return Ok(());
         }
-        // Set the flag *before* calling through: if `restore` itself returns an
-        // error, retrying from `Drop` would issue a second `disable_raw_mode`
-        // on a handle that has already reported itself broken.
+        // Mark first: a failed restore must not be retried by `Drop`.
         self.restored = true;
         let mode = self.terminal.restore();
-        // The cursor is an independent obligation, not a side effect of the
-        // first: a session that ends in NOR would otherwise leave the
-        // operator's shell with no visible caret. Both are attempted even when
-        // the first fails, because the second does not depend on it.
+        // Try cursor restoration even if raw-mode restoration failed.
         let cursor = self.terminal.set_cursor_visible(true);
         mode.and(cursor)
     }
@@ -1483,8 +1302,7 @@ impl TerminalGuard<'_> {
 
 impl Drop for TerminalGuard<'_> {
     fn drop(&mut self) {
-        // Errors during unwind are ignored on purpose: a failing restore must
-        // not replace the original failure with a second panic from `Drop`.
+        // During unwind, do not replace the original panic with a restore error.
         let _ = self.restore();
     }
 }
@@ -1497,14 +1315,8 @@ pub fn terminal_geometry() -> std::io::Result<(u16, u16)> {
     crossterm::terminal::size()
 }
 
-/// Whether a terminal of this size can present the interactive selection.
-///
-/// The frame's layout degrades to fit a narrow terminal and a short one — the
-/// reclaimable column goes, then the column header, then the key-hint bar —
-/// so the frame never overflows what it is painted on. But a terminal that
-/// cannot hold the status line *and* a candidate row is not a place a
-/// selection can be made in, and starting a session there would hand the
-/// operator a list they cannot read.
+/// Refuse geometry too small for a readable status line and candidate row;
+/// narrower layouts drop optional columns and chrome rather than overflow.
 pub fn ensure_interactive_geometry(width: u16, height: u16) -> Result<(), String> {
     if (width as usize) < MIN_SESSION_WIDTH || (height as usize) < MIN_SESSION_HEIGHT {
         return Err(format!(
@@ -1515,16 +1327,8 @@ pub fn ensure_interactive_geometry(width: u16, height: u16) -> Result<(), String
     Ok(())
 }
 
-/// Whether standard input and standard output are both a terminal.
-///
-/// Checked before raw mode is requested, so a redirected invocation never puts
-/// the terminal into a mode whose events go nowhere — the operator would be
-/// left with echo off and no way back.
-///
-/// Takes plain flags rather than `&dyn IsTerminal` because `IsTerminal` is a
-/// sealed std trait: taking it would make this precondition impossible to test
-/// against a fake, and this is the one guard that has to hold precisely on the
-/// path where everything else is already broken.
+/// Require stdin and stdout to be terminals before raw mode; plain flags keep
+/// this precondition testable without a real terminal.
 pub fn ensure_interactive_terminal(
     stdin_is_tty: bool,
     stdout_is_tty: bool,
@@ -1538,19 +1342,12 @@ pub fn ensure_interactive_terminal(
     Ok(())
 }
 
-/// Whether the surface should paint ANSI styling.
-///
-/// `NO_COLOR` wins over everything, and a dumb terminal cannot render the
-/// styles at all. The decision is made here, in the driver, rather than in
-/// [`Session`], so the state machine stays a pure function of its own state.
+/// Enable ANSI unless `NO_COLOR` is set or `TERM` is `dumb`; keep `Session` pure.
 fn color_enabled() -> bool {
     color_enabled_with(std::env::var_os("NO_COLOR"), std::env::var("TERM").ok())
 }
 
-/// The colour decision, with the environment passed in.
-///
-/// Split out so it can be asserted without mutating the process
-/// environment, which is shared with every other test in the binary.
+/// Testable color decision with environment values passed in.
 fn color_enabled_with(no_color: Option<std::ffi::OsString>, term: Option<String>) -> bool {
     if no_color.is_some() {
         return false;
@@ -1558,10 +1355,8 @@ fn color_enabled_with(no_color: Option<std::ffi::OsString>, term: Option<String>
     !matches!(term.as_deref(), Some("dumb"))
 }
 
-/// Run a selection session against a terminal.
-///
-/// The raw-mode guard is created before the first key is read, so every exit
-/// from here — a normal quit, a `?` on a read error, or an unwinding panic —
+/// Run a session; the raw-mode guard restores the terminal on return, error,
+/// or panic.
 /// runs [`Terminal::restore`].
 pub fn drive(
     terminal: &mut dyn Terminal,
@@ -1574,8 +1369,7 @@ pub fn drive(
         restored: false,
     };
     let result = session_loop(&mut *guard.terminal, &mut session);
-    // Restore before reporting: a caller that receives an error must never be
-    // able to print it into a raw-mode terminal and leave it there.
+    // Restore before returning, so errors cannot be reported in raw mode.
     let restored = guard.restore();
     match (result, restored) {
         (Ok(outcome), Ok(())) => Ok(outcome),
@@ -1585,29 +1379,17 @@ pub fn drive(
 }
 
 fn session_loop(terminal: &mut dyn Terminal, session: &mut Session) -> io::Result<SessionResult> {
-    // The terminal's own cursor stays hidden for the session's whole life: in
-    // NOR the highlighted row *is* the cursor, and in INS the status line
-    // draws the caret as an underscore beside the filter text. A hardware
-    // caret would be a third, unrelated cursor, and it cannot be put where the
-    // operator is typing without a cursor-positioning scheme this surface
-    // does not have. It is restored when the session ends.
+    // The UI draws its own cursor; hide hardware cursor and restore it later.
     terminal.set_cursor_visible(false)?;
     let mut painted = 0usize;
     let result = paint_frames(terminal, session, &mut painted);
-    // Erase the painted region on every exit path, including a read failure:
-    // a frame left on screen after an error is a frame the operator has to
-    // read past to get back to their prompt. The erase is best-effort — a
-    // terminal that cannot be cleaned up is broken, and reporting that would
-    // cost the operator the selection they just made.
+    // Best-effort erase on every exit, including read failure.
     let _ = terminal.rewind(painted);
     let _ = terminal.clear();
     result
 }
 
-/// Paint frames until the operator decides.
-///
-/// Split out of [`session_loop`] so that the region's erase is a property of
-/// the *caller* — one exit path, not one per `?`.
+/// Paint frames until the operator decides; caller owns cleanup on all exits.
 fn paint_frames(
     terminal: &mut dyn Terminal,
     session: &mut Session,
@@ -1630,21 +1412,9 @@ fn paint_frames(
     }
 }
 
-/// The exact bytes one frame writes to the terminal.
-///
-/// In raw mode the terminal's output post-processing is off — `cfmakeraw`
-/// clears `OPOST` — so a bare `\n` is a linefeed *without* a carriage
-/// return. A frame written with `\n` alone starts every line at the column
-/// the previous one ended in: the frame spills over twice the rows it claims,
-/// every line loses its first character to the row above, and the rewind that
-/// erases the old frame moves up by the frame's *line count* rather than by
-/// the rows it actually occupies — which erases most of the frame it was
-/// meant to keep.
-///
-/// Every line therefore begins with an explicit carriage return.
-///
-/// Pure, so the exact byte stream the real terminal receives can be asserted
-/// — and replayed through a small terminal emulator — without a pty.
+/// Exact frame bytes. In raw mode `\n` is a linefeed without carriage
+/// return, so every line starts with `\r` to keep painted rows and rewind
+/// geometry aligned. Pure for byte-level tests without a pty.
 fn frame_bytes(lines: &[String]) -> String {
     let mut out = String::new();
     for line in lines {
@@ -1655,19 +1425,12 @@ fn frame_bytes(lines: &[String]) -> String {
     out
 }
 
-/// The bytes that erase from the cursor down.
 fn clear_bytes() -> String {
     "\u{1b}[J".to_string()
 }
 
-/// The bytes that return the cursor to the first painted line and erase it.
-///
-/// Column zero first, then up: `MoveUp` keeps the column, and the erase
-/// starts at the cursor, so a cursor left at the end of a full-width line
-/// would leave the last cell of the first line standing.
-///
-/// `MoveUp(0)` is never emitted: `CSI 0 A` means "up one line" to a terminal,
-/// so a zero count would move the cursor off the frame.
+/// Return to column zero before moving up (which preserves the column), then
+/// erase the frame. Never emit `MoveUp(0)`: terminals interpret `CSI 0 A` as up.
 fn rewind_bytes(lines: usize) -> String {
     let mut out = String::new();
     if lines > 0 {
@@ -1679,7 +1442,6 @@ fn rewind_bytes(lines: usize) -> String {
     out
 }
 
-/// The `crossterm` implementation of [`Terminal`].
 pub struct CrosstermTerminal;
 
 impl Terminal for CrosstermTerminal {
@@ -1773,7 +1535,6 @@ fn normalize(event: crossterm::event::KeyEvent) -> Key {
     }
 }
 
-/// Present a resolved candidate set on the real terminal.
 ///
 /// This is the only entry point production code needs. The TTY precondition is
 /// checked here so that a redirected `-i` fails as a typed usage error rather
@@ -1803,8 +1564,9 @@ pub fn run_interactive(candidates: Vec<CleanupCandidate>) -> Result<SessionResul
         .map_err(|e| format!("interactive selection failed: {e}"))
 }
 
+/// Test helper to render the current frame as one string.
 /// Render a session's current frame to a single string. Test and diagnostic
-/// helper; the driver itself uses [`Session::frame`] line by line.
+/// [`Session`], so the state machine stays a pure function of its own state.
 pub fn render_to_string(session: &Session) -> String {
     let mut out = String::new();
     for (i, line) in session.frame().iter().enumerate() {
@@ -2120,12 +1882,7 @@ mod tests {
         assert_eq!(press(&mut s.clone(), &[Key::Enter]), Outcome::Continue);
     }
 
-    /// The empty-result row is truncated like every other line in the frame.
-    ///
-    /// *Fails if:* the row is wider than the terminal. It then wraps onto a
-    /// second physical row, the frame occupies one row more than its line
-    /// count, and the erase — which moves up by the line count — starts one
-    /// row too low and leaves the title standing above the prompt.
+    /// The empty-result row is truncated to prevent wrapping and erase residue.
     #[test]
     fn the_empty_result_row_is_truncated_to_the_frame_width() {
         for w in [20u16, 24, 30, 36, 37, 40] {
@@ -2151,12 +1908,7 @@ mod tests {
         }
     }
 
-    /// The ownership column never vanishes for a mixed candidate set.
-    ///
-    /// *Fails if:* an inventory-only unit renders identically to a cleanable
-    /// one. The operator cannot tell which units a cleanup would touch, and
-    /// the row carries no marking at all — on a colour terminal and on a
-    /// `NO_COLOR` one alike.
+    /// Mixed candidate sets retain ownership marks even without color.
     #[test]
     fn the_ownership_column_survives_every_legal_terminal_width() {
         let candidates = sample();
@@ -2165,9 +1917,6 @@ mod tests {
             .iter()
             .find(|c| !c.provably_private())
             .expect("the sample set carries a shared candidate");
-        // The frame's own minimum is the lead and nothing else: there is no
-        // column left to mark a row with. Every width above it can carry the
-        // marker, and the marker is the safety signal, so it has to.
         for w in MIN_FRAME_WIDTH as u16..=60 {
             let s = Session::new(sample()).with_color(false).with_size(w, 12);
             let columns = s.columns();
@@ -2190,12 +1939,7 @@ mod tests {
         }
     }
 
-    /// The rows fit the frame at every width, however narrow.
-    ///
-    /// *Fails if:* the ownership column takes room the row does not have. A
-    /// row wider than the frame wraps it, and the erase that removes the
-    /// frame counts its lines rather than the rows it occupies — so the
-    /// residue is left standing above the operator's prompt.
+    /// Every rendered row fits the frame, even at narrow widths.
     #[test]
     fn a_narrow_frame_still_fits_its_rows() {
         for w in MIN_FRAME_WIDTH as u16..=60 {
@@ -2211,12 +1955,7 @@ mod tests {
         }
     }
 
-    /// The coloured all-toggle row is built from the truncated pieces.
-    ///
-    /// *Fails if:* the coloured path rebuilds the row from the raw label. The
-    /// row is then two cells wider than the frame on a narrow terminal, it
-    /// wraps, and the erase leaves residue above the prompt — the same
-    /// mechanism as an over-wide empty-result row.
+    /// The styled all-toggle row also fits after truncation.
     #[test]
     fn the_coloured_all_row_fits_the_frame() {
         for w in MIN_FRAME_WIDTH as u16..=20 {
@@ -2317,20 +2056,9 @@ mod tests {
         );
     }
 
-    /// The frame fits the terminal it is painted on — in both axes.
-    ///
-    /// This test used to assert that the frame fitted a *clamped* geometry
-    /// (`max(w, MIN_WIDTH)`), which is how the defect survived: the frame was
-    /// forty cells wide in a thirty-cell terminal, every line wrapped, the
-    /// frame occupied twice the rows it claimed, and the erase that removes
-    /// it moved up by its *line count* rather than by the rows it occupied —
-    /// so the mangled frame was left standing above the operator's prompt.
-    ///
-    /// The height bound is on the rows the frame *occupies*, which are one
-    /// more than the lines it has: every line ends with a newline, and the
-    /// last one moves the cursor onto the row below. A frame whose lines
-    /// equal the terminal's height scrolls it — pushing its own title off the
-    /// top and the operator's scrollback up.
+    /// The frame fits in both axes. Occupied rows are `lines + 1` because the
+    /// trailing newline advances the cursor; allowing that to reach terminal
+    /// height would scroll the frame and operator scrollback.
     #[test]
     fn the_frame_fits_the_terminal_in_both_axes() {
         for (w, h) in [
@@ -2367,17 +2095,8 @@ mod tests {
         }
     }
 
-    /// A control character in a path never reaches the frame raw.
-    ///
-    /// A directory name may contain a newline. Written raw, it puts a second
-    /// physical row inside a frame line the geometry never counted: the frame
-    /// claimed seven lines and painted eight rows, the erase rewound only six,
-    /// and the title survived every repaint. An escape byte was worse — it
-    /// reached the operator's terminal as a command.
-    ///
-    /// The fix is that every path a frame renders is escaped first, so the
-    /// frame's geometry assumption (one line, one row) holds for any name the
-    /// filesystem accepts.
+    /// Escape path controls before rendering so names cannot inject terminal
+    /// commands or add physical rows beyond the measured frame geometry.
     #[test]
     fn a_control_character_in_a_path_is_escaped_and_the_frame_keeps_its_geometry() {
         let candidates = vec![
@@ -2421,11 +2140,7 @@ mod tests {
         );
     }
 
-    /// The erase removes every row the frame occupied.
-    ///
-    /// The erase moves up by the frame's line count. That is the right
-    /// distance only when the frame occupies one row per line — which is the
-    /// whole point of the frame fitting the terminal.
+    /// Erasure removes the whole frame when every line occupies one row.
     #[test]
     fn the_erase_removes_every_row_the_frame_occupied() {
         for (w, h) in [(6u16, 5u16), (20, 6), (24, 8), (39, 24), (40, 9), (80, 24)] {
@@ -2446,7 +2161,6 @@ mod tests {
         }
     }
 
-    /// A terminal too small for the list is refused, not painted into.
     #[test]
     fn a_terminal_too_small_for_the_list_is_refused() {
         assert!(ensure_interactive_geometry(80, 24).is_ok());
@@ -2457,12 +2171,8 @@ mod tests {
         assert!(short.contains("too small"), "{short}");
     }
 
-    /// A narrow terminal degrades the columns, not the frame.
-    ///
-    /// The reclaimable column goes first — the title line carries the total —
-    /// then the ownership column's wording, and the name keeps what is left.
-    /// The title and the status line survive: they carry the arithmetic and
-    /// the mode, which is what the operator reads before pressing a key.
+    /// Narrow layouts drop reclaimable size before ownership and preserve the
+    /// title, status, and candidate name.
     #[test]
     fn a_narrow_terminal_degrades_the_columns_and_keeps_the_title() {
         let wide = Session::new(sample())
@@ -2490,8 +2200,6 @@ mod tests {
 
     #[test]
     fn the_frame_does_not_grow_with_the_candidate_count() {
-        // The same shape for three units and for three thousand: a list that
-        // fills the screen is a list the operator has to scroll, not read.
         let few: Vec<CleanupCandidate> = (0..3)
             .map(|i| private(&format!("/home/u/projects/p{i:02}")))
             .collect();
@@ -2519,9 +2227,6 @@ mod tests {
 
     #[test]
     fn the_page_is_capped_by_the_terminal_height() {
-        // A terminal too short for the full page shows fewer rows, and the
-        // frame still fits inside it — with the rows it *occupies*, which are
-        // one more than the lines it has.
         let many: Vec<CleanupCandidate> = (0..300)
             .map(|i| private(&format!("/home/u/projects/p{i:02}")))
             .collect();
@@ -2734,16 +2439,8 @@ mod tests {
         assert_eq!(term.cleared, 1);
     }
 
-    /// The cursor is visible again when the session ends.
-    ///
-    /// Cursor visibility is a *separate escape sequence* from the terminal
-    /// mode, so restoring raw mode does not restore it: a session that ended
-    /// in NOR left the operator's shell with no visible caret.
-    ///
-    /// This test used to assert that the last recorded visibility was
-    /// `Some(false)`. It pinned the defect instead of catching it, and it was
-    /// green *because* it asserted the bug. The assertion that matters is
-    /// that the cursor is **visible** at the end, on every path.
+    /// Cursor visibility is independent of raw mode and must be restored on
+    /// every exit path.
     #[test]
     fn the_cursor_is_visible_again_when_the_session_ends() {
         let paths: [&[Key]; 3] = [
@@ -2762,18 +2459,9 @@ mod tests {
         }
     }
 
-    /// The terminal's own cursor stays hidden for the whole session.
-    ///
-    /// In NOR the highlighted row *is* the cursor; in INS the status line
-    /// draws the caret as an underscore beside the filter text. A hardware
-    /// caret is a third, unrelated cursor, and it cannot be put where the
-    /// operator is typing without a cursor-positioning scheme this surface
-    /// does not have — so it is hidden throughout and restored only at the
-    /// end.
-    ///
-    /// The whole sequence is asserted, not just its last value: a
-    /// last-value assertion cannot tell a session that hid the cursor once
-    /// from one that showed it on every frame.
+    /// Hide the unrelated hardware cursor throughout; the TUI marks selection
+    /// in NOR and draws its caret in INS, then restores hardware visibility.
+    /// The test checks every visibility event, not only the final state.
     #[test]
     fn the_hardware_cursor_stays_hidden_for_the_whole_session() {
         let mut term = FakeTerminal::new(vec![
@@ -3054,7 +2742,6 @@ mod tests {
             }
         }
 
-        /// One row's text, without the trailing blanks.
         fn row_text(&self, row: usize) -> String {
             self.screen[row]
                 .iter()
@@ -3064,17 +2751,8 @@ mod tests {
         }
     }
 
-    /// The frame lands on the rows it claims.
-    ///
-    /// This is the guard the repository did not have. The rendered surface had
-    /// never been observed by an automated test, and the frame was painted
-    /// with a bare newline — which in raw mode is a linefeed *without* a
-    /// carriage return — so every line started at the column the previous one
-    /// ended in: the frame spilled over twice the rows it claimed, every line
-    /// lost its first character to the row above, and the rewind that erases
-    /// the old frame moved up by the frame's line count rather than by the
-    /// rows it actually occupied, which erased most of the frame it was meant
-    /// to keep.
+    /// Each frame line occupies exactly its claimed row: raw-mode linefeeds
+    /// need a carriage return, or lines drift and rewind erases the wrong rows.
     #[test]
     fn the_frame_lands_on_the_rows_it_claims() {
         let candidates: Vec<CleanupCandidate> = (0..4)
@@ -3102,7 +2780,6 @@ mod tests {
         }
     }
 
-    /// A repaint replaces the frame instead of stacking under it.
     #[test]
     fn a_repaint_replaces_the_frame_instead_of_stacking_under_it() {
         let candidates: Vec<CleanupCandidate> = (0..4)
@@ -3117,7 +2794,6 @@ mod tests {
         // Move the cursor and check a row, so the second frame differs.
         press(&mut s, &[Key::Down, Key::Space]);
         let second = s.frame();
-        // Exactly what the driver issues between two frames.
         tiny.feed(&rewind_bytes(second.len()));
         tiny.feed(&frame_bytes(&second));
         for (i, line) in second.iter().enumerate() {
@@ -3136,13 +2812,11 @@ mod tests {
         }
     }
 
-    /// Every line of a frame starts with a carriage return.
     #[test]
     fn every_line_of_a_frame_starts_with_a_carriage_return() {
         let frame = session().frame();
         let bytes = frame_bytes(&frame);
         let mut parts: Vec<&str> = bytes.split('\n').collect();
-        // The stream ends with a newline, so the last part is empty.
         parts.pop();
         assert_eq!(
             parts.len(),
@@ -3159,11 +2833,7 @@ mod tests {
 
     // --- the status line --------------------------------------------------
 
-    /// The armed-exit hint survives a filter that fills the field.
-    ///
-    /// The hint is the one part of the status line that carries an *action*:
-    /// it says the next `Esc` quits. Truncating it away left the operator
-    /// pressing a key the surface no longer explained.
+    /// Keep the actionable exit hint visible beside a long filter.
     #[test]
     fn the_armed_exit_hint_survives_a_long_filter() {
         let mut s = session();
@@ -3180,17 +2850,8 @@ mod tests {
         );
     }
 
-    /// The armed-exit hint is visible at every width the surface admits.
-    ///
-    /// The reserved slot had a floor of *nothing*: at the widths between
-    /// `MIN_SESSION_WIDTH` and the width the compact hint needs, the slot was
-    /// zero, the hint was empty, and the frame after arming the exit was
-    /// byte-identical to the frame before it. The operator pressed `Esc`, saw
-    /// nothing change, and pressed `Esc` again — an armed exit that announced
-    /// nothing, which is the one thing the hint exists to prevent.
-    ///
-    /// The compact hint is now the floor of the slot: below the width the full
-    /// hint needs, the compact one is shown, and the other fields give way.
+    /// Keep the armed-exit hint visible at every admitted width; use its compact
+    /// form below full width and let other fields give way.
     #[test]
     fn the_armed_exit_hint_is_visible_at_every_admitted_width() {
         for w in MIN_SESSION_WIDTH as u16..=40 {
@@ -3215,13 +2876,7 @@ mod tests {
         }
     }
 
-    /// Arming the exit does not move the filter field.
-    ///
-    /// The hint's slot is reserved whether or not the exit is armed, so the
-    /// text the operator typed does not shift under their eyes at the moment
-    /// they are deciding whether to quit. The whole line is compared, with
-    /// the hint blanked out: arming the exit must change *nothing* but the
-    /// hint itself.
+    /// Arming changes only the reserved hint slot, not the filter position.
     #[test]
     fn arming_the_exit_does_not_resize_the_filter_field() {
         let mut s = session();
@@ -3241,12 +2896,7 @@ mod tests {
 
     // --- the width is measured in cells ------------------------------------
 
-    /// A wide character is two cells wide.
-    ///
-    /// The frame's geometry is a promise about terminal cells. Measured in
-    /// characters, a path with CJK characters in it paints past the right
-    /// edge, wraps, and breaks the layout exactly as a missing carriage
-    /// return does.
+    /// Wide characters count as two terminal cells for frame geometry.
     #[test]
     fn a_wide_character_is_two_cells_wide() {
         assert_eq!(display_width("abc"), 3);
@@ -3353,17 +3003,9 @@ mod tests {
 
     // --- the empty candidate set -------------------------------------------
 
-    /// An empty candidate set is a plain negative result, not a usage error.
-    ///
-    /// The same scope cleaned without `-i` reports zero units and exits 0, so
-    /// the two spellings of one scope must agree. Before this was settled
-    /// before the terminal precondition, an empty surface was a typed refusal
-    /// that exited 2 — a scope with nothing in it was reported as though the
-    /// operator had asked for something impossible.
-    ///
-    /// No terminal is needed: there is no session to drive, so there is
-    /// nothing a terminal could be needed for. That is also what makes this
-    /// case testable without a pty.
+    /// Empty scope is a plain negative result, not a usage error, matching the
+    /// non-interactive zero-unit result. No terminal is needed when no session
+    /// will run.
     #[test]
     fn an_empty_candidate_set_is_a_plain_negative_result_not_a_usage_error() {
         assert_eq!(
@@ -3373,9 +3015,7 @@ mod tests {
         );
     }
 
-    /// A non-empty candidate set still refuses to run without a terminal.
-    /// The empty case must not have weakened the headless guard: a surface
-    /// that *could* be driven still needs somewhere to drive it.
+    /// A non-empty selection still requires a terminal.
     #[test]
     fn a_non_empty_candidate_set_still_needs_a_terminal() {
         // The terminal precondition is checked inside `run_interactive`, and
@@ -3390,8 +3030,6 @@ mod tests {
 
     #[test]
     fn a_row_is_named_by_the_shortest_suffix_that_identifies_it() {
-        // Siblings under one parent are told apart by their own name, so the
-        // row does not spend its width on a prefix every row shares.
         let candidates = vec![
             private("/home/u/projects/alpha"),
             private("/home/u/projects/beta"),
@@ -3406,8 +3044,6 @@ mod tests {
         // Two workspaces called `x` must not be rendered as two rows called
         // `x`: the name has to grow until it identifies the row.
         //
-        // The label is joined with the *platform* separator, so the
-        // expectation is built from a path rather than written as a literal.
         let candidates = vec![private("/a/x"), private("/b/x")];
         let labels = unique_labels(&candidates);
         assert_eq!(
@@ -3422,8 +3058,6 @@ mod tests {
 
     #[test]
     fn two_candidates_with_the_same_path_fall_back_to_the_whole_path() {
-        // There is no suffix that tells them apart, so the whole path is
-        // shown rather than a name that says nothing.
         let candidates = vec![private("/a/x"), private("/a/x")];
         let labels = unique_labels(&candidates);
         assert_eq!(labels, vec!["/a/x", "/a/x"]);

@@ -241,7 +241,7 @@ fn repository_root() -> Result<std::path::PathBuf, String> {
 mod tests {
     use super::*;
 
-    /// C045 test 9: the generated artifacts are current.
+    /// Test 9: the generated artifacts are current.
     ///
     /// The man pages and the shell completions are derived from the clap
     /// model, so a change to the model that is not regenerated ships a stale

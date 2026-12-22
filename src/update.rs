@@ -1,57 +1,27 @@
 //! Bounded self-update.
 //!
-//! # What this module owns, and what it deliberately does not
-//!
 //! cargo-cleanme owns *policy*: which release is acceptable, which host this
 //! is, whether this installation may be updated at all, and what the candidate
-//! must say about itself. Everything mechanical is delegated to the published
-//! Eggup crates, which already own it:
-//!
-//! - acquisition and the transport seam: `eggup-acquisition` / `eggup-curl`;
-//! - digest binding, bounded candidate execution, locked ownership
-//!   revalidation, and rollback: `eggup-core`.
-//!
+//! must say about itself. Eggup owns acquisition, digest binding, bounded
+//! execution, ownership revalidation, staging, and rollback.
 //! Nothing here re-implements a checksum, a retry, a staging directory, a lock,
 //! or a rollback. Adding a second copy of any of those is the failure mode this
 //! module exists to avoid.
 //!
-//! # Update input
-//!
-//! The current update input is the exact release tag, the contracted release
-//! asset, and the asset's own `.sha256` sidecar. `eggup-eggpack` release
-//! manifest projection is *not* wired yet: every cargo-cleanme target is a
-//! single direct artifact with no bundle, so manifest projection would add
-//! `eggpack-manifest` and the archive crates for no input the sidecar does not
-//! already carry. Until it is wired, the honest statement is that the tag plus
-//! the asset plus its sidecar digest is the whole input, and that a real
-//! release workflow run is still required to prove end-to-end agreement between
-//! what Eggpack stages and what this module consumes.
-//!
-//! # Transport
+//! Input is the exact release tag, contracted asset, and its `.sha256` sidecar.
+//! Each target is a direct artifact; a real release workflow run must prove the
+//! staged asset and consumed input agree.
 //!
 //! `eggup-eggfetch` is the only production transport.
-//!
-//! `eggup-curl` is smaller because `eggup-acquisition` has zero dependencies,
-//! and avoiding an embedded HTTP/TLS stack in a rarely-updating CLI is a real
-//! advantage. At the time of the original transport choice, `eggup-curl` 0.1.2
-//! lacked a User-Agent seam and cleared the child environment, so requests went
+//! The stack stays pinned to its qualified version; a newer unqualified stack
+//! stalled Windows dry-run, with unknown cause. Curl is unqualified here;
+//! embedded TLS cost is measured, not assumed. Switching transports requires
+//! end-to-end qualification.
+//! Requests went
 //! out as `curl/x.y`, which crates.io rejected. The first live release smoke
 //! found this; the fixture suite never talks to the registry.
-//!
-//! The transport is pinned to the stack that was qualified. A later release
-//! moved to a newer stack without qualifying it first, and the published
-//! binary then stopped returning from `update --dry-run` on Windows alone --
-//! the step outlived the runner's entire job timeout, while the other four
-//! release targets and every other host were unaffected. The stack was moved
-//! back, which restores the network path the earlier release proved on that
-//! same runner; the mechanism behind the hang was never identified, so the
 //! pin is a remedy and not a diagnosis. The curl path has not been qualified
-//! for this application. The embedded TLS-stack cost is measured and recorded
-//! rather than assumed.
-//!
-//! Exactly one production transport is wired; a second adapter is not kept as
-//! a fallback. Switching or composing transports changes the qualified network
-//! path and requires its own end-to-end qualification.
+//! for this application.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -174,12 +144,8 @@ pub enum Provenance {
     CargoManaged {
         /// The `bin` directory the running executable lives in.
         bin_root: PathBuf,
-        /// The `--root` the installation used, when it was not the Cargo home.
-        ///
-        /// A `cargo install --root DIR` puts the binary in `DIR/bin`, and the
-        /// manager command that updates *that* binary carries `--root DIR`.
-        /// Without it the command installs into `$CARGO_HOME/bin` and the
-        /// running executable stays at the old version.
+        /// Cargo install root, if not Cargo home; pass --root DIR so updates
+        /// target the same installation.
         install_root: Option<PathBuf>,
         version: String,
     },
@@ -288,13 +254,8 @@ pub enum UpdateError {
     NoPublishedStableVersion { detail: String },
     /// The **running** build's version is not a plain release, so it cannot be
     /// ordered against the published one.
-    ///
-    /// A prerelease or a locally bumped build (`0.3.0-alpha.1`,
-    /// `0.2.10+build`) has no place in the release ordering, so the tool
     /// cannot say whether the published release is newer. This is a property
-    /// of *this* build, not of the registry: the registry reported a perfectly
-    /// good stable version, and reporting the pair as a registry failure
-    /// blamed the wrong party for a version the tool itself carries.
+    /// of the running build, not the registry.
     RunningVersionNotOrderable { running: String, published: String },
     /// The published stable version is not newer than the running one.
     AlreadyCurrent { current: String, published: String },
@@ -314,16 +275,12 @@ pub enum UpdateError {
     /// Eggup refused preparation, integrity, validation, or commit.
     Transaction { detail: String },
     /// The transaction did not reach a clean `Committed` receipt.
-    ///
     /// A receipt whose disposition is not `Committed` means the transaction
-    /// did **not** commit: the attempt failed, and either every old member was
-    /// restored and verified (`RolledBack`) or the live state could not be
-    /// restored automatically (`RecoveryRequired`).
-    ///
-    /// `recovery_path` names the retained backup in the `RecoveryRequired`
-    /// case — the only pointer to the only copy of the user's previous
+    /// did not commit: old members were restored and verified (`RolledBack`), or
+    /// live state could not be restored (`RecoveryRequired`). In that case,
+    /// `recovery_path` names the retained backup of the prior
     /// working binary — and `rollback_failure` carries the distinct
-    /// recovery-phase failure when the restoration itself failed.
+    /// recovery-phase failure when restoration itself failed.
     Receipt {
         disposition: &'static str,
         detail: String,
@@ -542,19 +499,13 @@ pub fn classify_provenance_in(current_exe: &Path, cargo_home: Option<PathBuf>) -
     }
 
     // Otherwise look for a Cargo root anywhere above the executable. This is the
-    // `cargo install --root DIR` shape, which is what every hermetic install
+    // cargo install --root DIR shape, which every hermetic install,
     // script, CI job, and container image uses -- and where the process
     // `CARGO_HOME` is frequently *not* where the running binary came from.
-    //
     // Two states are distinguished, and the difference is the whole point:
-    //
-    // - a root with no record at all is *not a Cargo root* as far as any
-    //   evidence goes, so the search continues. This is what keeps the
-    //   published installer's `/usr/local/bin` and `~/.local/bin` on the
-    //   self-managed path: "no Cargo evidence anywhere" must remain eligible.
-    // - a root that *has* a record which cannot be interpreted is a Cargo root
-    //   whose bookkeeping we failed to read. The presence of the file is the
-    //   evidence; continuing past it would replace a file Cargo owns.
+    // No record is no evidence, so continue searching and preserve self-managed
+    // installs. An uninterpretable record is positive evidence of a Cargo root:
+    // refuse rather than risk replacing its binary.
     for root in cargo_roots_above(current_exe) {
         match read_cargo_record(&root, PRODUCT, binary_name(current_exe)) {
             CargoRecord::Recorded { version } => {
@@ -590,36 +541,22 @@ pub fn classify_provenance_in(current_exe: &Path, cargo_home: Option<PathBuf>) -
     }
 }
 
-/// How many directories above the running executable are considered as
-/// possible Cargo installation roots.
+/// Maximum ancestor depth searched for a Cargo installation root.
 ///
-/// Cargo lays an installation out as `ROOT/bin/<exe>` with `ROOT/.crates.toml`,
-/// so the owning root is the executable's grandparent. Container images and
-/// hermetic test harnesses nest that a level or two deeper. The bound exists to
-/// stop a deep path from turning classification into a filesystem crawl.
-///
-/// Under-detection is the dangerous direction here: a Cargo-owned file that is
-/// misread as self-managed gets *replaced*, while a false positive only costs a
-/// refusal that names the manager command. So this is deliberately generous.
-///
-/// The bound cannot miss a supported layout, and that is now checkable rather
-/// than asserted: `the_cargo_root_search_cannot_miss_a_supported_layout` walks
-/// the real-shape layouts and proves the owning root is always within it.
+/// Cargo installs to ROOT/bin/<exe> and records ownership in
+/// ROOT/.crates.toml; nested containers and test harnesses need a bounded
+/// search. Under-detection could replace a Cargo-owned binary; false positives
+/// only refuse with the manager command. Positive Cargo metadata, not an
+/// ancestor named bin, identifies a root.
 /// What changed is not the bound but the *marker* --
-/// a candidate root now has to carry positive Cargo metadata to be considered,
-/// so "an ancestor called `bin`" is no longer treated as a Cargo root.
+/// a candidate root now needs positive Cargo metadata.
 const CARGO_ROOT_SEARCH_DEPTH: usize = 4;
 
-/// The file name of the running executable, as Cargo's record would spell it.
-///
-/// A non-UTF-8 file name becomes the empty string, which is a deliberate
+/// Return the executable name as UTF-8 for matching Cargo's record. A non-UTF-8
+/// file name becomes the empty string, a deliberate
 /// downgrade rather than an accident: a `.crates.toml` value can only ever hold
-/// UTF-8, so such a name can never match a recorded executable. Returning `""`
-/// means "the record cannot name this file", and every caller treats a
-/// non-match in a Cargo root as unprovable rather than as absence. The previous
-/// behaviour -- `unwrap_or("")` on a `&str` that then silently participated in
-/// matching -- could match nothing and be read as "Cargo records nothing here",
-/// which is the fail-open direction.
+/// UTF-8, so such a name cannot match. In a Cargo root, it remains unprovable,
+/// not absent.
 fn binary_name(path: &Path) -> &str {
     path.file_name().and_then(|n| n.to_str()).unwrap_or("")
 }
@@ -641,19 +578,12 @@ fn cargo_roots_above(path: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// What a Cargo installation root's own record says about one binary.
-///
-/// Exists because this was an `Option<String>`, and `None` meant four
-/// different things at once: "there is no record", "the record is unreadable",
+/// Evidence from a Cargo root's record about one binary. Absence, unreadable
+/// or malformed metadata, and a valid record that does not claim this package.
 /// "the record is malformed", and "the record is fine and does not mention this
-/// package". The caller could not tell "Cargo says nothing here" from "I could
-/// not read what Cargo would have said", so a record it failed to parse fell
-/// through to hashing the executable and was classified `VerifiableSelfManaged`.
-/// That is the fail-open direction: the file gets *replaced*, and Cargo's
-/// `install --list` and uninstall bookkeeping are left lying.
-///
-/// Collapsing uncertainty into absence is the defect. These four states stay
-/// distinct, and the caller decides what each one means.
+/// package". Collapsing uncertainty into absence could misclassify a Cargo-owned
+/// executable as self-managed and replace it. The caller decides what each state
+/// permits.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CargoRecord {
     /// Cargo positively records `package` AND `binary` in this root.
@@ -1114,22 +1044,13 @@ pub fn run(
         detail: format!("{target} has no contracted release asset"),
     })?;
 
-    // A mutating update refuses forbidden provenance *before* asking the
-    // registry anything.
-    //
-    // The ordering is the fix. Refusing only after fetching and comparing
+    // Mutating updates refuse forbidden provenance before asking the registry.
+    // Refusing only after fetching and comparing
     // registry metadata meant that a Cargo-managed or unprovable installation
-    // still performed a full crates.io round trip and was told the outcome was
-    // "up to date" or "a newer version exists" on the way to being refused --
-    // so the one case where this tool must be certain it is not allowed to
-    // touch the file was also the case that learned the most about the network
-    // and the least about the local state. When local provenance alone makes
+    // still performed a round trip before refusal. When local
     // mutation impossible, there is nothing the registry can tell us that
-    // changes the answer.
-    //
-    // `--dry-run` deliberately still looks up the version authority: reporting a
-    // candidate is the entire point of a dry run, and the classification it
-    // reports alongside is the honest description of why a real run would stop.
+    // changes the answer. --dry-run still queries the version authority to report
+    // a candidate and the provenance reason a real update would stop.
     if !check_only && !matches!(provenance, Provenance::VerifiableSelfManaged { .. }) {
         return Err(UpdateError::Provenance { provenance });
     }
@@ -1405,18 +1326,9 @@ fn execute(
                 detail: format!("release integrity verification failed: {error}"),
             })?;
 
-        // The candidate must identify itself as exactly the version the
-        // registry named. This runs the acquired bytes, so it is the only
-        // check that the thing about to replace this process is really us.
-        //
-        // `--version` is not optional. With no arguments the binary runs its
-        // default routine scan, which prints a scan report to stdout and
-        // filesystem diagnostics to stderr -- so an argv-less check compares
-        // stdout against a version string that can never match, and it scans
-        // the whole machine on the way to failing. This is the live
-        // commit path had never succeeded, and the fixture could not see it
-        // because its candidate stub ignored argv and printed the identity
-        // for any invocation.
+        // Execute the acquired candidate and require its identity to match the
+        // registry version. Pass --version; no arguments run a routine scan.
+        // The fixture must honor argv so it cannot hide an incorrect invocation.
         let validator =
             ExactIdentityValidator::new(member_id.clone(), expected_identity(&plan.to_version))
                 .args(["--version"]);
@@ -1516,35 +1428,17 @@ mod tests {
         cargo_home: Option<PathBuf>,
         version: String,
         staging: RefCell<Option<PathBuf>>,
-        /// Every staging path this fixture handed to production, in order.
-        ///
-        /// This is the fixture's ownership record, and it is what the leak
-        /// check is built on. It is deliberately *not* a scan of the temp
-        /// directory: the historical detector asked "does any
-        /// `cargo-cleanme-update-test-` path exist anywhere", and because every
-        /// test in this module mints staging names from the same prefix, a
-        /// parallel test's live directory answered that question for us. The
-        /// subject could not fail for its own reason and could not pass for its
-        /// own reason.
+        /// Fixture-owned staging paths in creation order; leak checks inspect
+        /// only these, not parallel tests' paths.
         created_staging: RefCell<Vec<PathBuf>>,
-        /// How many times production reached the cleanup callback.
-        ///
-        /// Tracked separately from the filesystem state because the two are
-        /// different claims. "The callback ran" is satisfied by setting
-        /// `staging` to `None`; "the transaction left no bytes behind" is only
-        /// satisfied by the path being absent. A test that asserted the first
-        /// and called it cleanup evidence was asserting a memory write.
+        /// Number of cleanup callback calls; distinct from whether staging
+        /// remains on disk.
         cleanup_calls: RefCell<usize>,
         /// Leave this fixture's own staging directory on disk, so the leak
         /// check can be required to reject a genuinely leaked transaction.
         suppress_cleanup: bool,
-        /// Report a staging cleanup that failed, with this detail.
-        ///
-        /// The real transport returns whatever `remove_dir_all` said, so a
-        /// failure needs the removal to actually fail: a directory the fixture
-        /// cannot remove (open handle, foreign owner, read-only parent). That
-        /// is a fixture chore no test should have to stage, and without a knob
-        /// the branch production added for a failed cleanup had no input.
+        /// Inject cleanup failure so production's reporting path can be tested
+        /// without platform-specific removal conditions.
         cleanup_error: Option<String>,
         responses: Map<String, Vec<u8>>,
         /// URLs that must fail with a transport error rather than 404.
@@ -1597,17 +1491,9 @@ mod tests {
             self
         }
 
-        /// Reach the cleanup callback and have it fail, leaving the staging
-        /// directory behind for the reason a real removal can fail.
-        ///
-        /// The negative control for `a_staging_cleanup_failure_is_not_reported
-        /// as_success`: `leaking_staging` *succeeds* while leaving bytes behind,
-        /// which is a different defect. This one is the transport reporting a
-        /// failure the caller has to carry.
-        /// Unix-gated with its only caller, for the reason in
-        /// `src/config.rs`'s `toml_string`: a test-only builder that nothing
-        /// reaches on one lane is dead code there, and CI compiles with
-        /// `-D warnings`.
+        /// Report cleanup failure and leave staging behind; distinct from a
+        /// callback that succeeds while leaking. Unix-only: caller executes a
+        /// real script.
         #[cfg(unix)]
         fn failing_cleanup(mut self, detail: &str) -> Self {
             self.cleanup_error = Some(detail.to_owned());
@@ -1634,19 +1520,9 @@ mod tests {
                 .collect()
         }
 
-        /// Assert this fixture's own staging transaction left nothing behind.
-        ///
-        /// Two independent claims, deliberately not collapsed into one:
-        /// production reached the cleanup callback, *and* the directory it
-        /// owned no longer exists on disk.
-        ///
-        /// Only the `#[cfg(unix)]` cases call this, because the success path
-        /// executes the candidate as a real script. On Windows it is
-        /// therefore unreachable, which is the same reason `absent` carries
-        /// the attribute below — and the first cut of this method omitted it,
-        /// so `clippy -D warnings` failed the Windows lane while Linux was
-        /// green. The unused method was the evidence of a platform gap, not a
-        /// style problem.
+        /// Assert cleanup ran and this fixture's staging path is absent; callback
+        /// invocation alone does not prove removal. Unix-only commit cases execute
+        /// a real script, so this helper is Unix-only too.
         #[cfg_attr(not(unix), allow(dead_code))]
         fn assert_no_staging_leak(&self, what: &str) {
             assert_eq!(
@@ -1781,18 +1657,8 @@ mod tests {
         ))
     }
 
-    /// A candidate executable that prints the identity a real release would.
-    ///
-    /// It answers **only** for `--version`, and refuses anything else on
-    /// stderr, exactly as the real binary does: `cargo-cleanme` with no
-    /// arguments performs a routine scan and writes a report to stdout.
-    ///
-    /// The earlier version of this stub printed the identity unconditionally,
-    /// ignoring argv. That made it blind to the defect: production invoked the
-    /// candidate with no arguments, the real binary produced a scan report
-    /// instead of an identity, and every commit-path test stayed green because
-    /// the stub could not distinguish the two invocations. A fixture that
-    /// accepts any input cannot detect an input that was never supplied.
+    /// Answer only to --version, like the real binary; no arguments run a
+    /// routine scan. Honor argv so commit tests detect an incorrect invocation.
     fn candidate_bytes(version: &str) -> Vec<u8> {
         #[cfg(unix)]
         {
@@ -1967,15 +1833,8 @@ mod tests {
         }
     }
 
-    /// An unorderable *running* version is the running build's problem, not
-    /// the registry's.
-    ///
-    /// The published side is always a plain `X.Y.Z` release —
-    /// `published_stable_version` rejects anything else — so the side that
-    /// cannot be ordered is the version this binary carries. A prerelease or
-    /// a locally bumped build used to be reported as "the registry reported
-    /// no usable stable version", which blamed the registry for a version the
-    /// tool itself carries.
+    /// An unorderable running version means this build is not a plain release.
+    /// Report the build problem, not a registry failure.
     #[test]
     fn an_unorderable_running_version_is_not_reported_as_a_registry_failure() {
         for running in ["0.3.0-alpha.1", "0.3.0-rc.1", "0.2.10+build"] {
@@ -2021,22 +1880,9 @@ mod tests {
 
     // ------------------------------------------------------------- provenance
 
-    /// A `.crates.toml` in the schema cargo actually writes.
-    ///
-    /// Captured from cargo 1.99.0 after
-    /// `cargo install cargo-cleanme --version 0.1.3 --locked --root DIR`:
-    ///
-    /// ```toml
-    /// [v1]
-    /// "cargo-cleanme 0.1.3 (registry+https://github.com/rust-lang/crates.io-index)" = ["cargo-cleanme"]
-    /// ```
-    ///
-    /// These tests used to hand-write `[packages.cargo-cleanme]` with a `vers`
-    /// field. No cargo emits that any more, so the parser was being checked
-    /// against its own assumption and agreed with itself. The schema is built
-    /// here by a function rather than pasted per-test so that it is asserted in
-    /// one place, and `the_crates_toml_we_parse_is_the_one_cargo_writes` pins
-    /// the rendering against captured real output.
+    /// Build Cargo's `.crates.toml` schema from captured real output rather than
+    /// hand-written test assumptions. The shared fixture is checked against the
+    /// captured rendering by `the_crates_toml_we_parse_is_the_one_cargo_writes`.
     fn real_crates_toml(package: &str, version: &str, executables: &[&str]) -> String {
         let names = executables
             .iter()
@@ -2095,11 +1941,9 @@ mod tests {
 
     #[test]
     fn a_cargo_root_install_is_refused_even_when_it_is_not_the_cargo_home() {
-        // The published defect: `cargo install --root DIR` puts the binary in a
-        // root that is not the process CARGO_HOME. Reading only $CARGO_HOME/bin
-        // missed it, and the binary was then classified as self-managed and
-        // *replaced* -- overwriting a file Cargo owns and leaving
-        // `cargo install --list` reporting a version that is no longer there.
+        // cargo install --root DIR may place the binary outside CARGO_HOME.
+        // Detect ancestors or the updater may misclassify and replace a
+        // Cargo-owned file, leaving Cargo's record stale.
         let dir = tempfile::tempdir().unwrap();
         let live = cargo_root_install(dir.path(), "0.1.3");
 
@@ -2311,15 +2155,8 @@ mod tests {
 
     #[test]
     fn a_non_utf8_executable_name_in_a_cargo_root_is_unprovable() {
-        // `.crates.toml` values are UTF-8, so a non-UTF-8 file name can never
-        // be claimed by a record. The baseline turned it into `""` and then
-        // read the resulting non-match as "Cargo records nothing here".
-        //
-        // Linux only, and narrower than `#[cfg(unix)]`: the premise is that a
-        // raw-byte file name can exist on disk at all. APFS rejects one, so
-        // this test failed on macOS at the `write` below — a fixture whose
-        // premise does not hold on the lane, not a product failure. This is the
-        // same narrowing `discovery.rs` applies to its own non-UTF-8 fixture.
+        // Cargo records are UTF-8, so a non-UTF-8 name cannot match. Linux-only:
+        // other platforms may reject raw-byte names, invalidating the premise.
         #[cfg(target_os = "linux")]
         {
             use std::os::unix::ffi::OsStrExt;
@@ -2420,11 +2257,9 @@ mod tests {
 
     #[test]
     fn the_cargo_root_search_cannot_miss_a_supported_layout() {
-        // The bound is now backed by the real layouts rather than asserted in a
-        // comment. Every supported shape -- default `CARGO_HOME`, `cargo
-        // install --root DIR`, a relocated `CARGO_HOME` -- puts the record in
-        // the executable's *parent* directory, and container/hermetic images
-        // nest that a level or two. Each of those is found here.
+        // Supported layouts place Cargo's record at the root above bin/<exe>,
+        // including nested container and hermetic roots; the bounded ancestor
+        // search covers them.
         for nesting in 0..=CARGO_ROOT_SEARCH_DEPTH {
             let dir = tempfile::tempdir().unwrap();
             let mut root = dir.path().to_path_buf();
@@ -2553,19 +2388,10 @@ mod tests {
 
     #[test]
     fn the_published_installer_layout_is_not_mistaken_for_a_cargo_root() {
-        // The ancestor walk is the other half of the fix, and its failure mode
-        // is over-detection: a binary the published installer placed in
-        // `~/.local/bin` (or `/usr/local/bin`) must still be self-managed.
-        //
-        // The neighbouring record below is deliberately pessimistic, because a
-        // lenient fixture proves nothing here: with a record that mentions
-        // nothing relevant, the correct answer and the broken answer are both
-        // "self-managed" and the test cannot fail. It therefore plants the one
-        // near miss that could by itself cause a wrongful claim -- a record for
-        // a *different package* that installs a binary carrying our name. (The
-        // mirror-image trap, our package installing a different binary, is
-        // `a_cargo_record_that_omits_this_binary_does_not_claim_this_file`.)
-        // Requiring both a package match and a binary match survives both.
+        // Published installs in ~/.local/bin or /usr/local/bin must remain
+        // self-managed. A different package claiming our binary is a meaningful
+        // near miss; the mirror case is a_cargo_record_that_omits_this_binary_does_not_claim_this_file.
+        // Claim only when both package and binary match.
         let home = tempfile::tempdir().unwrap();
         let bin = home.path().join(".local").join("bin");
         std::fs::create_dir_all(&bin).unwrap();
@@ -2670,25 +2496,14 @@ mod tests {
 
     // ------------------------------------------------------------ transaction
 
-    // Platform scope for the commit-path cases below.
-    //
-    // Eggup's `ExactIdentityValidator` *executes* the acquired candidate to
-    // prove its own identity, so the fixture candidate has to be a real
-    // executable for the platform under test. `candidate_bytes` therefore
-    // writes a `#!/bin/sh` script on Unix and inert `MZ` bytes elsewhere: a
-    // script is not a Windows executable, and pretending otherwise would make
-    // every Windows lane green while the commit path never ran.
-    //
-    // The cases that actually execute the candidate are consequently
+    // ExactIdentityValidator executes the acquired candidate, so commit-path
+    // fixtures use real scripts only on Unix; inert MZ bytes cannot exercise
+    // that path on Windows. The executing cases are consequently
     // `#[cfg(unix)]`. The cases above them are not scoped, because they never
-    // execute anything: the transport is a trait fixture
-    // (`FixtureEnvironment`), the version authority is fixture metadata, and
-    // the assertions are about planning, ownership, and refusal. Those run
-    // everywhere, truthfully.
-    //
-    // Windows commit-path evidence therefore comes from the live
-    // self-update rehearsal against a real published release, not from a
-    // fixture that could not run.
+    // #[cfg(unix)]. The cases above them are not scoped, because they never
+    // execute anything: planning, ownership, and refusal use fixtures and run
+    // everywhere. Windows commit-path evidence must come from a live rehearsal
+    // with a real release, not an unexecutable fixture.
     #[cfg(unix)]
     #[test]
     fn a_busy_executable_is_retried_and_a_real_failure_is_not() {
@@ -2807,13 +2622,8 @@ mod tests {
         assert_eq!(std::fs::read(&fx.live).unwrap(), before);
     }
 
-    /// The binding check runs before the asset is fetched.
-    ///
-    /// The refusal is the same either way, but a sidecar that names another
-    /// asset must not cost the operator a full asset transfer to reach it. The
-    /// fixture records every requested URL, so the request order is
-    /// observable — and a test that only asserted the error would have passed
-    /// while the download still happened.
+    /// Require sidecar asset-name binding before fetching bytes; mismatched
+    /// evidence must not trigger a full asset transfer.
     #[cfg(unix)]
     #[test]
     fn a_sidecar_naming_a_different_asset_is_rejected_before_the_asset_is_fetched() {
@@ -2865,20 +2675,9 @@ mod tests {
         assert_eq!(std::fs::read(&fx.live).unwrap(), before);
     }
 
-    /// Every process-wide temp path whose basename carries the
-    /// `cargo-cleanme-update-test-` prefix.
-    ///
-    /// This is the **historical** detector, retained only as the premise-negative
-    /// in `a_foreign_staging_directory_is_not_evidence_of_a_leak`. It is not a
-    /// leak check and must never be used as one.
-    ///
-    /// Every fixture in this module mints staging names through
-    /// `unique("cargo-cleanme-update-test")`, so this prefix is shared by all
-    /// of them, and Rust runs test functions in parallel. The question it
-    /// answers — "does any matching path exist right now?" — is therefore
-    /// answered partly by whichever other test happens to be mid-transaction.
-    /// It could fail for a transaction that leaked nothing, and it could pass
-    /// for a transaction that leaked everything.
+    /// Unreliable process-wide leak-scan premise: parallel fixtures share this
+    /// prefix, so another transaction can make this scan pass or fail. Never
+    /// use it as a leak check.
     #[cfg_attr(not(unix), allow(dead_code))]
     fn process_wide_staging_paths() -> Vec<PathBuf> {
         let mut found = Vec::new();
@@ -2914,17 +2713,10 @@ mod tests {
         environment.assert_no_staging_leak("successful transaction");
     }
 
-    /// A staging cleanup that fails must reach the caller.
-    ///
-    /// The commit already replaced the executable by the time cleanup runs, so
-    /// the transaction's own outcome is the more important fact and is
-    /// deliberately not masked by a leftover temp directory — but swallowing
-    /// the failure is not the alternative. Up to `MAX_ARTIFACT_BYTES` of
-    /// downloaded bytes can still be sitting there, and a command that reports
-    /// success has then described something that did not happen.
-    ///
-    /// Unix-gated for the reason the other commit-path cases are: the success
-    /// path executes the candidate as a real script.
+    /// Cleanup failure reaches the caller even after commit: up to
+    /// MAX_ARTIFACT_BYTES may remain staged. Preserve the committed outcome, but
+    /// do not report success when cleanup failed. Unix-only commit path executes
+    /// a real script.
     #[cfg(unix)]
     #[test]
     fn a_staging_cleanup_failure_is_reported_not_swallowed() {
@@ -2967,13 +2759,8 @@ mod tests {
         }
     }
 
-    /// The message about a failed staging cleanup states what the transaction
-    /// actually did.
-    ///
-    /// *Fails if:* the message claims the executable was replaced regardless of
-    /// the receipt's disposition. A rolled-back transaction *restored* the
-    /// previous executable; telling the operator that it was replaced is a
-    /// false claim about their binary, and the one they would act on.
+    /// Failure text follows the receipt: rollback restored the old executable,
+    /// so the message must not claim it was replaced.
     #[test]
     fn the_staging_cleanup_message_follows_the_receipt_disposition() {
         let committed = disposition_claim(TransactionDisposition::Committed);
@@ -2997,12 +2784,8 @@ mod tests {
         );
     }
 
-    /// A receipt error carries the retained backup and the rollback failure.
-    ///
-    /// *Fails if:* the variant drops either. The retained backup is the only
-    /// copy of the user's previous working binary and the recovery path is
-    /// the only pointer to it; without them the operator has a recovery they
-    /// cannot perform, and the error names a failure it cannot act on.
+    /// Keep the retained backup path and rollback failure in the error so the
+    /// operator can recover the previous binary.
     #[test]
     fn a_receipt_error_carries_the_retained_backup_and_the_rollback_failure() {
         let error = UpdateError::Receipt {
@@ -3027,11 +2810,8 @@ mod tests {
     }
 
     /// The staging directory is private to its owner.
-    ///
-    /// *Fails if:* the directory is created with the platform's default mode
-    /// and the process umask takes the rest away. Under the common `0002`
-    /// umask that is `0775`, and another user on the machine can read — and
-    /// replace — the bytes this run is about to verify and install.
+    /// A default mode could expose or let another user replace the candidate
+    /// before verification; create it owner-private from the start.
     #[cfg(unix)]
     #[test]
     fn the_staging_directory_is_private_to_its_owner() {
@@ -3046,17 +2826,9 @@ mod tests {
         );
     }
 
-    /// The negative control for the corrected check.
-    ///
-    /// A leak detector that has never seen a leak is not a detector. This
-    /// fixture reaches the production cleanup callback and deliberately leaves
-    /// its own staging directory behind, and the fixture-owned check must
-    /// report it.
-    ///
-    /// It also pins the distinction the old test blurred: `cleanup_calls` is
-    /// greater than zero *and* the path still exists. Clearing an in-memory
-    /// `Option` is not filesystem cleanup evidence, and a test that accepted
-    /// the former in place of the latter would pass here.
+    /// Negative control: leave this fixture's staging directory after cleanup
+    /// and require the owned-path check to find it. Callback invocation and path
+    /// existence are separate evidence; clearing memory alone proves no cleanup.
     #[test]
     fn a_deliberately_leaked_staging_path_is_still_reported() {
         let fx = fixture(&live_stub());
@@ -3080,13 +2852,9 @@ mod tests {
         }
     }
 
-    /// The concurrency control, and the proof of the historical diagnosis.
-    ///
-    /// A second fixture-owned staging directory with the *same* prefix is held
-    /// live across the subject's transaction. The subject must pass, which
-    /// proves the corrected check consumes only its own state. In the same
-    /// breath, the historical process-wide scan must report that foreign path —
-    /// which is precisely the input that made the old assertion fail.
+    /// Hold another fixture's same-prefix staging directory during this run.
+    /// The subject must pass its owned-path check while the process-wide scan
+    /// sees the foreign path.
     #[cfg(unix)]
     #[test]
     fn a_foreign_staging_directory_is_not_evidence_of_a_leak() {
@@ -3134,16 +2902,9 @@ mod tests {
 
     #[test]
     fn the_published_target_table_matches_the_eggpack_contract() {
-        // The compiled-in table is a copy of release/eggpack/distribution.toml.
-        // scripts/check-release-contract.py proves the same invariant in CI;
-        // this asserts the table itself is exactly the contract's five targets.
-        //
-        // The contract is a repository file, not crate content: the `include`
-        // allowlist has no `/release/**`, so it is absent from a crates.io
-        // tarball and from a `cargo vendor` tree. Reading it unconditionally
-        // made `cargo test` fail on a tree that is perfectly correct. The
-        // comparison is skipped only when the file is genuinely absent —
-        // present-but-unreadable is still a failure.
+        // This table must match the release contract's five targets. The contract
+        // may be absent from published/vendor trees; skip only then, and fail if
+        // present but unreadable.
         let contract_path = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/release/eggpack/distribution.toml"
@@ -3211,13 +2972,8 @@ mod tests {
         }
     }
 
-    /// The two version predicates agree about what a plain release is.
-    ///
-    /// *Fails if:* one of the two accepts a version the other refuses.
-    /// `compare_release_versions` used to parse `+1.0.0` as `1.0.0` — `+1`
-    /// parses as the number one — while `is_release_version` refused it, so
-    /// the updater could order a build-metadata version against a published
-    /// release and believe the local build was newer.
+    /// Both predicates must agree on plain releases; build metadata must not be
+    /// ordered against a published stable version.
     #[test]
     fn the_version_predicates_agree_about_plain_releases() {
         for version in [
@@ -3271,19 +3027,9 @@ mod tests {
 
     #[test]
     fn the_production_transport_identifies_itself_descriptively() {
-        // Regression guard for the 0.1.0 defect.
-        //
-        // The original production transport was `eggup-curl`, which has no
-        // User-Agent seam and clears the child environment, so every request
-        // went out as `curl/x.y`. The crates.io registry answers HTTP 403 to any
-        // non-descriptive User-Agent, so `update` could not read the version
-        // authority at all. No fixture test could catch that, because no fixture
-        // talks to the registry.
-        //
-        // This asserts the property the requirement actually is: whatever
-        // transport is wired must send an agent that names the product. It does
-        // not model the registry's policy, which would be a fixture that lies
-        // about the thing most likely to change.
+        // The registry requires a descriptive User-Agent, and fixtures never
+        // contact it. Assert the transport identifies this product rather than
+        // modeling registry policy in a fixture.
         let environment =
             HttpEnvironment::new().expect("the production transport must be constructible");
         let agent = environment.transport.config().user_agent.clone();

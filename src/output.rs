@@ -74,11 +74,8 @@ pub struct UnresolvedParticipantV1 {
     pub stage: &'static str,
     pub reason: String,
 }
-/// One learned root whose coverage could not be proven.
-///
-/// The root decides the exit code, so the envelope carries it. A root with
-/// no workspace under it has no unit row of its own, and this is the only
-/// place the fact appears.
+/// A learned root whose unproven coverage can determine the exit code.
+/// It has no unit row, so this envelope field carries the root and reason.
 #[derive(Serialize)]
 pub struct UnprovenRootV1 {
     pub root: String,
@@ -114,10 +111,7 @@ pub struct CleanupSummaryV1 {
     pub skipped: usize,
     pub failed: usize,
     pub diagnostics: usize,
-    /// Learned roots whose coverage could not be proven.
-    ///
-    /// The count explains an exit code of 1 on an envelope that reports no
-    /// failure and no skip.
+    /// Unproven learned-root count, including blocks with no failed/skipped unit.
     pub unproven_roots: usize,
 }
 
@@ -329,30 +323,22 @@ mod path_tests {
 
 /// Bounded single-line summaries for unattended schedulers.
 ///
-/// This is **not** a third machine contract. JSON remains the complete,
-/// versioned one; this module exists because a retained scheduler-history tail
-/// is 512 bytes and a JSON envelope does not fit in it. Everything here is
-/// projected from report state that already exists — no walk, no Cargo, no
-/// state re-read, no selector arithmetic.
+/// Not a third machine contract: JSON remains the complete, versioned
+/// one. Everything here is projected from report state that already
+/// exists — no walk, no Cargo, no state re-read, no selector arithmetic.
 pub mod log {
     use crate::cleanup::{CleanMode, CleanOutcome, CleanReport, ScopeBlock};
     use crate::domain::ScanReport;
     use std::fmt::Write as _;
 
-    /// Hard cap on the whole line, excluding the terminating newline.
-    ///
-    /// Deliberately below a 512-byte published escaped tail: JSON escaping is
-    /// skipped here because the output is ASCII by contract, so the raw bytes
-    /// and the escaped bytes are the same size.
+    /// Hard cap on the whole ASCII line, excluding its newline. No JSON escaping
+    /// is needed, so raw and escaped bytes have the same size.
     pub const MAX_BYTES: usize = 384;
 
     const PREFIX: &str = "cargo-cleanme";
 
-    /// One scan summary line.
-    ///
-    /// `full_incomplete` is computed by the caller from the typed diagnostic
-    /// set rather than re-derived here, so this function cannot change a scan's
-    /// meaning by disagreeing with the exit code it accompanies.
+    /// One scan summary line. The caller derives `full_incomplete` from typed
+    /// diagnostics so this line cannot disagree with the accompanying exit code.
     pub fn scan(report: &ScanReport, scope: &str, full_incomplete: bool) -> String {
         let total: u64 = report
             .groups
@@ -374,11 +360,8 @@ pub mod log {
         )
     }
 
-    /// One cleanup summary line.
-    ///
-    /// `reclaimed_bytes` is the sum of *observed* decreases and is emitted only
-    /// for Execute. A Simulate or Cargo-preview run that reported a
-    /// reclaimed-bytes figure would be claiming bytes it did not recover.
+    /// One cleanup summary line. `reclaimed_bytes` sums *observed* decreases
+    /// and is emitted only for Execute; Simulate and Cargo-preview recover none.
     pub fn cleanup(report: &CleanReport, scope: &str) -> String {
         let block: Option<&ScopeBlock> = report.scope_blocked.as_ref();
         let mut failed = 0;
@@ -461,11 +444,8 @@ pub mod log {
         )
     }
 
-    /// One line for a failure raised before any report existed.
-    ///
-    /// Carries a typed code and nothing else. Paths, Cargo's stderr, and
-    /// config text are deliberately absent: this line goes into a retained
-    /// history pane where a path is both noise and a small disclosure.
+    /// Pre-report failure line: a typed code only, with no paths, Cargo stderr,
+    /// or config text in retained history.
     pub fn fatal(op: &str, reason: &str) -> String {
         line(
             &[("op", op.to_owned()), ("status", "error".to_owned())],
@@ -475,11 +455,8 @@ pub mod log {
 
     /// One line for a `config` subcommand.
     ///
-    /// `config path` and `config show` exist precisely to put a path and the
-    /// file's text on stdout, and in log mode that content is exactly what this
-    /// format refuses to retain: a path in a history pane, and prose where a
-    /// monitor expects `key=value`. The line therefore reports which action ran
-    /// and nothing about what it produced.
+    /// Reports the action only: log mode retains neither the path nor file text
+    /// that `config path`/`show` expose on stdout, and keeps `key=value` fields.
     pub fn config(action: &str) -> String {
         line(
             &[("op", "config".to_owned()), ("status", "ok".to_owned())],
@@ -489,10 +466,8 @@ pub mod log {
 
     /// One line for an `update` run.
     ///
-    /// `target` is a target triple, not a path, and the versions are the
-    /// registry's own strings, so none of this is what the format refuses. The
-    /// `mode` field uses the cleanup vocabulary — `simulate` for a resolved plan
-    /// that acquired nothing, `execute` for a replacement that committed.
+    /// Emits registry versions, target triple, and cleanup-mode vocabulary:
+    /// `simulate` for no replacement and `execute` for a committed replacement.
     pub fn update(from: &str, to: &str, target: &str, dry_run: bool) -> String {
         line(
             &[("op", "update".to_owned()), ("status", "ok".to_owned())],
@@ -510,9 +485,9 @@ pub mod log {
 
     /// Join `key=value` pairs under the fixed prefix.
     ///
-    /// Structural fields are emitted unconditionally and in the order given.
-    /// Optional fields are appended while the result fits, and **dropped whole**
-    /// once it does not: nothing is ever truncated, so the line cannot cut a
+    /// Structural fields are unconditional and ordered. Optional fields append
+    /// in order until one will not fit; that and later fields are dropped whole,
+    /// never truncated; nothing cuts a
     /// value in half and ASCII integrity is free rather than checked.
     pub fn line(structural: &[(&str, String)], optional: &[(&str, String)]) -> String {
         debug_assert!(
@@ -661,11 +636,9 @@ pub mod log {
         /// The log line and the JSON envelope count the same thing under the
         /// name `diagnostics`.
         ///
-        /// The log used to fold the unresolved ownership participants into
-        /// `diagnostics` while the JSON kept them apart and reported them as
-        /// `result.unresolved_ownership`, so one run produced two different
-        /// numbers under one field name. The participants have their own
-        /// field on both surfaces now.
+        /// The unresolved ownership participants have their own field on both
+        /// surfaces, so one run cannot produce two different numbers under one
+        /// field name.
         #[test]
         fn the_log_line_and_the_json_agree_on_the_diagnostics_count() {
             let mut report = empty_report();
@@ -749,17 +722,15 @@ pub mod log {
         }
 
         /// Keep cleanup result keys explicit and sorted.
-        /// Additions and removals change the machine contract.
-        /// This assertion detects either change.
-        /// Update the expected list only for intentional revisions.
-        /// A sorted list makes diffs deterministic.
-        /// Never derive expectations from the produced object.
-        /// The envelope carries the learned roots that decided the exit
-        /// code.
+        /// Additions and removals change the machine contract, and this
+        /// assertion detects either change. Update the expected list only
+        /// for intentional revisions; never derive it from the produced
+        /// object.
         ///
-        /// A root whose coverage could not be proven has no unit row of its
-        /// own, so the envelope is the only place a machine consumer can read
-        /// why the run exited 1.
+        /// The envelope also carries the learned roots that decided the
+        /// exit code: an unproven root has no unit row of its own, so the
+        /// envelope is the only place a consumer can read why a run
+        /// exited 1.
         #[test]
         fn an_unproven_learned_root_is_reported_in_the_envelope() {
             let mut report = empty_report();
@@ -966,12 +937,8 @@ pub mod log {
             assert_ascii_and_bounded(&line);
         }
 
-        /// Premise: `config path` and `config show` exist precisely to put a
-        /// path and the file's text on stdout, and in log mode both used to
-        /// reach that stdout verbatim. The signature admits no path, so the leak
-        /// cannot be proven by passing one: it is proven structurally instead.
-        /// The action is one of three fixed tokens, so *any* path separator in
-        /// the line is a leak, and the whole line is the projection under test.
+        /// Check that log config output is limited to a fixed action token and
+        /// contains no path separator or control character.
         #[test]
         fn config_line_names_the_action_and_retains_no_path_or_text() {
             for action in ["path", "show", "edit"] {
@@ -989,11 +956,8 @@ pub mod log {
             }
         }
 
-        /// Premise: `update` used to report the asset it was about to replace, a
-        /// path into a per-run temporary directory. The replacement carries the
-        /// registry's own strings and a target triple instead, so the line is
-        /// pinned field for field and by token count: one more field is a
-        /// re-introduced leak.
+        /// Pin update's fields to registry versions, target triple and mode; no
+        /// filesystem path or extra field may enter the line.
         #[test]
         fn update_line_carries_the_version_triple_and_nothing_else() {
             let target = "x86_64-unknown-linux-gnu";
@@ -1025,20 +989,10 @@ pub mod log {
 
 // ------------------------------------------------------- the update document
 
-/// One stable JSON object for `update`, and exactly the string production
-/// prints.
-///
-/// Deliberately **not** an `EnvelopeV1`. An update resolves no cleanup scope
-/// and runs no cleanup mode, so an envelope would carry two fields that are
-/// always `null` while hiding the fact that `result` is a different projection.
-/// Its shape is schema_version 1, and this document is the only place it is
-/// written: the binary calls it, and the contract tests call it, so a test can
-/// never agree with production by sharing a second serializer.
-///
-/// The body is spelled as a literal object map rather than a derived struct for
-/// the same reason the rest of this module is hand-projected: field presence
-/// and field names are the published contract, and a `#[derive(Serialize)]`
-/// change to an unrelated struct must not be able to move them.
+/// The stable schema-version-1 JSON object for `update`, exactly as printed.
+/// It is not `EnvelopeV1`: update has no cleanup scope or mode. Its fields are
+/// explicitly projected here so unrelated `Serialize` derives cannot change
+/// the contract; production and contract tests share this one serializer.
 pub fn update_json(plan: &crate::update::UpdatePlan, dry_run: bool) -> String {
     let mut document = serde_json::Map::new();
     document.insert("schema_version".into(), serde_json::json!(1));
@@ -1069,14 +1023,7 @@ pub fn update_json(plan: &crate::update::UpdatePlan, dry_run: bool) -> String {
     serde_json::Value::Object(document).to_string()
 }
 
-/// The exact bytes the `update` JSON path writes to stdout.
-///
-/// `run_update` prints this with `print!` rather than composing the trailing
-/// newline itself, so the document-plus-newline stream contract is a value that
-/// tests can hold and compare byte for byte instead of a convention that only
-/// the `println!` macro's behaviour guarantees. One document, one newline, and
-/// no room for a human status line to be mixed in: a JSON consumer reads this
-/// stream with a parser, not with a grep.
+/// Exact stdout stream for update JSON: one document and a trailing newline.
 pub fn update_json_stream(plan: &crate::update::UpdatePlan, dry_run: bool) -> String {
     format!("{}\n", update_json(plan, dry_run))
 }

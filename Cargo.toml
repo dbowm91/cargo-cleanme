@@ -49,17 +49,17 @@ required-features = ["dev-tools"]
 
 [dependencies]
 clap = { version = "4.5", features = ["derive"] }
-# Interactive workspace selection (`cargo cleanme -i`, M014): raw mode, key
+# Interactive workspace selection (`cargo cleanme -i`): raw mode, key
 # events, and cursor control.
 #
 # Default features are kept on purpose. `windows` pulls the console API
 # (`winapi`/`crossterm_winapi`) that crossterm's Windows raw-mode and cursor
 # paths call unconditionally; trimming it compiles on Linux and is exactly the
 # kind of platform-only gap that this repository has been bitten by before
-# (C020, C021, C024). The `bracketed-paste` that comes along is inert here —
+# The `bracketed-paste` that comes along is inert here —
 # nothing in the selection session enables paste reporting.
 #
-# ADR 001 rejected `ratatui`/`crossterm` for *transient progress* rendering.
+# `ratatui`/`crossterm` were rejected for *transient progress* rendering.
 # That rejection is not extended to an operator-driven selection UI, which is
 # a different requirement and did not exist when it was written.
 crossterm = "0.28"
@@ -92,9 +92,9 @@ toml = "0.8"
 # the pin is a remedy and not a diagnosis.
 #
 # The cost of that correctness is an embedded HTTP/TLS stack
-# (`eggfetch-core` + rustls + tokio). The measured delta is recorded in the M010C
-# closure record. Exactly one production transport is wired. Switching to or
-# composing the curl path requires separate end-to-end qualification.
+# (`eggfetch-core` + rustls + tokio). Exactly one production transport is
+# wired. Switching to or composing the curl path requires separate
+# end-to-end qualification.
 eggup-acquisition = "0.1.2"
 eggup-core = "0.1.2"
 eggup-eggfetch = "0.1.2"
@@ -111,7 +111,8 @@ dev-tools = ["dep:clap_complete", "dep:clap_mangen"]
 tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
-# `Win32_Security` is required by `CreateFileW`, which the C009 test helper uses
+# `Win32_Security` is required by `CreateFileW`, which the mtime-backdating
+# test helper uses
 # to open a directory handle with FILE_FLAG_BACKUP_SEMANTICS so a workspace
 # root's mtime can actually be backdated on Windows.
 windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem", "Win32_Security", "Win32_System_WindowsProgramming"] }

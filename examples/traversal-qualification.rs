@@ -1,4 +1,4 @@
-//! M006F matched callback-stage harness.
+//! A matched callback-stage traversal harness.
 //!
 //! Run with: `cargo run --release --example traversal-qualification -- <stage> [workers] [completion]`
 //! Stages 1-5 traverse the production Full roots/prunes with increasingly rich

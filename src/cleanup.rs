@@ -1,16 +1,8 @@
-//! Authorized redirected cleanup and full simulation mode.
-//!
-//! Cleanup is workspace-scoped and Cargo-mediated. The destructive unit is one
+//! Workspace-scoped, Cargo-mediated cleanup; this module owns the final ownership and authorization proof.
 //! workspace CleanupUnit: one resolved workspace, its complete resolved
-//! `OutputSet`, and every PhysicalOutputGroup that the single `cargo clean`
-//! invocation can affect. A unit is authorized only when *all* of those groups
-//! are artifact directories (`PrivateBounded`, idle `Shared`, or idle
-//! `ExternalUnproven`), authorized, inactive, non-symlink, marker-qualified,
-//! and stable under final revalidation. `Uncertain` output — a source tree,
-//! a symlink, or a path that could not be identified — is never cleaned. One
-//! active owner protects a shared directory. A private target group can never
-//! carry an uncertain sibling into the same invocation. `--dry-run` runs the
-//! full decision path but invokes no `cargo clean` command.
+//! Every affected group must be an authorized, inactive artifact directory (`PrivateBounded`, idle `Shared`, or idle `ExternalUnproven`), non-symlink, marker-qualified, and stable under final revalidation.
+//! `Uncertain` output (including source trees, symlinks, and unidentified paths) is never cleaned; one active owner protects shared output, and a private group cannot carry an uncertain sibling into one invocation.
+//! `--dry-run` runs the full decision path without spawning `cargo clean`.
 
 use crate::{
     discovery,
@@ -59,30 +51,9 @@ impl CleanMode {
 
 /// Which resolved `CleanupUnit`s are candidates for this invocation.
 ///
-/// **A selection is applied after ownership classification and can only remove
-/// candidates.** It cannot add one, reclassify one, or unblock a scope. That
-/// is the whole reason a working-directory anchor is safe to use as a default:
-/// `workspace::build_groups` still sees every discovered workspace, so output
-/// shared with a workspace outside the anchor stays `Shared`. An idle shared
-/// artifact directory is still cleanable; what the anchor must not do is hide
-/// a co-owner and relabel the directory private.
+/// Selection occurs after ownership classification and can only remove candidates; it cannot add, reclassify, or unblock. Discovery must remain broad so an out-of-scope co-owner keeps shared output `Shared`, never relabeled private by omission. Idle shared artifact output remains cleanable.
 ///
-/// The alternative — narrowing *discovery* to the anchor — was measured and
-/// rejected: narrowing discovery hides out-of-scope claimants and
-/// silently upgrades `shared` bytes to `private`, the only class that authorizes
-/// deletion.
-///
-/// **the one exception, and why it is not one.** `ExcludeRoots` states
-/// a *proof* fact rather than narrowing an operator's choice: that root's own
-/// traversal did not complete, so nothing inside it is proof-bearing. It
-/// therefore also places that root outside the **proof boundary** — the Full
-/// cleanup's boundary is the *proven* learned root, and an
-/// unprovable participant inside an unproven root is reported rather than
-/// blocking the whole scope. That is not the shortcut, because the
-/// excluded root's manifests are still discovered, resolved and classified:
-/// the universe does not narrow, so a shared output between a proven root and
-/// an unproven one stays `Shared`. The residual it
-/// accepts is disclosed, not hidden.
+/// `ExcludeRoots` records incomplete traversal as a proof fact, not a narrower operator choice. The excluded root is outside the Full cleanup's proven-root boundary; its uncertain participants are reported, not blocking. Its manifests remain discovered and classified, so shared output stays `Shared` and the residual is disclosed.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CleanupSelection {
     /// Every resolved unit is a candidate. `cargo cleanme ROOT` is one
@@ -106,27 +77,13 @@ pub enum CleanupSelection {
     /// Units whose canonical workspace root is exactly one of these. The
     /// interactive selection produces this.
     Roots(Vec<PathBuf>),
-    /// Every unit the inner selection admits, **except** those under (or
-    /// equal to) these roots.
+    /// Every unit admitted by `inner`, except those under (or equal to) these roots.
     ///
-    /// The Full cleanup's proof boundary is the learned root. A learned
-    /// root whose own traversal did not complete cannot authorize cleanup for
-    /// the workspaces under it, so those workspaces are removed from the
-    /// *candidate* set — never from the discovery set. They are still
-    /// discovered, resolved, sized and classified like every other unit, so a
-    /// shared output between a proven root and an unproven one stays `Shared`.
-    /// An idle shared artifact directory is still cleanable.
+    /// Incomplete learned-root traversal cannot authorize its workspaces. Remove them from candidates, never discovery, and keep classifying them so shared output stays `Shared`; idle shared artifacts remain cleanable.
     ///
-    /// This is an exclude-list, not the allow-list [`Self::Roots`] that `-i`
-    /// produces, because the verdict's granularity is the whole learned root.
-    /// It removes candidates only: it cannot add one, reclassify one, or
-    /// unblock a scope.
+    /// This excludes whole learned roots unlike the [`Self::Roots`] allow-list used by `-i`. It removes candidates only; it cannot add or reclassify units or unblock a scope.
     ///
-    /// It also places the excluded roots outside the **proof boundary** — the
-    /// one place a selection may do that, and the reason is stated in the
-    /// type's documentation: the excluded root states a proof fact, and
-    /// The Full cleanup's boundary is the *proven* learned
-    /// root.
+    /// Excluded roots alone may lie outside the proof boundary because incomplete coverage is a proof fact; Full cleanup's boundary is the proven learned root.
     ExcludeRoots {
         /// The selection this exclusion narrows.
         inner: Box<CleanupSelection>,
@@ -136,19 +93,9 @@ pub enum CleanupSelection {
 }
 
 impl CleanupSelection {
-    /// Whether one unit's workspace root survives this selection.
+    /// Whether a unit's workspace root is a candidate under this selection.
     ///
-    /// `Ancestry` matches in **both** directions on purpose. An operator
-    /// standing inside a member of a virtual workspace must still select that
-    /// enclosing workspace, and an operator standing above several projects must
-    /// be able to select one of them. A descendant-only rule would make the
-    /// common virtual-workspace layout a silent no-op.
-    ///
-    /// `Roots` matches by **exact equality** — it compares a workspace root
-    /// against the roots the operator named. The proof boundary's predicate
-    /// ([`boundary_admits`]) compares a *manifest* against the same roots with
-    /// containment in both directions, so the two are deliberately not the
-    /// same question.
+    /// `Ancestry` matches both directions so an operator inside a virtual-workspace member selects its workspace, and an operator above projects can select them. `Roots` uses exact workspace-root equality; [`boundary_admits`] instead checks manifests with bidirectional containment. An unresolved `WorkingDirectory` selects nothing.
     pub fn admits(&self, workspace_root: &Path) -> bool {
         match self {
             Self::All | Self::PerLearnedRoot => true,
@@ -250,15 +197,9 @@ impl CleanupSelection {
         }
     }
 
-    /// The typed reason this selection removed a unit, when the removal has a
-    /// reason of its own.
+    /// The typed reason for a unit removed by this selection, when applicable.
     ///
-    /// `ExcludeRoots` removes a unit because its learned root's
-    /// coverage could not be proven. That is a different fact from "outside
-    /// the selection", and the report must not conflate them: one says "you
-    /// did not ask for this", the other says "this could not be proven".
-    /// Every other variant removes units for the ordinary reason and returns
-    /// `None`.
+    /// `ExcludeRoots` reports incomplete learned-root coverage, distinct from a unit merely being outside the selection. Other variants return `None`.
     pub fn exclusion_reason(&self, workspace_root: &Path) -> Option<(CleanupReasonCode, String)> {
         match self {
             Self::ExcludeRoots { roots, .. } => roots
@@ -280,21 +221,9 @@ impl CleanupSelection {
         }
     }
 
-    /// Whether this selection states that a root's coverage could not be
-    /// proven — the gate's per-root verdict.
+    /// Whether this selection marks a root's incomplete coverage as judged and disclosed.
     ///
-    /// A **traversal error** carries no path: the upstream walk's error event
-    /// has no child path. It is therefore attributed to the root whose walk
-    /// produced it, and this predicate says whether that root's incompleteness
-    /// was already **judged and disclosed**.
-    ///
-    /// It was, for a root the Full cleanup's gate skipped with a typed
-    /// reason: the uncertainty inside it is the residual the per-root rule
-    /// accepts. It was not, for any other root: a
-    /// root that cannot be walked is indeterminate coverage for the scope
-    /// that contains it, and the scope blocks — an unreadable automatic root
-    /// is not absence, and guessing would be the defect in the other
-    /// direction.
+    /// A **traversal error** carries no path: the upstream walk's error event has no child path, so it is attributed to the root whose walk produced it. This predicate says whether that root's incompleteness was already **judged and disclosed** — it was, for a root the Full cleanup's gate skipped with a typed reason, because the uncertainty inside it is the residual the per-root rule accepts; it was not for any other root, because a root that cannot be walked is indeterminate coverage for the scope that contains it, and the scope blocks: an unreadable automatic root is not absence, and guessing would be the defect in the other direction.
     pub fn excludes_coverage_root(&self, root: &Path) -> bool {
         match self {
             Self::ExcludeRoots { roots, .. } => roots
@@ -310,8 +239,8 @@ impl CleanupSelection {
 /// Both sides are compared canonically, so a symlinked prefix cannot fail
 /// open: the path that matters is the one on disk, not the spelling.
 fn path_is_within(path: &Path, root: &Path) -> bool {
-    let canon_path = workspace::canonical_or_raw(path);
-    let canon_root = workspace::canonical_or_raw(root);
+    let canon_path = traverse::canonical_or_raw(path);
+    let canon_root = traverse::canonical_or_raw(root);
     canon_path.starts_with(&canon_root)
 }
 
@@ -332,7 +261,7 @@ struct FiniteClaim {
 
 fn paths_intersect(left: &Path, right: &Path) -> bool {
     fn resolved(path: &Path) -> PathBuf {
-        workspace::canonical_or_joined(path)
+        traverse::canonical_or_joined(path)
     }
     let left = resolved(left);
     let right = resolved(right);
@@ -434,7 +363,7 @@ fn finite_output_directories(workspace_root: &Path) -> Option<Vec<PathBuf>> {
         } else {
             base.join(raw)
         };
-        Some(workspace::canonical_or_raw(&absolute))
+        Some(traverse::canonical_or_raw(&absolute))
     };
     let target_dir = match &target {
         Some((value, base)) => resolve(value, base)?,
@@ -755,25 +684,18 @@ pub enum CleanupReasonCode {
 pub struct ProofFailure {
     pub code: CleanupReasonCode,
     pub detail: String,
-    /// True when the failure is an **authorization-infrastructure** failure: a
-    /// misconfigured, unreadable or unresolvable root.
+    /// True for an authorization-infrastructure failure (misconfigured, unreadable, or unresolvable root).
     ///
-    /// Such a failure blocks the whole scope (exit `1`) rather than skipping
-    /// one unit (exit `0`). The verdict is typed, not parsed out of `detail`:
-    /// a directory whose *name* contains the words an authorization template
-    /// uses must never decide the run's exit code.
+    /// This typed verdict blocks the scope (exit `1`); per-unit failures skip (exit `0`). Never infer it from detail text, which can contain an output path chosen by a directory name.
     pub authorization_infrastructure: bool,
 }
 
 impl ProofFailure {
-    /// Explicit constructor for proof sites. New proof failures must use
-    /// this with an explicit code: deriving the code from the message text
-    /// (`proof_skip_code`) lets any edit to the prose silently change the
-    /// machine contract with no compiler error.
     /// machine contract with no compiler error. The gate
+    /// Construct proof failures with an explicit code, never inferred from prose.
+    /// The gate
     /// `scripts/check-proof-reason-codes.py` fails the build if a proof
     /// failure is ever constructed from a string.
-    /// machine contract with no compiler error.
     pub fn new(code: CleanupReasonCode, detail: impl Into<String>) -> Self {
         Self {
             code,
@@ -926,27 +848,16 @@ fn snapshot_output_env(get: &dyn Fn(&str) -> Option<OsString>) -> OutputProvenan
 /// Checks whether current output placement matches the snapshot.
 /// `None` and empty values differ.
 ///
-/// Cleanup checks this before every Cargo dispatch.
-/// A mismatch blocks the remaining units.
-/// The final proof therefore fails closed.
+/// Checked before every Cargo dispatch; a mismatch blocks remaining units and fails the final proof closed.
 fn output_env_matches(
     snapshot: &OutputProvenanceSnapshot,
     get: &dyn Fn(&str) -> Option<OsString>,
 ) -> bool {
     *snapshot == snapshot_output_env(get)
+    // Only active in-boundary `MergeAll` participants may block.
 }
 
-// The selected scope is the proof boundary.
-// Classify unresolved manifests against it.
-// Out-of-boundary participants are diagnostic-only.
-// Passengers and scope notes never block.
-// Only active in-boundary `MergeAll` participants may block.
-//
-// Refresh attribution before each dispatch.
-// Output-environment drift invalidates the proof.
-// A mismatch blocks remaining units.
-//
-// See `split_unresolved_for_boundary` for the blocking policy.
+// The selected scope is the proof boundary. Out-of-boundary participants, passengers, and scope notes do not block; only active in-boundary `MergeAll` participants may block. Refresh attribution before each dispatch. Output-environment drift blocks remaining units.
 
 /// The complete outcome of one cleanup run.
 ///
@@ -1023,13 +934,7 @@ pub struct CleanupPolicy {
 
 /// The hint for a refused nested crate.
 ///
-/// **One copy, one spelling.** The blocked path and the unblocked path both
-/// print it, and they used to disagree about the command they recommended:
-/// one said `cargo cleanme ROOT` and the other said `cargo cleanme clean
-/// ROOT`. The canonical bounded-root spelling is `cargo cleanme ROOT`; the
-/// `clean ROOT` form is accepted and **hidden**, so a hint that
-/// recommends the hidden spelling teaches an operator a command they cannot
-/// find in `--help`.
+/// Use the canonical bounded-root spelling `cargo cleanme ROOT`; `clean ROOT` is accepted but hidden and should not be recommended.
 const NESTED_WORKSPACE_HINT: &str = "a nested crate that believes it is in a workspace needs an \
      empty `[workspace]` table or a parent `workspace.exclude` entry; otherwise clean a healthy \
      workspace explicitly, e.g. `cargo cleanme ROOT`";
@@ -1079,23 +984,9 @@ fn append_unresolved_listing(out: &mut String, unresolved: &[UnresolvedOwnership
 }
 
 impl CleanReport {
-    /// The human cleanup report.
+    /// Renders a concise default report or a verbose report.
     ///
-    /// Two shapes:
-    ///
-    /// - **Quiet** — the default — names only what the run acted on: one line
-    ///   per cleaned directory and one tally at the bottom. The workspaces the
-    ///   run *skipped* are counted, not listed: a machine with a thousand
-    ///   Cargo workspaces would otherwise print a thousand lines saying
-    ///   "skipped", which is debugging information, not a result.
-    /// - **Verbose** names everything: every workspace considered, the scope
-    ///   census, the ownership class, the per-unit detail, and the per-unit
-    ///   reason.
-    ///
-    /// Both shapes keep safety disclosures — the scope block, the
-    /// unresolved-participant listing, and the out-of-scope count. Those say
-    /// *what the report means*, not how long it is, and dropping them would
-    /// turn "boundary clean" into "system clean".
+    /// Both retain safety disclosures: blocked scope, unresolved participants, and out-of-scope count, so a boundary-clean result cannot read as system-clean.
     pub fn render(&self, options: &crate::report::HumanOptions) -> String {
         if options.verbose {
             self.render_verbose(options)
@@ -1104,16 +995,11 @@ impl CleanReport {
         }
     }
 
-    /// The safety disclosures.
+    /// Appends safety disclosures to either report shape.
     ///
-    /// Both shapes carry a blocked scope and the one-line out-of-scope count.
-    /// The per-manifest passenger listing is the verbose surface: on a clean
-    /// run it is a list of failures, and the quiet surface keeps only the
-    /// tally. A blocked scope still names the manifests, because that listing
-    /// is the reason nothing ran.
+    /// Both include blocked scope and the out-of-scope count. Passenger manifests are listed in verbose output; a blocked scope names them in either shape because that listing is the reason nothing ran.
     ///
-    /// Returns `true` when the caller must stop there: a blocked scope with no
-    /// results has nothing to report beyond the block itself.
+    /// Returns `true` when a blocked scope has no results to report beyond the block.
     fn append_disclosures(&self, out: &mut String, list_passengers: bool) -> bool {
         // Poison outside the selected scope never blocks, but
         // silence about it would recreate the defect in a new place —
@@ -1523,32 +1409,19 @@ fn output_text(output: &ProcessOutput) -> String {
         .join(" | ")
 }
 
-/// Check whether a physical group is authorized for destructive cleanup.
+/// Whether a physical group is authorized for destructive cleanup.
 ///
-/// Rules:
-/// - `PrivateBounded`, `Shared`, and `ExternalUnproven` are artifact classes.
-///   `Uncertain` never proceeds. An allow-list entry cannot turn `Uncertain`
-///   into an artifact class.
-/// - Symlink roots are never cleanable (grouped as `Uncertain` upstream).
-/// - The explicit `cargo cleanme ROOT` sandbox authorizes private output
-///   inside ROOT.
-/// - Private output outside ROOT must be inside one configured absolute
-///   allowed root.
-/// - Symlink authorization roots are invalid.
-/// - Authorization does not imply ownership; it only lifts the location
-///   boundary for already-private groups.
-/// - Empty allowed list preserves containment.
-/// - `cleanup.allowed_output_roots` is authorization only; it MUST NOT
-///   convert `ExternalUnproven` into a private group.
+/// `PrivateBounded`, `Shared`, and `ExternalUnproven` are artifact classes; `Uncertain` and symlink roots are never cleanable. An allow-list cannot make uncertain or external-unproven output private.
+///
+/// Explicit `cargo cleanme ROOT` authorizes private output inside ROOT. Outside it, private output must be inside a configured absolute allowed root; symlink authorization roots are invalid. An empty list preserves containment.
+///
+/// Authorization lifts the location boundary for already-private groups; it never proves ownership.
 pub fn is_authorized(
     group: &workspace::RawGroup,
     clean_root: &Path,
     allowed_roots: &[PathBuf],
 ) -> Result<bool, String> {
-    // The workspace universe is deliberately not consulted here: authorization is
-    // purely about the group's covering roots inside the bounded clean root.
-    // (It used to be accepted and ignored, which invited the belief that the
-    // universe participated in the decision.)
+    // Authorization checks the group's covering roots against the bounded clean root; ownership is proved separately.
     covering_is_authorized_roots(
         group.ownership,
         &group.covering,
@@ -1557,18 +1430,9 @@ pub fn is_authorized(
     )
 }
 
-/// Location authorization for one physical group's covering roots.
+/// Location authorization for every covering root of one physical group, using the same rules as [`is_authorized`].
 ///
-/// Same rules as [`is_authorized`], but expressed over the ownership class and
-/// covering roots so a workspace CleanupUnit can gate every affected group
-/// independently.
-///
-/// Precondition: `covering`, `clean_root`, and `allowed_roots` entries are
-/// canonicalized (no `..`, no symlinked prefixes). `Path::starts_with` is
-/// component-lexical, so a non-canonical covering such as
-/// `/clean/../outside` would compare as inside `clean_root` while escaping
-/// it physically. Production callers pass canonical coverings from
-/// `build_groups`; external callers must canonicalize first.
+/// `covering`, `clean_root`, and `allowed_roots` must be canonicalized without `..` or symlinked prefixes: `Path::starts_with` is lexical and a path such as `/clean/../outside` could otherwise appear contained while escaping physically. Production callers pass canonical roots; external callers must canonicalize first.
 pub fn covering_is_authorized(
     ownership: OutputOwnershipClass,
     covering: &[PathBuf],
@@ -1643,14 +1507,7 @@ impl<'a> AuthorizationContext<'a> {
 
     /// Whether this group is inside an authorized boundary.
     ///
-    /// Artifact classes may proceed. `Uncertain` never does, and an
-    /// allow-list entry is not consulted for it.
-    ///
-    /// `Shared` and `ExternalUnproven` are Cargo-reported artifact
-    /// directories. Idle ones are cleanable even when they sit outside the
-    /// cleanup root; the proof still requires the cache marker, a real
-    /// directory, and no source tree. `PrivateBounded` still has to sit
-    /// inside a cleanup root or an allowed root.
+    /// `Uncertain` never proceeds and is not authorized by the allow-list. Idle Cargo-reported `Shared` and `ExternalUnproven` artifact directories may be cleaned outside the cleanup root, but still require a cache marker, a real directory, and no source tree. `PrivateBounded` must be inside a cleanup root or allowed root.
     pub fn admits(
         &self,
         ownership: OutputOwnershipClass,
@@ -1786,17 +1643,9 @@ pub fn ownership_skip_detail(ownership: OutputOwnershipClass) -> String {
     }
 }
 
-/// The verdict of a unit-wide cleanup block.
+/// Typed verdict for a unit-wide cleanup block.
 ///
-/// The two arms are the machine contract, and they are **typed** rather than
-/// recovered from the message text: an authorization-infrastructure failure
-/// (a misconfigured, unreadable or unresolvable root) blocks the whole scope
-/// with exit `1`, while every other verdict is a per-unit skip with exit `0`.
-///
-/// Parsing the prose instead would let a *directory name* decide the exit
-/// code — the per-unit skip detail embeds the physical output path, so a
-/// shared output directory literally called `cleanup authorization root`
-/// turned a skip into a scope block.
+/// Authorization-infrastructure failures (misconfigured, unreadable, or unresolvable roots) block the scope with exit `1`; other verdicts skip one unit with exit `0`. Never parse prose for this distinction: a physical output path in detail could otherwise determine the exit code.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BlockReason {
     /// Authorization infrastructure failure: a misconfigured, unreadable or
@@ -1821,17 +1670,11 @@ impl BlockReason {
     }
 }
 
-/// First blocking reason for a whole CleanupUnit, or `Ok(())`.
+/// First blocking reason for a whole `CleanupUnit`, or `Ok(())`.
 ///
-/// A workspace is destructively cleanable only if *every* physical output
-/// group the Cargo invocation can affect is an idle artifact directory:
-/// `PrivateBounded`, `Shared`, or `ExternalUnproven`, measured, and outside
-/// the recency window. `Uncertain` output, an unmeasured group, or an
-/// unauthorized private path blocks the whole unit. One `cargo clean` would
-/// touch every group, so a private target cannot carry an uncertain sibling.
+/// Every affected group must be a measured, idle artifact directory (`PrivateBounded`, `Shared`, or `ExternalUnproven`) outside the recency window. Uncertain output, an unmeasured group, or an unauthorized private path blocks the whole unit; one Cargo invocation cannot carry an uncertain sibling.
 ///
-/// Returns one actionable reason naming the failing output kind, path, and
-/// class. No Cargo process is spawned for any subset of a unit.
+/// Returns an actionable reason naming the failing output kind, path, and class. No subset of a unit is spawned.
 pub fn unit_block_reason(
     unit: &workspace::CleanupUnit,
     clean_root: &Path,
@@ -2044,32 +1887,17 @@ pub fn clean_with_roots_policy_selector(
     )
 }
 
-/// The admission premise a provenance-aware caller proved before invoking the
-/// engine: `omitted` paths were positively absent/non-directory when the
-/// combined ownership universe was bounded, so their reappearance (or
-/// unreadability) invalidates that boundary.
+/// Admission evidence from a provenance-aware caller: `omitted` paths were positively absent or non-directories when the ownership universe was bounded; reappearance or unreadability invalidates that boundary.
 ///
-/// When `premise` is present, the engine re-examines it with fresh
-/// `symlink_metadata` (no timers, sleeps, or cached metadata) at the last
-/// responsible moment: before the first candidate reaches final proof and
-/// before every later Cargo spawn. A violated premise blocks the pending and
-/// all later candidates with a typed whole-scope block instead of spawning.
-/// Policy-skipped units never reach proof and need no guard: nothing spawns
-/// for them either way.
+/// Recheck with fresh `symlink_metadata` before the first candidate's final proof and every later Cargo spawn. A violated premise blocks pending and later candidates with a typed whole-scope block. Policy-skipped units need no guard because they never spawn.
 #[derive(Clone, Debug, Default)]
 pub struct AdmissionPremise {
     pub omitted: Vec<crate::policy::AutomaticOmission>,
 }
 
-/// The resolved ownership universe: manifest discovery, workspace resolution,
-/// physical grouping, fail-fast analysis, CleanupUnit construction, and the
-/// operator's selection applied to the resulting units.
+/// Resolved ownership universe: discovery, workspace resolution, physical grouping, fail-fast analysis, unit construction, and selection.
 ///
-/// This exists as one named value rather than as loose locals so that the
-/// destructive engine and the read-only `cargo cleanme -i` candidate listing
-/// run **the same proof**. A second copy of this pipeline would be a second
-/// ownership proof free to drift from the first, and the rows the interactive
-/// list offers would stop being the rows the engine acts on.
+/// The destructive engine and read-only `cargo cleanme -i` listing share this pipeline so offered rows and engine units use the same ownership proof.
 struct ResolvedUniverse {
     roots: Vec<PathBuf>,
     cleanup_phase: ScanPhase,
@@ -2103,12 +1931,9 @@ struct ResolvedUniverse {
     out_of_scope_unresolved: usize,
 }
 
-/// Root validation, manifest discovery, and full ownership resolution.
+/// Validates roots and resolves the complete ownership universe without mutation.
 ///
-/// Read-only: it spawns `cargo metadata` through the supplied runner, exactly
-/// as the cleanup engine does, but it never spawns `cargo clean` and mutates
-/// nothing on disk. That makes it the correct basis for an interactive listing
-/// and for any future dry inspection path.
+/// Read-only: may spawn `cargo metadata` through the supplied runner, never `cargo clean`, and does not mutate disk.
 #[allow(clippy::too_many_arguments)]
 fn discover_and_resolve_universe(
     roots: &[PathBuf],
@@ -2145,14 +1970,10 @@ fn discover_and_resolve_universe(
     // Discovery (manifest-first, no Cargo yet).
     observer.phase(cleanup_phase);
     let discovery_start = std::time::Instant::now();
-    // The walk is **per root**, so a traversal error can be attributed
-    // to the root that produced it. A traversal error carries no path — the
-    // upstream walk's error event has no child path — so the root is the only
-    // attribution available, and the Full cleanup's proof boundary is the
-    // learned root. One walk per root is also the question the per-root
-    // verdict asks; a single walk over the whole root set could only answer
-    // "did *something* fail", which is the whole-system question
-    // withdrew.
+    // Walk each root separately: traversal errors carry no child path, so
+    // attribute them to the root that produced them. This supports the Full
+    // cleanup's per-learned-root boundary; one combined walk could report only
+    // that something failed, not which root's coverage is incomplete.
     let mut manifests: Vec<PathBuf> = Vec::new();
     let mut diagnostics: Vec<ScanDiagnostic> = Vec::new();
     let mut counters = crate::domain::ScanCounters::default();
@@ -2288,10 +2109,8 @@ fn assess_cleanup_boundary(
     let (unbounded_participants, finite_claims) = classify_output_claims(&blocking_participants);
     let mut root_blocks: Vec<LearnedRootBlock> = Vec::new();
 
-    // Only in-boundary discovery uncertainty blocks. Out-of-scope
-    // diagnostics stay visible in the diagnostics list; they never block.
-    // Report the actual read-only resolution outcome instead of returning
-    // misleading zero workspace/unit counts before Cargo was attempted.
+    // Only in-boundary discovery uncertainty blocks; keep out-of-scope
+    // diagnostics visible but non-blocking and report actual resolution counts.
     // A Full cleanup attributes a diagnostic to the learned root whose walk
     // produced it. Only a diagnostic that belongs to no root blocks
     // the run.
@@ -2347,13 +2166,9 @@ fn assess_cleanup_boundary(
         return None;
     }
 
-    // Edge: reported notes never block proceeding units — but a run
-    // that proves zero units against unproven participants proves nothing.
-    // Exiting 0 there would be the silent no-op: no rows, no block, no
-    // failure, and an operator script reading "success". Fail closed with
-    // the standard unproven-ownership block. Units merely unselected
-    // (outside the anchor) do not count: the elsewhere case reports
-    // skipped rows and stays exit 0.
+    // Report-only notes cannot authorize an empty successful run: if no
+    // unit is proven and unresolved participants remain, block fail-closed.
+    // Units removed only by selection are reported as skips, not blocked.
     if units.is_empty()
         && unselected.is_empty()
         && !(blocking_participants.is_empty() && reported_participants.is_empty())
@@ -2464,19 +2279,13 @@ fn report_unselected_cleanup_units(
     report: &mut CleanReport,
     observer: &dyn ProgressObserver,
 ) {
-    // Cleanup phase is determinate only after complete ownership coverage is
-    // established. Announce the CleanupUnit total through the observer.
+    // Announce the unit total only after complete ownership coverage is established.
     observer.units_total(cleanup_phase, units.len() as u64);
-
-    // Units removed by the operator's selection are reported, never dropped.
-    // They were discovered, resolved, sized and classified exactly like the
-    // candidates; they simply were not asked for. Silence here would be the
     // Silent-no-op defect in a new place.
-    //
-    // One row per excluded unit, not one synthetic summary row: the report's
-    // row identity is a workspace path, and the operator's next question after
-    // "why wasn't this cleaned?" is always "which one?", which a summary row
-    // cannot answer without inventing a path that is on disk.
+
+    // Report each excluded unit rather than dropping it: it was discovered,
+    // resolved, sized, and classified but not selected. Keep one row per unit
+    // so the operator can identify the workspace, not just a synthetic total.
     for unit in unselected {
         let (reason_code, detail) = match selection.exclusion_reason(&unit.root) {
             Some((code, detail)) => (code, detail),
@@ -2618,21 +2427,15 @@ pub fn clean_with_roots_policy_selector_guarded(
     );
 
     // Filled on the first candidate that reaches the final proof; shared by
-    // every later candidate in this run (H3/O1).
+    // every later candidate in this run.
     let mut hoisted: Option<ProofUniverse> = None;
     let blocked_root_paths: Vec<PathBuf> =
         root_blocks.iter().map(|block| block.root.clone()).collect();
     let finite_fingerprint = claim_fingerprint(&finite_claims);
     let unbounded_count = unbounded_participants.len();
-    // Recheck output-environment provenance before every unit dispatch.
-    // Compare captured `CARGO_TARGET_DIR` and `CARGO_BUILD_BUILD_DIR`.
-    // `None` and empty values differ.
-    // Drift blocks remaining units before another Cargo spawn.
-    // Simulate applies the same gate as Execute.
-    // Stale output placement fails closed.
-    // Resolve authorization roots once for the run.
-    // Reuse this loop-invariant context for every unit.
-    // This avoids repeated filesystem work.
+    // Recheck output-environment provenance before each dispatch (`None`
+    // differs from empty); drift blocks remaining units in every mode. Resolve
+    // authorization roots once and reuse the context for all units.
     let authorization = AuthorizationContext::new(&roots, allowed_output_roots);
     // One physical artifact directory is cleaned once. A later workspace that
     // shares it is reported, and its bytes are not counted again.
@@ -2749,14 +2552,7 @@ fn push_skipped_cleanup_result(
     });
 }
 
-// The same row, with the size the decision was actually made against.
-//
-// `unit.bytes` is the scan-time measurement; a size-based decision is
-// made against the size measured again at proof time. A row that
-// published the scan-time figure while its `detail` quoted the
-// proof-time one described two different numbers for one unit, and a
-// consumer reconciling the summary total against the per-unit
-// `before_bytes` got a mismatch no field explains.
+// Skipped row using the proof-time size that governed the decision, not the earlier scan-time measurement, so `before_bytes` and detail describe the same value.
 fn push_skipped_cleanup_result_with_size(
     report: &mut CleanReport,
     unit: &workspace::CleanupUnit,
@@ -2910,15 +2706,10 @@ fn cleanup_blocking_phase(
     cleanup_phase: ScanPhase,
     observer: &dyn ProgressObserver,
 ) -> PhaseOutcome<()> {
-    // Unit-wide destructive gate. Every physical group the invocation can
-    // affect must be an idle artifact directory: private, shared, or
-    // external, and measured. Uncertain output blocks the unit.
-    // No Cargo process is spawned for any subset of a unit.
-    // Authorization *infrastructure* failure (misconfigured or
-    // unreadable roots) is a scope-level block (exit 1), not N per-unit
-    // `SkippedUnauthorized` rows (exit 0). Only `Err` takes this path;
-    // `Ok(false)` (private but outside the boundary) stays a per-unit
-    // skip, so authorization still cannot promote.
+    // Gate the whole unit: every affected group must be measured, idle artifact
+    // output; uncertain output blocks, and no subset is spawned. Authorization
+    // infrastructure errors block the scope (exit 1); `Ok(false)` for private
+    // output outside the boundary is a per-unit skip (exit 0), never promotion.
     if let Err(reason) = unit_block_reason_roots_with(unit, authorization) {
         if reason.is_authorization_infrastructure() {
             report.scope_blocked = Some(ScopeBlock::new(
@@ -3088,18 +2879,13 @@ fn cleanup_proof_phase(
     cleanup_phase: ScanPhase,
     observer: &dyn ProgressObserver,
 ) -> Result<PhaseOutcome<ExecutionProof>, AppError> {
-    // Single final CleanupUnit proof shared by
-    // Preview/Simulate/Execute, re-validated against the complete bounded
-    // ownership universe. Simulate runs every non-mutating gate Execute
-    // runs and only diverges by not spawning Cargo.
-    // H3/O1: the ownership universe is re-proven once for the whole run,
-    // on the first candidate that reaches the proof. Lazy so a run where
-    // every unit is skipped by policy still spawns nothing.
+    // One final proof serves all modes over the complete bounded universe.
+    // Simulate runs every gate without spawning Cargo. Lazily refresh the
+    // ownership universe once when the first candidate reaches proof, so a
+    // run whose units are all policy-skipped still spawns nothing.
     let hoisted = hoisted.get_or_insert_with(|| {
-        // The refresh re-applies the boundary rule against the
-        // fresh workspaces. Scan-time out-of-boundary and passenger
-        // unknowns stay tolerated; only a fresh in-boundary `MergeAll`
-        // invalidates the run.
+        // Reapply the boundary against fresh workspaces: tolerate out-of-boundary
+        // and passenger unknowns; only fresh in-boundary `MergeAll` invalidates.
         ProofUniverse::refresh(
             workspaces,
             roots,
@@ -3110,10 +2896,8 @@ fn cleanup_proof_phase(
             recency_seconds,
         )
     });
-    // A universe that could not be re-proven invalidates every
-    // candidate, like scan-time incompleteness (exit 1 via scope_blocked),
-    // not N per-unit skips (exit 0). Per-candidate refresh failures below
-    // stay per-unit skips.
+    // An unprovable universe blocks all candidates (exit 1), unlike a
+    // per-candidate refresh failure, which is a skip (exit 0).
     if let Err(failure) = hoisted.get() {
         report.scope_blocked = Some(ScopeBlock::new(
             ScopeBlockReason::OwnershipUnproven,
@@ -3320,13 +3104,9 @@ fn cleanup_dispatch_phase(
             }
             let frozen = proof.frozen_env.clone();
             // Last-moment covering-root recheck: the proof's step-9 check
-            // is a moment old by the time we spawn. A symlink swap of a
-            // covering root in that window would redirect `cargo clean`
-            // outside the proven boundary, so re-prove here with the
-            // same gate and skip instead of spawning on any failure.
-            // `prove_covering_roots` maps unreadable roots to
-            // `SkippedUncertain` (via `covering_inspect_failure`), not
-            // `Changed`, so the code still distinguishes the response.
+            // Last-moment covering-root recheck closes the symlink-swap window
+            // before spawn. Any failure skips; unreadable roots map to
+            // `SkippedUncertain`, not `Changed`.
             if let Err(failure) = prove_covering_roots(&proof.covering) {
                 push_skipped_cleanup_result(report, unit, failure.detail, None, failure.code);
                 observer.unit_completed(cleanup_phase);
@@ -3505,26 +3285,18 @@ pub struct CleanupCandidate {
 }
 
 impl CleanupCandidate {
+    /// bytes, authorization) and selector capability live in the engine, and
     /// Whether this unit can reach `cargo clean` on its ownership evidence alone.
     ///
-    /// This is a *presentation* hint about ownership only. It is deliberately
-    /// not an eligibility verdict: policy gates (`include`/`exclude`, minimum
-    /// bytes, authorization) and selector capability live in the engine, and
-    /// duplicating them here is how a listing starts disagreeing with the run.
+    /// Presentation hint about ownership, not an eligibility verdict. Policy and selector gates stay in the engine so the listing cannot disagree with the run.
     pub fn provably_private(&self) -> bool {
         self.ownership == OutputOwnershipClass::PrivateBounded
     }
 }
 
-/// Human detail for a blocked interactive listing, with bounded participant
-/// paths and the workspace-membership hint when it applies.
+/// Bounded, sanitized human detail for blocked interactive listings, including participant paths and workspace hints when applicable.
 ///
-/// This is the listing counterpart of the engine's blocked-report rendering in
-/// `CleanReport::render`: the block message alone carries a count, which never
-/// told the operator which manifest to fix or which healthy workspace to clean
-/// explicitly instead. Paths are sanitized (no control characters, bounded
-/// length, at most five) because this surfaces on a human terminal; JSON and
-/// log consumers read `unresolved_ownership` / counts instead.
+/// The block message gives only a count; JSON and log consumers use `unresolved_ownership` and counts.
 pub fn blocked_listing_detail(
     block: &ScopeBlock,
     unresolved: &[UnresolvedOwnershipParticipant],
@@ -3569,28 +3341,19 @@ pub fn blocked_listing_detail(
     detail
 }
 
-// Group physical identities directly.
-// Split unresolved manifests by cleanup boundary.
-// Outside participants remain diagnostic-only.
-// Passengers and scope notes are report-only.
-// Active in-boundary `MergeAll` may block.
-// Refresh manifests before each dispatch.
-// Changes fail closed.
+// Group physical identities directly; split unresolved manifests by boundary. Outside participants, passengers, and scope notes are report-only; active in-boundary `MergeAll` may block. Refresh manifests before each dispatch and fail closed on changes.
 
-/// Universe-stability predicate: the rediscovered manifest set must equal
-/// the hoisted snapshot exactly — growth, shrinkage, or any difference blocks
-/// the remaining scope instead of proceeding against a stale claimant set.
-///
-/// Kept pure so the TOCTOU test can prove changed sets are detected.
-/// An always-stable stub would incorrectly accept manifest growth.
+/// Whether the rediscovered manifest set exactly matches the hoisted snapshot; growth, shrinkage, or any difference blocks remaining scope against stale claimants.
 fn universe_manifests_stable(initial: &[PathBuf], fresh_sorted: &[PathBuf]) -> bool {
     initial == fresh_sorted
 }
 
-/// The read-only result of listing cleanup candidates.
+/// Read-only candidate listing; it never authorizes cleanup.
 #[derive(Clone, Debug, Default)]
 pub struct CandidateListing {
     pub candidates: Vec<CleanupCandidate>,
+    /// This runs the identical discovery and ownership-resolution pipeline the
+    /// Resolve the cleanup units a selection may choose from, without cleaning any
     /// A whole-scope block raised during resolution, if any.
     ///
     /// The interactive session must refuse to present a selection when this is
@@ -3601,23 +3364,11 @@ pub struct CandidateListing {
     pub unresolved_ownership: Vec<UnresolvedOwnershipParticipant>,
     pub selected_roots: Vec<PathBuf>,
     pub resolved_workspaces: usize,
-    /// Discovery diagnostics observed while listing; also the reason a block may
-    /// exist.
+    /// Discovery diagnostics observed while listing; these may raise a block.
     pub diagnostics: usize,
 }
 
-/// Resolve the cleanup units a selection may choose from, without cleaning any
-/// of them (work package D).
-///
-/// This runs the identical discovery and ownership-resolution pipeline the
-/// engine runs — [`discover_and_resolve_universe`] — so the offered rows are the
-/// engine's own units. It spawns `cargo metadata`, never `cargo clean`.
-///
-/// It is **not** a promise about what the subsequent cleanup run will do. The
-/// engine re-discovers, re-resolves, and re-proves ownership per spawn against
-/// the complete universe, and it applies policy gates this
-/// listing does not model. Listing early is for the operator's benefit; it can
-/// never stand in for the final proof.
+/// Resolve selected units without cleaning them. Uses the engine's discovery and ownership pipeline (`cargo metadata`, never `cargo clean`), but does not promise cleanup: the engine re-proves against the complete universe and applies policy gates before each spawn.
 pub fn list_cleanup_candidates(
     roots: &[PathBuf],
     recency_seconds: u64,
@@ -3809,7 +3560,7 @@ fn proof_skip_code(detail: &str) -> CleanupReasonCode {
         || detail.contains("overlap")
         // A workspace that changed identity or vanished really did change; the
         // remaining "could not be re-proven" failures are Cargo/discovery
-        // failures and must not be reported as a change (L9).
+        // failures and must not be reported as a change.
         || detail.contains("changed identity")
         || detail.contains("vanished")
         || detail.contains("disappeared")
@@ -3844,34 +3595,15 @@ fn observe_unit_groups(observer: &dyn ProgressObserver, unit: &workspace::Cleanu
     }
 }
 
-/// The proof boundary is the selected scope, not the discovered
-/// universe. Discovery still covers everything (narrowing it would promote
-/// `Shared` to `PrivateBounded`), but only unprovable
-/// participants *inside* the boundary can block a dispatch.
+/// The selected scope is the proof boundary, not the discovered universe. Keep discovery broad so shared output cannot become `PrivateBounded` by omission; only unprovable participants inside the boundary block.
 ///
-/// `All` selects everything (explicit roots and `--full` keep today's
-/// behavior exactly). `Ancestry`/`Roots` admit the anchor/roots; matching is
-/// bidirectional — an unresolvable parent manifest above the anchor could own
-/// the anchor's output — and therefore fail-closed. Comparison is
-/// canonical-or-raw on both sides so a symlinked prefix (macOS `/var` vs
-/// `/private/var`) cannot fail open. An unresolved selection never reaches the
-/// engine and is treated as blocking everything.
+/// `All` selects everything. `Ancestry` and `Roots` match in both containment directions because a parent manifest may own the anchor's output. Compare canonical-or-raw paths to prevent symlinked prefixes from failing open. An unresolved selection blocks everything.
 ///
-/// It is **not** the same predicate as [`CleanupSelection::admits`], and the
-/// difference is deliberate: the two answer different questions. `admits` asks
-/// *which units are candidates*, and compares a **workspace root** against the
-/// anchor — so its `Roots` arm is exact equality, and an unresolved
-/// `WorkingDirectory` anchor selects nothing. This asks *which manifests are
-/// inside the proof boundary*, and compares a **manifest** against the roots
-/// with containment in both directions; an unresolved selection never gets
-/// here, so `WorkingDirectory` admits everything.
-///
-/// Where the two differ, this one admits **more**, so an unresolved
-/// participant inside the boundary blocks rather than slipping through.
+/// Unlike [`CleanupSelection::admits`], this tests manifests inside the proof boundary, not workspace roots as candidates. `admits` uses exact equality for `Roots` and an unresolved `WorkingDirectory` selects nothing; this predicate uses bidirectional containment, and a resolved `WorkingDirectory` admits all manifests. Thus unresolved participants inside the boundary block rather than slip through.
 fn boundary_admits(selection: &CleanupSelection, manifest: &Path) -> bool {
     fn under(path: &Path, root: &Path) -> bool {
-        let canon_path = workspace::canonical_or_raw(path);
-        let canon_root = workspace::canonical_or_raw(root);
+        let canon_path = traverse::canonical_or_raw(path);
+        let canon_root = traverse::canonical_or_raw(root);
         canon_path.starts_with(&canon_root) || canon_root.starts_with(&canon_path)
     }
     match selection {
@@ -3879,19 +3611,11 @@ fn boundary_admits(selection: &CleanupSelection, manifest: &Path) -> bool {
         CleanupSelection::WorkingDirectory => true,
         CleanupSelection::Ancestry(anchor) => under(manifest, anchor),
         CleanupSelection::Roots(roots) => roots.iter().any(|root| under(manifest, root)),
-        // The excluded root is outside the proof boundary as well as out of
-        // the candidate set. The per-root rule makes the Full cleanup's proof
-        // boundary the **proven** learned root: "It blocks each learned root
-        // whose own traversal did not complete, and reports those roots with
-        // a typed reason." The excluded root's uncertainty is therefore
         // reported, not blocking — the treatment already gives every
-        // out-of-boundary unprovable.
-        //
-        // This is not the shortcut: the excluded root's manifests are
-        // still discovered, resolved and classified, so the universe does not
-        // narrow and a shared output between a proven root and an unproven one
-        // stays `Shared`. An idle shared directory is still cleanable. What the exclusion narrows
-        // is the *proof*, not the *discovery*.
+        // Excluded roots are outside the proof boundary and candidate set: their
+        // incomplete coverage is reported, not blocking. Keep their manifests
+        // discovered and classified, preserving shared ownership. Exclusion
+        // narrows proof and candidates, never discovery.
         CleanupSelection::ExcludeRoots { inner, roots } => {
             inner.admits(manifest)
                 && !roots
@@ -3903,16 +3627,7 @@ fn boundary_admits(selection: &CleanupSelection, manifest: &Path) -> bool {
 
 /// Splits unresolved participants by the selected proof boundary.
 ///
-/// - Out-of-boundary: diagnostic-only; never blocks.
-///   Healthy boundaries may proceed despite poison elsewhere.
-///   `out_of_anchor_poison_does_not_block_anchor` pins this rule.
-///
-/// - In-boundary `PassengerOf`/`ScopeNote`: report-only.
-///   Cargo identified the owner or scope; no unknown owner remains.
-///   These dispositions never block cleanup.
-///
-/// - In-boundary `MergeAll`: blocks only while the manifest may be active.
-///   Stale unresolved manifests are report-only.
+/// Out-of-boundary participants are diagnostic-only and never block: healthy boundaries may proceed despite poison elsewhere, and `out_of_anchor_poison_does_not_block_anchor` pins that rule. In-boundary `PassengerOf`/`ScopeNote` participants are report-only, because Cargo identified their owner or scope and no unknown owner remains. In-boundary `MergeAll` blocks only while its manifest may be active; stale unresolved manifests are report-only.
 ///
 /// Returns `(blocking, reported_in_boundary, out_of_boundary)`.
 fn split_unresolved_for_boundary(
@@ -3947,12 +3662,7 @@ fn split_unresolved_for_boundary(
     (blocking, reported, out_of_scope)
 }
 
-/// Whether an unresolved manifest must still protect overlapping artifacts.
-///
-/// A tree whose sources are stale does not. The artifacts are rebuildable,
-/// and the projects that are actually being worked on are protected by their
-/// own recency. A tree that was touched inside the window, or whose sources
-/// cannot be statted, still protects.
+/// Whether an unresolved manifest must protect overlapping artifacts. Stale sources do not; recent activity or unstatable sources protect because active projects remain guarded by their own recency.
 fn unresolved_may_be_active(
     participant: &UnresolvedOwnershipParticipant,
     recency_seconds: u64,
@@ -3992,18 +3702,7 @@ fn unbounded_blocking_count(
     classify_output_claims(&blocking).0.len()
 }
 
-/// Count of discovery-phase diagnostics inside the boundary.
-///
-/// A diagnostic that carries a path is judged by that path. A diagnostic with
-/// **no path** — a traversal error — cannot be attributed to a subtree: the
-/// upstream walk's error event has no child path. It is attributed to the
-/// **root whose walk produced it**, which is why the walk is per root.
-/// A root outside the proof boundary does not block: its uncertainty was
-/// disclosed and that root was skipped, which is the per-root rule
-/// adopted in place of the withdrawn whole-system rule.
-///
-/// A diagnostic that belongs to no root's walk cannot be attributed at all,
-/// and an unattributable diagnostic is in-boundary — fail closed.
+/// Counts discovery diagnostics inside the proof boundary. Path-bearing diagnostics use their path; a pathless traversal error is attributed to the root whose walk produced it. An excluded root's disclosed uncertainty does not block. Diagnostics attributable to no root are in-boundary and block fail-closed.
 fn boundary_discovery_diagnostic_count(
     diagnostics: &[ScanDiagnostic],
     discovery_diagnostic_count: usize,
@@ -4035,9 +3734,7 @@ fn boundary_discovery_diagnostic_count(
 /// universe (every resolved workspace) plus one CleanupUnit per workspace that
 /// has reportable affected output.
 ///
-/// The destructive candidate is the workspace unit, not the physical
-/// group; distinct target/build groups belong to one unit because one
-/// `cargo clean` invocation can affect both.
+/// A workspace unit, not an individual group, is the destructive candidate because one `cargo clean` may affect multiple target/build groups.
 struct CleanupScope {
     workspaces: Vec<ResolvedWorkspace>,
     units: Vec<workspace::CleanupUnit>,
@@ -4063,7 +3760,7 @@ fn resolve_cleanup_scope(
     observer: &dyn ProgressObserver,
     selection: &CleanupSelection,
 ) -> Result<CleanupScope, AppError> {
-    // Workspace resolution (cached, sequential).
+    // Resolve workspaces through the cached Cargo seam.
     let adapter = WorkspaceCleanupAdapter { runner };
     let coverage = workspace::resolve_workspaces_with_coverage(
         manifests,
@@ -4170,23 +3867,12 @@ impl CargoRunner for WorkspaceCleanupAdapter<'_> {
     }
 }
 
-/// Validated pre-spawn CleanupUnit proof consumed immediately to build the
-/// Cargo command.
+/// Validated pre-spawn proof for one `CleanupUnit`, consumed immediately to build the Cargo command.
 ///
-/// The proof binds the complete frozen state of ONE workspace
-/// CleanupUnit — canonical workspace root + root manifest, canonical member
-/// set, canonical target, canonical build/capability, the complete
-/// deduplicated physical covering-root union the invocation can affect,
-/// pre-clean union bytes, ownership class, authorization decision, cache-marker
-/// validity, fresh source activity, fresh output activity, and frozen
-/// environment/arguments — all re-proven against the complete bounded
-/// ownership universe discovered under the bounded root.
+/// It binds canonical workspace/root manifest/member identities, target and build capability, the complete deduplicated affected covering-root union and pre-clean bytes, ownership and authorization, marker validity, fresh source/output activity, and frozen environment/arguments, all re-proven against the complete bounded universe.
 ///
-/// Generated by [`final_cleanup_proof`] immediately before spawn and consumed
-/// with no intervening mutation window beyond the spawn itself. This
-/// minimizes (but does not eliminate) TOCTOU races and fails closed. No
-/// earlier RawGroup is consulted for mutation decisions after proof
-/// generation.
+/// [`final_cleanup_proof`] generates it immediately before spawn; no mutation intervenes. This limits but cannot eliminate TOCTOU races. It fails closed, and earlier `RawGroup` data cannot drive mutation decisions.
+
 #[derive(Clone, Debug)]
 pub struct ExecutionProof {
     pub workspace_roots: Vec<PathBuf>,
@@ -4224,22 +3910,9 @@ fn output_identity_strict(physical: &Option<PathBuf>, logical: &Path) -> Option<
     }
 }
 
-/// Target/build identity pair for the final proof.
+/// Compares logical and physical target/build identity during final proof.
 ///
-/// A configured-but-never-built output dir reports `exists: false` with no
-/// physical identity on both the scan-time and fresh sides. The strict
-/// identity above maps that to `None` on both sides, which would fail the
-/// unit as `Unproven` forever even though the unit legitimately formed from
-/// the measured sibling group (scan-time missing roots are invisible to the
-/// graph and excluded from `unmapped`). Two missing sides with the same
-/// logical path compare equal here; an existence flip or a logical change
-/// is `Changed` (still fail-closed); only a present-but-unresolvable side
-/// is `Unproven`.
-/// The proof's "the output changed under us" failure.
-///
-/// One message shape for every changed-output failure: the kind noun is
-/// the only thing that differs between them, and the reason code is the
-/// same.
+/// Two missing outputs with the same logical path match; appearance, disappearance, or logical-path change is `Changed`. A present but unresolvable side is `Unproven`.
 fn proof_changed_before_cleanup(kind: &str, old: &Path, new: &Path) -> ProofFailure {
     ProofFailure::new(
         CleanupReasonCode::SkippedChangedBeforeCleanup,
@@ -4251,11 +3924,7 @@ fn proof_changed_before_cleanup(kind: &str, old: &Path, new: &Path) -> ProofFail
     )
 }
 
-/// The proof's "the output appeared or disappeared" failure.
-///
-/// The same reason code as a changed output, and a different rendering:
-/// the operator's next step is to look for a build that started or
-/// stopped, not for a moved directory.
+/// Reports an output appearing or disappearing; the operator should check for a build starting or stopping, not a moved directory.
 fn proof_presence_changed_before_cleanup(kind: &str, old: &Path, new: &Path) -> ProofFailure {
     ProofFailure::new(
         CleanupReasonCode::SkippedChangedBeforeCleanup,
@@ -4469,13 +4138,7 @@ fn refresh_proof_universe(
 
 /// One hoisted re-resolution of the complete bounded ownership universe.
 ///
-/// The universe every candidate is proven against is the same for the whole
-/// run, so it is re-resolved once here instead of once per candidate: the old
-/// per-candidate refresh cost O(N^2) Cargo spawns and O(N) full directory
-/// re-walks for N workspaces (measured: 8 workspaces = 192 spawns, 2.7 s; the
-/// growth is quadratic, not the constant). Each candidate still re-resolves
-/// its *own* workspace through Cargo, so a workspace that changed after this
-/// snapshot is still caught before anything is cleaned.
+/// Refresh the shared universe once per run rather than once per candidate; each candidate still re-resolves its own workspace through Cargo, catching changes before cleanup.
 struct ProofUniverse {
     fresh: Option<Vec<ResolvedWorkspace>>,
     failure: Option<ProofFailure>,
@@ -4512,10 +4175,7 @@ impl ProofUniverse {
     }
     /// The refreshed universe, or the typed reason it could not be re-proven.
     ///
-    /// The error is constructed with `ProofFailure::new` at the failure
-    /// site, never derived from message text via `proof_skip_code`, so prose
-    /// edits cannot silently reclassify the machine contract. The legacy
-    /// `From<String>` fallback remains for external callers only, and
+    /// Proof errors use `ProofFailure::new` with an explicit code, never message-derived classification. The legacy `From<String>` fallback is external only.
     /// `scripts/check-proof-reason-codes.py` fails the build if a proof
     /// failure is ever constructed from a string.
     fn get(&self) -> Result<&[ResolvedWorkspace], ProofFailure> {
@@ -4616,14 +4276,10 @@ fn refresh_combined_universe(
         refreshed_counters.cargo_locate_nanos,
     );
     if !coverage.unresolved.is_empty() {
-        // The refresh re-applies the boundary rule against the
-        // fresh workspaces instead of carrying a scan-time tolerated list.
-        // Out-of-boundary unknowns stay ignored; in-boundary passengers and
-        // scope notes stay reported; only a fresh in-boundary `MergeAll`
-        // invalidates the refresh. Recomputing (rather than tolerating
-        // scan-time manifests by path) also fails closed when a scan-time
-        // passenger's owner disappears mid-run — the fresh disposition is
-        // `MergeAll`, which blocks.
+        // Reapply the boundary against fresh workspaces: out-of-boundary
+        // unknowns remain ignored, passengers/scope notes reported, and only
+        // fresh in-boundary `MergeAll` blocks. Recompute dispositions so an
+        // owner disappearing mid-run cannot preserve a stale passenger status.
         let (blocking, _, _) = split_unresolved_for_boundary(
             &coverage.unresolved,
             &coverage.workspaces,
@@ -4755,31 +4411,11 @@ fn refresh_proof_universe_with_limit(
     Ok(refreshed_universe)
 }
 
-/// Single final CleanupUnit proof shared by Preview/Simulate/Execute.
+/// Final non-mutating `CleanupUnit` proof shared by Preview, Simulate, and Execute.
 ///
-/// Runs every non-mutating pre-spawn gate Execute runs before the actual Cargo
-/// clean spawn, over the complete bounded ownership universe:
+/// Over the complete bounded ownership universe, it verifies: unit-wide ownership, authorization, and measurement; fresh resolution of all discovered workspaces and rebuilds the physical output graph; candidate identity/member stability and target/build logical/physical identity; complete `OutputSet` remapping; unchanged covering union with every affected group `PrivateBounded`; no overlap from another workspace, including symlink or uncertain roots; fresh source/output activity; covering-root existence, directory type, non-symlink status, and Cargo markers; and frozen Cargo environment/arguments.
 ///
-/// 1. unit-wide ownership/authorization/measurement gate;
-/// 2. fresh re-resolution of every workspace discovered under the bounded
-///    root;
-/// 3. rebuild of the complete fresh physical output graph;
-/// 4. candidate workspace identity and member-set stability;
-/// 5. target/build logical+physical identity stability;
-/// 6. remap of the complete candidate OutputSet onto fresh physical groups;
-/// 7. same expected physical covering union, every affected fresh group
-///    `PrivateBounded`;
-/// 8. no other discovered workspace (including symlink/uncertain roots) may
-///    overlap the candidate's affected output;
-/// 9. fresh source activity for the candidate workspace;
-/// 10. fresh output activity for every affected covering root;
-/// 11. covering-root existence/type/no-symlink and Cargo cache markers;
-/// 12. frozen Cargo environment/arguments from the fresh OutputSet.
-///
-/// Returns `Ok(proof)` only when all gates succeed; `Err(reason)` is a clean
-/// skip reason. Never spawns Cargo. Fails closed: any workspace that could
-/// affect the bounded ownership graph and cannot be re-resolved makes the
-/// candidate non-cleanable for that pass.
+/// Returns `Ok(proof)` only if every gate passes, otherwise a clean skip reason. It never spawns Cargo and fails closed if a workspace that could affect the bounded ownership graph cannot be re-resolved.
 #[allow(clippy::too_many_arguments)]
 pub fn final_cleanup_proof(
     unit: &workspace::CleanupUnit,
@@ -5365,7 +5001,7 @@ fn final_cleanup_proof_roots(
             let mut v: Vec<PathBuf> = fresh_ws
                 .members
                 .iter()
-                .map(|m| workspace::canonical_or_raw(&m.source_root))
+                .map(|m| traverse::canonical_or_raw(&m.source_root))
                 .collect();
             v.sort();
             v.dedup();
@@ -5455,10 +5091,9 @@ fn frozen_env(ctx: &RevalidatedContext) -> Result<Vec<(OsString, OsString)>, Pro
     // - CARGO_TARGET_DIR is always pinned to the resolved target.
     // - CARGO_BUILD_BUILD_DIR is always pinned too: to the resolved build
     //   directory when Cargo reports one, and otherwise to the target itself.
-    //   An inherited value can no longer redirect the clean into a directory
-    //   that was never proven (M9), and an inherited value no longer forces a
-    //   blanket refusal when the runtime cannot even report build directories
-    //   (M5) - previously a safe, cleanable workspace was refused forever.
+    //   An inherited value must not redirect the clean into a directory that
+    //   was never proven, nor force a blanket refusal when the runtime
+    //   cannot even report build directories.
     // - Do not pass unsupported unstable flags.
     //
     // Defense-in-depth note: both refusal branches below are currently
@@ -5503,17 +5138,9 @@ fn frozen_env(ctx: &RevalidatedContext) -> Result<Vec<(OsString, OsString)>, Pro
     Ok(env)
 }
 
-/// Directories one workspace clean must invoke `cargo clean` against.
+/// Directories one workspace clean invokes Cargo against.
 ///
-/// The metadata target and build directory share one invocation: the frozen
-/// environment names both, and `--target-dir` is added only when that
-/// directory carries a valid cache marker. Every other covering root is a
-/// member's or a refused nested package's conventional `target/`, which the
-/// workspace invocation does not touch, so it gets its own invocation pinned
-/// to that one path.
-/// Environment for a conventional package `target/` that is not the
-/// metadata target. Both directories are pinned to that one path, so the
-/// invocation cannot follow the workspace's build directory.
+/// The metadata target and build directory share one invocation. Pass `--target-dir` only with a valid cache marker. Other covering roots (member or refused nested-package `target/` directories) need isolated invocations with both output variables pinned to that path.
 fn isolated_clean_env(target_dir: &Path) -> Vec<(OsString, OsString)> {
     let path = target_dir.as_os_str().to_owned();
     vec![
@@ -5596,20 +5223,9 @@ fn unqualified_selector_detail(selector: &str, host_cargo: Option<&str>) -> Stri
     }
 }
 
-/// Merge one walk's directory counters into the run's totals.
+/// Merge each walk's work counters into the run totals.
 ///
-/// Every walk is real work: the initial discovery, the re-discovery, and
-/// the hoisted proof refresh. The re-walks' counters used to be discarded, so
-/// the reported `visited_directories` covered the *first* walk only while the
-/// run had actually walked the scope once more per unit — the figure
-/// under-stated the work by roughly a factor of (units + 1).
-///
-/// `manifests_found` is deliberately **not** merged: it counts the manifests
-/// the run knows about, and a re-walk rediscovers the same manifests rather
-/// than finding new ones. The prune counters *are* merged: a prune is a
-/// decision, not a discovery, and each walk makes its own — so a re-walk's
-/// skips are as much work as the first walk's, and reporting only the first
-/// walk's would under-state how much of the scope was skipped, and why.
+/// Re-discovery and proof-refresh walks count as work: merge visited and prune counters from every walk. Do not merge `manifests_found`, which counts known manifests rather than repeated discoveries.
 fn merge_walk_counters(
     totals: &mut crate::domain::ScanCounters,
     walk: &crate::domain::ScanCounters,
@@ -5629,17 +5245,9 @@ fn merge_walk_counters(
     merge(&mut totals.user_ignore_prunes, walk.user_ignore_prunes);
 }
 
-/// The host Cargo's version, as `cargo --version` reports it.
+/// Host Cargo version, queried through the injected runner like every Cargo invocation.
 ///
-/// Asked through the runner, like every other Cargo invocation (`AGENTS.md`
-/// §4: one spawn boundary). A bare `Command::new("cargo")` here would read
-/// the premise from the *ambient* Cargo while the rest of the run used the
-/// injected one — so a test's premise and the run's premise could be two
-/// different Cargo versions, which is how a host-dependent case becomes green
-/// on one machine and red on another.
-///
-/// `None` when Cargo could not be asked, or answered something that is not a
-/// version. Both are "unknown", never "unsupported".
+/// `None` means Cargo could not be queried or returned a non-version; both are unknown, never unsupported.
 fn runtime_cargo_version(runner: &dyn CleanupRunner) -> Option<String> {
     let cwd = std::env::current_dir().ok()?;
     let output = runner.run(&cwd, &[OsString::from("--version")]).ok()?;
@@ -5781,14 +5389,9 @@ fn co_owner_is_active(
 
 const CARGO_CACHE_SIGNATURE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
 
-/// What `CACHEDIR.TAG` says about one proven artifact directory.
+/// `CACHEDIR.TAG` status for a proven artifact directory.
 ///
-/// `Signed` is the only state in which Cargo accepts `--target-dir`. `Absent`
-/// is still cleanable: Cargo cleans that directory when `CARGO_TARGET_DIR`
-/// names it and the flag is left off, which is how a nested package `target/`
-/// and an ordinary workspace target without the marker are reclaimed.
-/// `Invalid` is a marker that is present and is not Cargo's, so the directory
-/// is not cleaned.
+/// Only `Signed` permits Cargo's `--target-dir` flag. `Absent` remains cleanable via `CARGO_TARGET_DIR` without that flag; `Invalid` prevents cleanup.
 enum CacheMarker {
     Signed,
     Absent,
@@ -5866,14 +5469,7 @@ mod tests {
     use std::sync::Mutex;
     use tempfile::TempDir;
 
-    /// Both surfaces print the **same** hint, recommending the same command.
-    ///
-    /// The two surfaces are the blocked path (under the block message) and the
-    /// unblocked path (under a "reported, not blocking" header). They used to
-    /// carry two copies of one hint, and the copies had drifted: one
-    /// recommended `cargo cleanme ROOT` and the other `cargo cleanme clean
-    /// ROOT`, which is the **hidden** alias. An operator who followed the
-    /// second one was told to type a command `--help` does not show.
+    /// Both listing surfaces print the same hint and recommend the visible command.
     #[test]
     fn both_listing_surfaces_print_the_same_nested_workspace_hint() {
         let unresolved = vec![UnresolvedOwnershipParticipant {
@@ -6135,8 +5731,7 @@ mod tests {
             if args.first().is_some_and(|a| a == "locate-project") {
                 if self.unresolved_manifest.as_ref().is_some_and(|p| {
                     args.last().is_some_and(|arg| {
-                        workspace::canonical_or_raw(Path::new(arg))
-                            == workspace::canonical_or_raw(p)
+                        traverse::canonical_or_raw(Path::new(arg)) == traverse::canonical_or_raw(p)
                     })
                 }) {
                     return Ok(ProcessOutput {
@@ -6249,14 +5844,7 @@ mod tests {
         }
     }
 
-    /// A runner that shrinks the measured output between the scan and the
-    /// proof.
-    ///
-    /// The reclaimable-size gate is checked twice: once against the size the
-    /// scan measured, and once against the size measured again at proof time.
-    /// A fixture whose output shrinks in between is the only way to reach the
-    /// second gate, and the second gate is the one whose published
-    /// `before_bytes` used to contradict its own `detail`.
+    /// Runner that shrinks output between scan and proof, exercising the second reclaimable-size gate.
     struct ShrinkingTargetRunner {
         inner: FakeCleanupRunner,
         metadata_calls: std::sync::atomic::AtomicUsize,
@@ -6340,88 +5928,6 @@ mod tests {
         (d, root, target)
     }
 
-    /// Set a path's modification time, for a file or a directory.
-    ///
-    /// `File::open` cannot open a directory on Windows, and opening one for
-    /// writing fails too, so `set_modified` never reaches a directory there.
-    /// The activity walk counts the workspace directory itself. A fixture
-    /// whose directory stays "now" looks active on Windows and idle everywhere
-    /// else. Windows needs `FILE_FLAG_BACKUP_SEMANTICS` and `SetFileTime`.
-    fn set_path_modified(path: &Path, when: SystemTime) -> io::Result<()> {
-        #[cfg(windows)]
-        {
-            use std::os::windows::ffi::OsStrExt;
-            use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
-            use windows_sys::Win32::Storage::FileSystem::{
-                CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE,
-                FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, SetFileTime,
-            };
-
-            const EPOCH_OFFSET_TICKS: u128 = 11_644_473_600 * 10_000_000;
-            const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
-            let since_epoch = when.duration_since(SystemTime::UNIX_EPOCH).map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "timestamp predates the Unix epoch",
-                )
-            })?;
-            let ticks =
-                u64::try_from(since_epoch.as_nanos() / 100 + EPOCH_OFFSET_TICKS).map_err(|_| {
-                    io::Error::new(io::ErrorKind::InvalidInput, "timestamp out of range")
-                })?;
-            let filetime = FILETIME {
-                dwLowDateTime: (ticks & 0xFFFF_FFFF) as u32,
-                dwHighDateTime: (ticks >> 32) as u32,
-            };
-            let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
-            wide.push(0);
-            // SAFETY: `wide` is a NUL-terminated UTF-16 buffer that outlives
-            // the call, the security-attributes pointer is null as documented,
-            // and the returned handle is closed on every path below.
-            let handle = unsafe {
-                CreateFileW(
-                    wide.as_ptr(),
-                    FILE_WRITE_ATTRIBUTES,
-                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                    std::ptr::null(),
-                    OPEN_EXISTING,
-                    FILE_ATTRIBUTE_NORMAL | FILE_FLAG_BACKUP_SEMANTICS,
-                    std::ptr::null_mut(),
-                )
-            };
-            if handle == INVALID_HANDLE_VALUE || handle.is_null() {
-                return Err(io::Error::last_os_error());
-            }
-            // SAFETY: `handle` was opened above and is closed exactly once;
-            // `filetime` outlives the call.
-            let ok = unsafe {
-                SetFileTime(
-                    handle,
-                    std::ptr::null(),
-                    std::ptr::null(),
-                    &filetime as *const FILETIME,
-                )
-            };
-            // SAFETY: `handle` was successfully opened above.
-            unsafe { CloseHandle(handle) };
-            if ok == 0 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(())
-        }
-        #[cfg(not(windows))]
-        {
-            if fs::symlink_metadata(path)?.is_dir() {
-                fs::File::open(path)?.set_modified(when)
-            } else {
-                fs::OpenOptions::new()
-                    .write(true)
-                    .open(path)?
-                    .set_modified(when)
-            }
-        }
-    }
-
     fn backdate(path: &Path, old: SystemTime) {
         let mut stack = vec![path.to_path_buf()];
         while let Some(current) = stack.pop() {
@@ -6437,7 +5943,7 @@ mod tests {
                     }
                 }
             }
-            let _ = set_path_modified(&current, old);
+            let _ = crate::traverse::set_path_modified(&current, old);
         }
     }
 
@@ -6623,15 +6129,7 @@ mod tests {
         );
     }
 
-    /// Three workspaces under one root: `alpha` and `beta` own private targets,
-    /// and `gamma` redirects its output into `alpha`'s through a project-level
-    /// `target-dir`, which makes that physical output `Shared` with two live
-    /// claimants.
-    ///
-    /// That mixed ownership is what makes this fixture able to catch drift: a
-    /// listing that quietly filtered candidates would disagree with an engine
-    /// that considers all three. Real `cargo metadata` is used so the production
-    /// resolution path is what is under test.
+    /// Fixture with two private targets and a third workspace redirecting output into one, creating live shared ownership. Real Cargo metadata exercises production resolution and lets listing/engine unit sets be compared.
     fn mixed_ownership_fixture() -> (TempDir, PathBuf, PathBuf, PathBuf, PathBuf) {
         let d = tempfile::Builder::new()
             .prefix("cargo-cleanme-m014-")
@@ -6849,14 +6347,9 @@ mod tests {
         );
     }
 
-    /// Two learned roots — one fully readable, one whose coverage could
-    /// not be proven — whose workspaces **share one output root**.
+    /// Two learned roots with shared output; one root's coverage is unproven.
     ///
-    /// The shared output is the whole point. If the unproven root were dropped
-    /// from *discovery* (the forbidden shortcut), the readable root's unit
-    /// would be classified `PrivateBounded` and cleaned. The exclusion
-    /// removes the unproven root from the *candidate* set only, so the shared
-    /// classification survives and the bytes are not touched.
+    /// Exclude the unproven root from candidates, never discovery, so shared ownership remains `Shared` and bytes cannot be cleaned as private.
     fn coverage_gate_fixture() -> (TempDir, PathBuf, PathBuf, PathBuf) {
         let d = tempfile::Builder::new()
             .prefix("cargo-cleanme-m018-")
@@ -6948,19 +6441,11 @@ mod tests {
         (d, readable, unproven)
     }
 
-    /// An unproven root's unreadable region blocks **that root**, not
-    /// the whole scope.
+    /// An unproven root's unreadable region blocks that root, not the whole scope.
     ///
-    /// This is the per-root rule, and it is the difference between
-    /// a usable Full cleanup and the whole-system refusal that was withdrawn.
-    /// The traversal error carries no path, so it is attributed to the root
-    /// whose walk produced it; a root outside the proof boundary does not
-    /// block.
+    /// Pathless traversal errors are attributed to their root; a root outside the proof boundary does not block.
     ///
-    /// *Fails if:* the traversal error is treated as an unattributable,
-    /// always-blocking diagnostic — which is what the code did before the
-    /// per-root attribution, and what made the Full cleanup refuse on every
-    /// machine with one unreadable directory.
+    /// *Fails if:* the error is treated as unattributable and always blocking.
     #[cfg(unix)]
     #[test]
     fn an_unproven_roots_unreadable_region_does_not_block_the_scope() {
@@ -7030,14 +6515,9 @@ mod tests {
         );
     }
 
-    /// An unreadable region inside the **proof boundary** still blocks.
+    /// An unreadable region inside the proof boundary still blocks.
     ///
-    /// The per-root attribution must not become a general relaxation: a root
-    /// that is *not* excluded is inside the boundary, and its unreadable
-    /// region is an in-boundary discovery diagnostic that fails closed.
-    ///
-    /// *Fails if:* the attribution lets every pathless diagnostic through, or
-    /// attributes it to the wrong root.
+    /// *Fails if:* pathless diagnostics are let through or attributed to the wrong root.
     #[cfg(unix)]
     #[test]
     fn an_unreadable_region_inside_the_proof_boundary_still_blocks() {
@@ -7140,20 +6620,11 @@ mod tests {
         );
     }
 
-    /// The shared-output hazard (the measured case).
+    /// The shared-output hazard: the unproven root remains in discovery, so
+    /// its idle shared artifact output stays `Shared` and is cleanable.
     ///
-    /// A workspace in the readable root shares its output root with a
-    /// workspace in the unproven root. The unproven root's workspace stays in
-    /// the *discovery* universe, so the shared output stays `Shared`. Both
-    /// claimants are idle, so the shared artifact directory is cleaned.
-    ///
-    /// The roots handed to the engine are the two the gate admits — the
-    /// proven root and the unproven one — which is the production shape. If
-    /// the gate withheld the unproven root, the engine would receive only the
-    /// proven root and the shared bytes would be classified `PrivateBounded`.
-    ///
-    /// *Fails if:* the unproven root is dropped from discovery. The shared
-    /// bytes would then be classified `PrivateBounded`.
+    /// *Fails if:* discovery drops the unproven root, promoting the shared
+    /// output to `PrivateBounded`.
     #[test]
     fn a_shared_output_with_an_idle_unproven_root_stays_shared_and_is_cleaned() {
         let (_d, _root, readable, unproven) = coverage_gate_fixture();
@@ -7475,7 +6946,7 @@ mod tests {
             assert_eq!(report.unresolved_ownership.len(), 1, "{mode:?}");
             assert_eq!(
                 report.unresolved_ownership[0].manifest,
-                workspace::canonical_or_raw(&root.join("unresolved/Cargo.toml"))
+                traverse::canonical_or_raw(&root.join("unresolved/Cargo.toml"))
             );
             assert!(
                 report
@@ -7821,15 +7292,9 @@ mod tests {
         .unwrap()
     }
 
-    /// A `cargo clean` that cannot even start is a **failure**, not a skip.
+    /// A `cargo clean` spawn failure is `Failed`/`CargoFailed`, not a skip.
     ///
-    /// The engine had already proven the unit private, bounded, authorized and
-    /// measurable, and it asked Cargo to clean. If the spawn itself fails,
-    /// the row is a failure with the `CargoFailed` reason code: the operator
-    /// asked for a cleanup and none happened, and a *skip* would say the
-    /// opposite.
-    ///
-    /// *Fails if:* the engine ever reports a spawn failure as a skip.
+    /// *Fails if:* the engine reports a spawn failure as a skip.
     #[test]
     fn a_cargo_clean_that_cannot_start_is_reported_as_a_failure() {
         let d = tempfile::tempdir().unwrap();
@@ -7881,15 +7346,9 @@ mod tests {
         assert_eq!(row.observed_decrease, None, "{row:?}");
     }
 
-    /// A successful clean whose post-clean measurement fails is a *diagnostic*,
-    /// never a fabricated byte count.
+    /// A successful clean with failed post-clean measurement remains `Cleaned`/`MeasurementFailed`, with no after bytes or observed decrease.
     ///
-    /// Cargo succeeded, so the outcome is `Cleaned`; but the measurement could
-    /// not be taken, so the row carries the `MeasurementFailed` reason code
-    /// and **no** after figure and **no** observed decrease. A recovered-bytes
-    /// number that was never measured is a number the operator would trust.
-    ///
-    /// *Fails if:* the engine reports an after figure it did not measure.
+    /// *Fails if:* an unmeasured after figure is reported.
     #[test]
     fn a_failed_post_clean_measurement_reports_no_recovered_bytes() {
         let d = tempfile::tempdir().unwrap();
@@ -8671,17 +8130,9 @@ mod tests {
         }
     }
 
-    /// Rule 4, engine level: an output-environment change before
-    /// dispatch blocks the remaining units before any further spawn.
+    /// An output-environment change before dispatch blocks remaining units.
     ///
-    /// The check reads the real process environment, which parallel tests
-    /// share — mutating it in-process would race the real-Cargo tests (the
-    /// repo never sets these vars in tests for exactly this reason). So the
-    /// mutation runs in a CHILD process: this test spawns the current test
-    /// binary filtered to the probe below with the arming marker set. The
-    /// child has its own environment; the parent never mutates its own.
-    /// Premise check: the child must report exactly 1 passed, proving the
-    /// probe executed rather than the filter missing.
+    /// Mutate environment only in a child process to avoid races with parallel tests. Require exactly one child test to pass so a missed filter cannot make this case green.
     #[test]
     fn environment_change_blocks_remaining_units() {
         let exe = std::env::current_exe().unwrap();
@@ -9891,14 +9342,8 @@ mod tests {
     }
 
     /// The selector premise is read through the runner, not from the ambient
-    /// Cargo.
-    ///
-    /// `AGENTS.md` §4: every external Cargo invocation goes through the
-    /// `CargoRunner` / `CleanupRunner` seam. The capability probe used to
-    /// spawn `cargo --version` directly, so the premise came from the
-    /// *ambient* Cargo while the rest of the run used the injected runner —
-    /// two different Cargo versions in one run, which is how a host-dependent
-    /// case could be green on one machine and red on another.
+    /// Cargo. The injected runner must supply the capability probe so one run
+    /// cannot mix ambient Cargo's version with another runner's operations.
     #[test]
     fn the_selector_premise_is_read_through_the_runner() {
         // A Cargo the qualification policy claims. The ambient Cargo on this
@@ -12685,20 +12130,9 @@ mod tests {
         assert!(report.diagnostics >= 1);
     }
 
-    /// Layer 2: the *final preflight* proof must refuse on its own,
-    /// against a universe rebuilt immediately before the spawn, even when
-    /// classification has already said the group is private.
+    /// Final preflight must refuse even when scan-time classification marked the group private.
     ///
-    /// `source_tree_as_output_root_is_never_cleaned` covers a workspace whose
-    /// own sources are its output root. This covers the shape that actually
-    /// destroyed a project in 0.2.0: a *different* workspace's sources inside
-    /// the cleaned region. The neighbour's output is a separate directory, so
-    /// the two do not form a shared group and the refusal cannot be attributed
-    /// to shared ownership.
-    ///
-    /// The region is deliberately named `out`, not `target`: discovery refuses
-    /// to descend into a `target` directory, so a fixture using the conventional
-    /// name would never discover the neighbour and would prove nothing.
+    /// This covers a different workspace's sources inside the cleaned region (not a shared-output refusal). The fixture uses `out` because discovery prunes conventional `target` directories.
     #[test]
     fn another_workspaces_source_tree_inside_the_cleaned_region_is_never_cleaned() {
         for mode in [
@@ -12750,14 +12184,9 @@ mod tests {
         }
     }
 
-    /// The mirror of the case above, end to end: the cleaned region is
-    /// *inside* a package directory rather than around one.
+    /// End-to-end case where the cleaned region is inside another resolved package's tree.
     ///
-    /// `cargo clean` removes whatever is under the root it is given, so an
-    /// output root that lives inside another package's tree takes that
-    /// package's checked-in files with it. The neighbour is a resolved
-    /// workspace here, so the refusal cannot be attributed to an unresolved
-    /// manifest blocking the scope.
+    /// Because `cargo clean` removes everything under its root, this must refuse on source-tree containment, not unresolved-manifest blocking.
     #[test]
     fn an_output_root_inside_a_package_directory_is_never_cleaned() {
         for mode in [
@@ -13002,9 +12431,9 @@ mod tests {
 
     #[test]
     fn final_proof_cost_is_linear_in_the_number_of_workspaces() {
-        // H3/O1: the ownership universe used to be re-proven once per candidate,
-        // costing O(N^2) Cargo spawns (8 workspaces = 192 spawns). Doubling the
-        // workspace count must now double the proof work, not quadruple it.
+        // The ownership universe is re-proven once for the whole run, not once
+        // per candidate: doubling the workspace count must double the proof
+        // work, not quadruple it.
         fn proof_spawns(workspaces: usize) -> u64 {
             let d = tempfile::tempdir().unwrap();
             let mut runner = StagedCargo::new();
@@ -13038,7 +12467,7 @@ mod tests {
 
     #[test]
     fn proof_failures_distinguish_a_change_from_an_unproven_ownership() {
-        // L9: a Cargo/discovery failure is not evidence that the workspace
+        // A Cargo/discovery failure is not evidence that the workspace
         // changed, and must not be reported under the change code.
         assert_eq!(
             proof_skip_code("ownership could not be re-proven: workspace /w did not re-resolve"),
@@ -13067,9 +12496,9 @@ mod tests {
 
     #[test]
     fn frozen_env_pins_the_build_directory_so_an_inherited_redirect_cannot_apply() {
-        // M5/M9: an inherited CARGO_BUILD_BUILD_DIR used to be either inherited
-        // by the clean (a silent redirect) or a blanket refusal. The child is now
-        // pinned to the world the proof measured.
+        // The child is pinned to the world the proof measured: an inherited
+        // CARGO_BUILD_BUILD_DIR must neither redirect the clean silently nor
+        // force a blanket refusal.
         let d = tempfile::tempdir().unwrap();
         let root = ws_root(d.path(), "build-dir");
         let target = cargo_output(&root.join("target"), 1024);
@@ -13378,7 +12807,7 @@ mod tests {
         // coincidence, and the case failed under load for that reason.
         // 8 workspaces: 8 locate + 8 metadata to resolve the universe, 8
         // metadata to refresh it, and 1 metadata per candidate. Linear in the
-        // workspace count, not quadratic in the candidate count (H3/O1).
+        // workspace count, not quadratic in the candidate count.
         assert_eq!(report.counters.proof_workspaces_refreshed, 16);
         assert_eq!(report.counters.proof_cargo_metadata_calls, 24);
         assert_eq!(report.counters.proof_cargo_locate_calls, 8);
@@ -13661,14 +13090,7 @@ mod tests {
         assert!(runner.clean_calls().is_empty());
     }
 
-    /// An unknown package spec is *invalid*, not *unsupported*.
-    ///
-    /// The two are different facts with different operator responses: an
-    /// unqualified Cargo cannot run the selector at all, while a qualified one
-    /// that cannot find the spec was asked for something that does not
-    /// exist. The case names the Cargo it runs against, so the branch is
-    /// reachable on every host — the disjunctive assertion it complements
-    /// accepted either code and so pinned neither.
+    /// An unknown package spec is invalid, not unsupported: qualified Cargo can run the selector but cannot find the requested package.
     #[test]
     fn an_unknown_package_spec_on_a_qualified_cargo_is_selector_invalid() {
         let (d, runner) = versioned_runner_fixture("1.99.0");
@@ -13787,21 +13209,12 @@ mod tests {
         }
     }
 
-    /// The outcome a profile-scoped preview must report on the host that runs
-    /// this case.
+    /// The outcome a profile-scoped preview must report on each host.
     ///
-    /// `runtime_clean_capabilities` is the product's own premise: the profile
-    /// selector is offered only for the exact Cargo releases the qualification
-    /// policy claims (`release/selector-qualification.json`), and every other
-    /// Cargo is refused by design. Deriving the expectation from that same
-    /// function keeps the assertion tight in both directions: a qualified host
-    /// must preview, and an unqualified one must refuse *without* invoking a
-    /// Cargo clean.
-    ///
-    /// It is deliberately not a disjunction. Accepting either outcome would
-    /// leave the case green on a host where the selector was wrongly refused
-    /// and on a host where it was wrongly offered, which is the "green that
-    /// proves nothing" shape this repository keeps finding.
+    /// Derive the expectation from `runtime_clean_capabilities`: qualified
+    /// Cargo must preview; unqualified Cargo must refuse without cleaning.
+    /// Assert the specific host-dependent outcome, not either outcome, so the
+    /// test fails for both wrongly offered and wrongly refused selectors.
     fn assert_profile_preview_matches_host_premise(
         report: &CleanReport,
         runner: &dyn CleanupRunner,
@@ -13854,16 +13267,9 @@ mod tests {
         );
     }
 
-    /// A selector reaches Cargo's command line.
+    /// A selector must reach Cargo as `--profile <name>` or `--package <spec>`.
     ///
-    /// The runtime capability gate decides *whether* a selector is offered, and
-    /// it reads the host's Cargo version — so on a host outside the
-    /// qualification policy the whole selector path is refused before any
-    /// command is built. This case pins the composition itself, which is
-    /// host-independent: a `--profile` selector must reach `cargo clean` as
-    /// `--profile <name>`, and a `--package` selector as `--package <spec>`.
-    /// Without it, the argument composition would only be exercised on a
-    /// qualified host, and CI runs on whatever `stable` currently is.
+    /// This tests argument composition independently of the host qualification gate, which may refuse the selector before building a command.
     #[test]
     fn a_selector_reaches_the_cargo_command_line() {
         let ctx = RevalidatedContext {

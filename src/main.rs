@@ -6,6 +6,7 @@ use cargo_cleanme::{
     config::{self, ConfigPathResolver},
     domain::ScanScope,
     error::AppError,
+    traverse::canonical_or_raw,
 };
 use std::collections::BTreeMap;
 fn main() {
@@ -381,12 +382,12 @@ fn resolved_explicit(roots: Vec<std::path::PathBuf>, generation: Option<u64>) ->
 /// format, whether the standard streams are a terminal, and the terminal's
 /// geometry — and none of them needs the scope to be resolved first.
 ///
-/// That is why they run before the scope resolution: resolving a scope spawns
-/// Cargo (`cargo locate-project` for the working-directory join, and
-/// `cargo metadata` for every resolved root), and a run that is going to be
-/// refused must not spawn a single process. Under `--full` the scope
-/// resolution is a whole platform reconciliation, so the refusal used to
-/// arrive thousands of Cargo spawns later.
+/// They run before the scope resolution because resolving a scope spawns Cargo
+/// (`cargo locate-project` for the working-directory join, and `cargo
+/// metadata` for every resolved root): a run that is going to be refused must
+/// not spawn a single process. Under `--full` the scope resolution is a whole
+/// platform reconciliation, so the refusal would otherwise arrive thousands
+/// of Cargo spawns later.
 fn check_interactive_preconditions(
     request: &CleanupRequest,
     options: &RunOptions,
@@ -744,14 +745,13 @@ enum SelectionOutcome {
 /// `Shared`. Narrowing root selection here instead would promote shared bytes
 /// to private.
 ///
-/// With `-i` the operator's choice narrows it further. The interactive path
-/// resolves candidates through the *same*
-/// [`cargo_cleanme::cleanup::list_cleanup_candidates`] pipeline the engine
-/// uses, so the offered rows are the engine's own units, and the result is a
-/// strictly narrower `Roots` selection — never a way to add, reclassify, or
-/// unblock one. For maintenance scopes the listing is already anchored to the
-/// working directory, so `-i` is bounded by where it runs; a bounded `ROOT`
-/// and `--full` stay unfiltered because their roots already bound them.
+/// With `-i` the operator's choice narrows it further: the interactive path
+/// uses the *same* [`cargo_cleanme::cleanup::list_cleanup_candidates`]
+/// pipeline the engine uses, so the result is a strictly narrower `Roots`
+/// selection — never a way to add, reclassify, or unblock one. The listing is
+/// already anchored to the working directory, so `-i` is bounded by where it
+/// runs; a bounded `ROOT` and `--full` stay unfiltered because their roots
+/// already bound them.
 fn resolve_candidate_selection(
     request: &CleanupRequest,
     resolved: &ResolvedCleanup,
@@ -977,9 +977,9 @@ fn cleanup_exit_code(
 /// Every learned root — proven or not — is admitted as a cleanup **root**.
 /// Withholding an unproven root would narrow the *discovery* universe: the
 /// other claimant of a shared output would never be seen, and those bytes
-/// would be promoted from `Shared` to `PrivateBounded` — the forbidden shortcut,
-/// and the forbidden shortcut. The unproven root's workspaces are removed
-/// from the *candidate* set by the selection, never from the discovery set.
+/// would be promoted from `Shared` to `PrivateBounded` — the forbidden
+/// shortcut. The unproven root's workspaces are removed from the *candidate*
+/// set by the selection, never from the discovery set.
 ///
 /// The fail-closed condition is about the **proof**, not about the admitted
 /// roots: an unproven root is admitted as a root precisely so that its
@@ -1263,20 +1263,15 @@ fn working_directory_entries(
 /// scope does not already reach it. Two cases are excluded, and both for the
 /// same reason — the bounded machine-wide sweep must stay bounded:
 ///
-/// - the working directory is *inside* a routine root: the routine scope
-///   already discovers it, so adding it is redundant;
-/// - the working directory *contains* a routine root: adding it would widen a
-///   bounded sweep of the known roots into a sweep of everything under the
-///   operator's directory. That is a different operation, it drags in the
-///   origins the maintainability rule excludes — a Trash full of abandoned
-///   manifests is the common case — and those unresolvable manifests sit
-///   inside the proof boundary and block the run. Measured on the
-///   operator's machine: a bare run from the home directory went from a
-///   six-second bounded sweep to a sixty-five-second sweep of 264,183
-///   directories that ended blocked on 1,357 unresolvable manifests.
+/// - it is *inside* a routine root: the routine scope already discovers it,
+///   so adding it is redundant;
+/// - it *contains* a routine root: adding it widens a bounded sweep of the
+///   known roots into a sweep of everything under the operator's directory.
+///   That is a different operation; it drags in the origins the
+///   maintainability rule excludes, and those unresolvable manifests sit
+///   inside the proof boundary and block the run.
 ///
-/// A bounded `ROOT` is the spelling for that wider sweep, and it has always
-/// carried the same hazard.
+/// A bounded `ROOT` is the spelling for that wider sweep.
 ///
 /// The comparison is canonical-or-raw on both sides, so a symlinked prefix
 /// (macOS `/var` vs `/private/var`) cannot make two unrelated roots look
@@ -1292,8 +1287,7 @@ fn working_directory_is_unreached(routine_roots: &[std::path::PathBuf]) -> bool 
 
 /// Whether two roots are in an ancestor relationship, one containing the other.
 fn roots_are_related(a: &std::path::Path, b: &std::path::Path) -> bool {
-    let canonical =
-        |path: &std::path::Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let canonical = |path: &std::path::Path| canonical_or_raw(path);
     let (a, b) = (canonical(a), canonical(b));
     a.starts_with(&b) || b.starts_with(&a)
 }
@@ -1311,19 +1305,11 @@ fn canonicalize_cached(
     if let Some(cached) = cache.get(path) {
         return cached.clone();
     }
-    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let canonical = canonical_or_raw(path);
     cache.insert(path.to_path_buf(), canonical.clone());
     canonical
 }
 
-/// A path rendered for a human-readable report.
-///
-/// Control characters are escaped and the text is bounded, so a path the
-/// operator did not choose cannot rewrite the report's own layout. The
-/// escaping is the shared one — the same routine the library's report and
-/// selection surfaces use — and the bound is applied to the *escaped* text,
-/// so a path of control characters cannot push the visible text past the
-/// bound by rendering shorter than it is.
 /// The number of characters a sanitized path is bounded to.
 ///
 /// The bound is applied to the *escaped* text, so a path of control
@@ -1331,6 +1317,12 @@ fn canonicalize_cached(
 /// shorter than it is.
 const SANITIZED_PATH_CHARS: usize = 200;
 
+/// A path rendered for a human-readable report.
+///
+/// Control characters are escaped and the text is bounded, so a path the
+/// operator did not choose cannot rewrite the report's own layout. The
+/// escaping is the shared one — the same routine the library's report and
+/// selection surfaces use.
 fn sanitize_path_text(path: &str) -> String {
     cargo_cleanme::report::escape_path_text(path)
         .chars()
@@ -1542,10 +1534,10 @@ fn human_scan_roots(scope: &cargo_cleanme::domain::ScanScope) -> Vec<std::path::
 /// match, so under a symlinked root every path stayed absolute — while the
 /// cleanup surface, whose roots go through `collapse_roots` (which
 /// canonicalizes), rendered the *same* root relatively. The two surfaces of
-/// one tool disagreed about one root; this is the scan side catching up.
+/// one tool disagreed about one root.
 fn absolutize_for_display(root: &std::path::Path) -> std::path::PathBuf {
     let absolute = cargo_cleanme::cli::absolutize_root(root).unwrap_or_else(|_| root.to_path_buf());
-    std::fs::canonicalize(&absolute).unwrap_or(absolute)
+    canonical_or_raw(&absolute)
 }
 
 /// Whether a cleanup report carries nothing beyond the empty case.
@@ -1765,7 +1757,12 @@ fn run_scan(
         &mut diagnostics,
         observer,
     );
-    let _resolution_elapsed = resolution_start.elapsed();
+    counters.resolution_nanos =
+        counters
+            .resolution_nanos
+            .saturating_add(cargo_cleanme::domain::elapsed_nanos(
+                resolution_start.elapsed(),
+            ));
 
     let loaded_state = cargo_cleanme::discovery_state::load_default();
     // State notices are collected here and fanned out to stderr only after
@@ -2210,8 +2207,7 @@ mod tests {
     /// The gate admits an unproven root as a **root**, so the ownership
     /// universe is not narrowed.
     ///
-    /// The defect this pins is the forbidden shortcut. If the
-    /// unproven root is withheld from the cleanup roots, the discovery
+    /// If the unproven root is withheld from the cleanup roots, the discovery
     /// universe shrinks to the proven roots; the other claimant of a shared
     /// output is never seen, and those bytes are promoted from `Shared` to
     /// `PrivateBounded` — the one class that authorizes deletion. The
@@ -2240,8 +2236,7 @@ mod tests {
         };
         let resolved =
             resolve_full_verdict(verdict, None).expect("the verdict resolves into a scope");
-        let canonical =
-            |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let canonical = |p: &std::path::Path| canonical_or_raw(p);
         assert!(
             resolved.roots.contains(&canonical(&unproven_root)),
             "the unproven root is a root: the discovery universe must not be narrowed; \

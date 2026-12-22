@@ -39,11 +39,8 @@ pub fn resolve_editor() -> Result<(PathBuf, Vec<String>), String> {
 fn resolve_program(spec: &str) -> Option<PathBuf> {
     let path = Path::new(spec);
     if path.components().count() > 1 || path.is_absolute() {
-        // An explicit path has to be *runnable*, not merely present. A file
-        // that cannot be executed resolves to a launch that fails with
-        // "Permission denied", and the operator is told to point VISUAL or
-        // EDITOR at an executable — so accepting one would hide the next
-        // candidate behind a value the resolver already knows is unusable.
+        // Explicit paths must be runnable, not merely present; otherwise a
+        // known launch failure would hide the next candidate.
         return runnable_file(path).then(|| path.to_path_buf());
     }
     find_on_path(spec)
@@ -174,13 +171,8 @@ mod tests {
         assert!(split_words("vim 'unfinished").is_err());
     }
 
-    /// An unusable `VISUAL` falls through to `EDITOR`.
-    ///
-    /// *Fails if:* the resolver hard-fails on an unusable `VISUAL` even when
-    /// `EDITOR` names a usable program (L19). The environment mutation runs
-    /// in a child process: `VISUAL`/`EDITOR` are process-global, and the
-    /// lock this test used to take covered the writers only — another thread
-    /// in this binary could read them while they were being rewritten.
+    /// An unusable `VISUAL` falls through to usable `EDITOR`; child-process
+    /// isolation avoids racing reads of these process-global variables.
     #[test]
     fn unresolvable_visual_falls_through_to_the_next_candidate() {
         let out = crate::progress::test_env::run_in_child(
@@ -190,12 +182,8 @@ mod tests {
         crate::progress::test_env::assert_probe_ran(&out);
     }
 
-    /// Probe for the test above.
-    ///
-    /// Passes vacuously without the arming marker, so a direct `cargo test`
-    /// run never mutates the shared environment. With the marker — a child
-    /// process running exactly this one test — it mutates `VISUAL`/`EDITOR`
-    /// and asserts on the fall-through.
+    /// Child-process probe: without its arming marker it leaves the shared
+    /// environment untouched; when armed it asserts `VISUAL`/`EDITOR` fallback.
     #[test]
     fn unresolvable_visual_probe() {
         if std::env::var("EDITOR_ENV_PROBE_ARMED").is_err() {
@@ -203,11 +191,8 @@ mod tests {
         }
         let program = tempfile::tempdir().unwrap();
         let editor = program.path().join("ed");
-        // fixture-scope: never executed on any platform, so the `#!` line is
-        // not a claim that this file is an executable. `resolve_editor` only
-        // *resolves* a program (`resolve_program` accepts an existing
-        // runnable file for an explicit path); it never spawns it. The case
-        // asserts the fall-through from an unusable VISUAL to a usable EDITOR.
+        // fixture-scope: never spawned on any platform — `resolve_editor` only
+        // resolves a program, so the `#!` line is not an executability claim.
         fs::write(&editor, "#!/bin/sh\nexit 0\n").unwrap();
         #[cfg(unix)]
         {
@@ -250,10 +235,7 @@ mod tests {
         crate::progress::test_env::assert_probe_ran(&out);
     }
 
-    /// Probe for the test above.
-    ///
-    /// Passes vacuously without the arming marker, so a direct `cargo test`
-    /// run never mutates the shared environment.
+    /// Armed child-process probe; direct tests leave shared environment alone.
     #[cfg(unix)]
     #[test]
     fn unexecutable_visual_probe() {

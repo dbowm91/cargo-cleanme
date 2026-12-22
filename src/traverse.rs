@@ -1,4 +1,4 @@
-//! Single ownership point for filesystem traversal.
+//! Owns filesystem traversal and path identity.
 //!
 //! Discovery, source-activity scanning, target sizing, and post-clean
 //! measurement all go through `dua-core` here. Domain and CLI layers never
@@ -8,16 +8,19 @@
 //! and never follows symlinks. The proof measurements re-stat every entry
 //! with `std::fs::symlink_metadata` (target sizing) or `std::fs::metadata`
 //! (source activity), so a vanished entry is still observed at deletion time.
-//! Inventory sizing on Linux and macOS uses the metadata the walker already
-//! collected, because that metadata is the same allocated-size figure the
-//! proof reports on a stable tree. Windows inventory keeps the re-stat:
-//! `filesize` reports compressed size, which directory enumeration does not.
+//! Linux/macOS inventory reuses allocated-size metadata; `filesize` reports
+//! compressed size absent from directory enumeration, so Windows re-stats.
 //! Dropping any walk stops and joins its workers; no partial scan is ever
 //! presented as complete.
+//!
+//! The shared path helpers live here too: `canonical_or_raw`,
+//! `absolute_or_raw`, `canonical_or_joined` and `lossy_path_text` keep every
+//! fallback spelling consistent across the crate.
 
 #![allow(clippy::result_unit_err)]
 
 use std::{
+    borrow::Cow,
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
@@ -25,27 +28,48 @@ use std::{
     time::SystemTime,
 };
 
-/// Whether `path` is a symlink, or a spelling of one.
+/// A relative path is joined to the working directory; a path that is
+/// already absolute is left alone; an unreadable working directory leaves
+/// the path as spelled. This is a different answer from [`canonical_or_raw`],
+/// and the difference is load-bearing, so the two helpers stay separate.
+pub(crate) fn absolute_or_raw(path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    }
+}
+
+/// Canonicalize `path`, falling back to the raw spelling.
 ///
-/// **One definition, four call sites.** The predicate answered "is this path a
-/// symlink?" had four byte-identical copies — one in each module that probes
-/// an output root — and a copy is a place the predicate can drift: the four
-/// must agree, because the same path is classified by several of them and a
-/// disagreement would make one module treat a symlinked output as a plain
-/// directory while another treats it as a symlink.
+/// A path that cannot be canonicalized still has to be comparable - two paths
+/// are matched for containment - and comparing the spelling is what these call
+/// sites already did. One definition, so the rule is stated once.
+pub fn canonical_or_raw(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Canonicalize `path`, falling back to the working-directory-joined
+/// spelling rather than the raw one.
+pub(crate) fn canonical_or_joined(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| absolute_or_raw(path))
+}
+
+/// The lossy text spelling of `path`.
 ///
-/// A trailing separator or a `/.` component makes `symlink_metadata` follow
-/// the link, so the spelling is trimmed and re-probed. The two spellings that
-/// hide a symlink are `link/` — POSIX `symlink_metadata` follows the final
-/// component — and `link/.`, which stats through the link as well.
-///
-/// The trimming is done with `Path`'s own component handling, which knows
-/// which characters separate components *on this platform*: `\` separates on
-/// Windows and is an ordinary filename character on Unix, where a directory
-/// may legitimately be named `link\`. The bytes are never decoded, so a name
-/// that is not valid UTF-8 survives the trimming — a lossy conversion would
-/// turn it into a path that does not exist, and the probe would answer about
-/// a different path than the one it was asked about.
+/// The lossy form is load-bearing for a name that is not valid UTF-8: the
+/// glob matcher compares text, and a decoded path would name a different
+/// file than the one on disk.
+pub(crate) fn lossy_path_text(path: &Path) -> Cow<'_, str> {
+    path.to_string_lossy()
+}
+
+/// Detects symlinks even when a trailing separator or `/.` makes the initial stat follow
+/// the link. Re-probes a `Path`-trimmed spelling: `Path` applies platform separators (`\`
+/// separates on Windows and is an ordinary Unix filename character), while raw path bytes
+/// preserve non-UTF-8 names. Keep this predicate shared so output-root classifiers agree.
 pub fn path_is_symlink(path: &Path) -> bool {
     if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
         return true;
@@ -172,22 +196,9 @@ pub fn resolve_root(path: &Path) -> ResolvedRoot {
     }
 }
 
-/// Collapse a set of scope roots to the outermost ones.
-///
-/// A root contained in another root is dropped: the ancestor covers it, so
-/// walking the ancestor covers the descendant too.
-///
-/// **One definition, three call sites.** The collapse — canonicalise, dedup,
-/// drop nested roots — was implemented four times, and the copies disagreed
-/// about a root that cannot be resolved: one swallowed the failure, one failed
-/// the whole run, one compared the unresolved root lexically against
-/// canonicalised siblings, and one did not canonicalise at all. The *policy*
-/// still belongs to the caller (the cleanup surface fails closed; the scan
-/// and display surfaces keep the spelling), but the *mechanism* is one.
-///
-/// The comparison is by [`ResolvedRoot::identity`], so a symlinked prefix
-/// cannot make one physical root look like two: `/var/x` and `/private/var/x`
-/// are one root on macOS, not two.
+/// Resolves and deduplicates scope roots, then drops descendants covered by an ancestor.
+/// Callers retain policy for unresolved roots; identity comparison prevents a symlinked
+/// prefix (such as macOS `/var` and `/private/var`) from splitting one physical root.
 pub fn collapse_outermost(roots: Vec<PathBuf>) -> Vec<ResolvedRoot> {
     collapse_resolved_protecting(resolve_roots(roots), &[])
 }
@@ -261,18 +272,8 @@ fn contains_vcs_marker(path: &Path) -> bool {
     })
 }
 
-/// Memo of directories already found to hold a nested-repository marker.
-///
-/// The descend callback and the entry loop ask the same question about the same
-/// directory, and each answer costs a `read_dir`. Both answers are recorded, so
-/// a directory is read once rather than twice: recording only the *positives*
-/// threw away the answer that mattered, because the common answer is "no
-/// marker here", and every source directory was therefore read twice.
-///
-/// The memo is created per walk and dropped with it, so its size is bounded by
-/// the number of directories that walk visited. Shared across the walk's
-/// worker threads, so it is a `Mutex`; the critical section is one hash lookup
-/// and never spans I/O.
+/// Memoize positive and negative marker probes so descend and entry passes do not read each directory twice.
+/// The per-walk mutex is bounded by visited directories; its lock never spans I/O.
 #[derive(Clone, Default)]
 struct NestedRepoMarkers(Arc<Mutex<HashMap<PathBuf, bool>>>);
 
@@ -316,16 +317,7 @@ pub struct TargetStats {
     pub newest: Option<SystemTime>,
     pub uncertain: bool,
     /// A package directory was found under the measured root that was not
-    /// proven to be Cargo's own packaging staging area.
-    ///
-    /// `cargo clean --target-dir <root>` removes the whole root, so a package
-    /// directory inside it means the root holds checked-in sources and not
-    /// only build output. The caller must refuse the candidate.
-    ///
-    /// A `cargo package` staging directory is Cargo's own output: Cargo wrote
-    /// it, and Cargo removes it with the rest of the target directory. It
-    /// holds no checked-in sources, so it does not disqualify the root and
-    /// it is not reported here.
+    /// Proven staging is target output and does not disqualify the root.
     pub package_dir: Option<PathBuf>,
 }
 
@@ -343,18 +335,12 @@ fn manifest_package_dir(path: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
+/// Recognizes Cargo staging only by the regular-file pair `Cargo.toml` and
 /// True when `dir` is Cargo's own `cargo package` staging directory.
-///
-/// `cargo package` stages the crate it is about to publish under
-/// `<target-dir>/package/<name>-<version>/` and writes the manifest it
-/// normalized beside the manifest it read: `Cargo.toml` next to
-/// `Cargo.toml.orig`. That pair is Cargo's own signature for a directory it
-/// made, and `cargo clean` removes it with the rest of the target directory.
-///
-/// The pair is the whole proof, and it is read from the directory rather
-/// than inferred from a path component: a directory that cannot be read, a
-/// staging directory that has not finished being written, and an ordinary
-/// package directory all fail closed. The costs are not symmetric — a
+/// `Cargo.toml.orig` must also be a regular file; path components are not proof.
+/// Unreadable, incomplete, and ordinary package directories fail closed.
+/// Proven staging copies are removed with the target tree; refusing cleanup is safer than
+/// deleting a source tree.
 /// refused cleanup is recoverable, a deleted source tree is not.
 fn is_cargo_staging_dir(dir: &Path, manifest_path: &Path) -> bool {
     let Some(manifest_name) = manifest_path.file_name().and_then(|name| name.to_str()) else {
@@ -401,14 +387,8 @@ fn is_vcs_name(name: &str) -> bool {
     matches!(name, ".git" | ".hg" | ".svn")
 }
 
-/// Measure one target tree with the shared `dua-core` engine.
-///
-/// Semantics match the previous sequential walk: the root itself is not
-/// counted, every other entry increments the entry count, regular files add
-/// allocated bytes, and any walk/metadata/sizing failure marks the result
-/// uncertain.
-///
-/// This is the *proof* measurement: it re-stats every entry instead of
+/// Proof measurement via `dua-core`: excludes the root, counts other entries,
+/// adds allocated file bytes, and marks any walk/stat/size failure uncertain.
 /// trusting the engine's cached metadata, so an entry that vanished between
 /// the walk and the measurement is still observed.
 pub fn measure_single_target(target: &Path) -> TargetStats {
@@ -575,20 +555,17 @@ fn accumulate_inventory_entry(
     }
 }
 
-/// Measure many target trees with one bounded worker pool.
-///
-/// Each input is `(candidate_index, target_path)`. Results are returned in
+/// Measures roots with one bounded pool; results return in input order.
 /// input order. If the same `candidate_index` appears more than once it is
-/// measured once, from the first path given, and every occurrence of that index
+/// measured once from the first path; every occurrence reports that measurement.
 /// reports that measurement. Any per-root failure marks only that root
-/// uncertain; other roots still complete. The pool size is [`worker_threads`],
+/// uncertain; other roots still complete. The pool size is [`worker_threads],
 /// independent of candidate count.
-///
-/// This is the inventory measurement. On Linux the walker's metadata is
-/// `std::fs::Metadata` and `filesize` reads `st_blocks` from it. On macOS the
-/// walker's `allocated_size` is `blocks * 512`, the same figure. Windows
+/// Inventory reuses walker allocated-size metadata on Linux/macOS; Windows re-stats because compressed size is unavailable.
 /// re-stats, because compressed size is a different number. The proof
-/// measurement ([`measure_single_target`]) re-stats on every platform.
+/// measurement ([`measure_single_target]) re-stats on every platform.
+/// refused cleanup is recoverable, a deleted source tree is not.
+/// Proof measurement re-stats on every platform.
 pub fn measure_many_targets(targets: &[(usize, PathBuf)]) -> Vec<(usize, TargetStats)> {
     let mut ordered: Vec<(usize, PathBuf)> = targets.iter().map(|(i, p)| (*i, p.clone())).collect();
     ordered.sort_by_key(|(i, _)| *i);
@@ -999,6 +976,92 @@ fn walker_modified(entry: &dua_core::Entry) -> Result<SystemTime, ()> {
         .map_err(|_| ())
 }
 
+/// Backdate the modification time of `path` to `when`.
+///
+/// One copy for every suite that needs it. The Windows branch opens a
+/// directory handle with `FILE_FLAG_BACKUP_SEMANTICS` so a workspace root's
+/// mtime can actually be backdated; a second copy is a second set of fixture
+/// semantics to keep in step with the first.
+#[cfg(test)]
+pub(crate) fn set_path_modified(path: &Path, when: SystemTime) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::Storage::FileSystem::{
+            CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE,
+            FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, SetFileTime,
+        };
+
+        // Windows file times count 100-nanosecond intervals since
+        // 1601-01-01, which is 11644473600 seconds after the Unix epoch.
+        const EPOCH_OFFSET_TICKS: u128 = 11_644_473_600 * 10_000_000;
+        // FILE_WRITE_ATTRIBUTES: the minimum right that permits setting a
+        // timestamp, and the one right a directory handle can be granted.
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
+        let since_epoch = when.duration_since(SystemTime::UNIX_EPOCH).map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "timestamp predates the Unix epoch",
+            )
+        })?;
+        let ticks =
+            u64::try_from(since_epoch.as_nanos() / 100 + EPOCH_OFFSET_TICKS).map_err(|_| {
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, "timestamp out of range")
+            })?;
+        let filetime = FILETIME {
+            dwLowDateTime: (ticks & 0xFFFF_FFFF) as u32,
+            dwHighDateTime: (ticks >> 32) as u32,
+        };
+        let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+        wide.push(0);
+        // SAFETY: `wide` is a NUL-terminated UTF-16 buffer that outlives
+        // the call, the security-attributes pointer is null as documented,
+        // and the returned handle is closed on every path below.
+        let handle = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                FILE_WRITE_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL | FILE_FLAG_BACKUP_SEMANTICS,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: `handle` was opened above and is closed exactly once;
+        // `filetime` outlives the call.
+        let ok = unsafe {
+            SetFileTime(
+                handle,
+                std::ptr::null(),
+                std::ptr::null(),
+                &filetime as *const FILETIME,
+            )
+        };
+        // SAFETY: `handle` was successfully opened above.
+        unsafe { CloseHandle(handle) };
+        if ok == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        if fs::symlink_metadata(path)?.is_dir() {
+            fs::File::open(path)?.set_modified(when)
+        } else {
+            fs::OpenOptions::new()
+                .write(true)
+                .open(path)?
+                .set_modified(when)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1323,13 +1386,8 @@ mod tests {
         assert_eq!(stats.entries, 13);
     }
 
-    /// The marker memo records both answers.
-    ///
-    /// *Fails if:* only the positives are recorded. The descend pass asks
-    /// whether a directory holds a nested repository and the entry pass asks
-    /// again; recording only the positives threw away the answer that
-    /// mattered — "no marker here" — so every source directory was read
-    /// twice.
+    /// Memoize positive and negative marker probes so descend and entry passes do not read each directory twice.
+    /// The per-walk mutex is bounded by visited directories; its lock never spans I/O.
     #[test]
     fn the_marker_memo_records_both_answers() {
         let d = tempfile::tempdir().unwrap();
@@ -1350,96 +1408,9 @@ mod tests {
         assert_eq!(recorded.get(&nested), Some(&true));
     }
 
-    /// Set a path's modification time, for a file or a directory.
-    ///
-    /// `File::open` cannot open a directory on Windows, and opening one for
-    /// writing fails too, so `set_modified` never reaches a directory there.
-    /// Windows needs `FILE_FLAG_BACKUP_SEMANTICS` and `SetFileTime`.
-    fn set_path_modified(path: &Path, when: SystemTime) -> std::io::Result<()> {
-        #[cfg(windows)]
-        {
-            use std::os::windows::ffi::OsStrExt;
-            use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
-            use windows_sys::Win32::Storage::FileSystem::{
-                CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE,
-                FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, SetFileTime,
-            };
-
-            const EPOCH_OFFSET_TICKS: u128 = 11_644_473_600 * 10_000_000;
-            const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
-            let since_epoch = when.duration_since(SystemTime::UNIX_EPOCH).map_err(|_| {
-                std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "timestamp predates the Unix epoch",
-                )
-            })?;
-            let ticks =
-                u64::try_from(since_epoch.as_nanos() / 100 + EPOCH_OFFSET_TICKS).map_err(|_| {
-                    std::io::Error::new(std::io::ErrorKind::InvalidInput, "timestamp out of range")
-                })?;
-            let filetime = FILETIME {
-                dwLowDateTime: (ticks & 0xFFFF_FFFF) as u32,
-                dwHighDateTime: (ticks >> 32) as u32,
-            };
-            let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
-            wide.push(0);
-            // SAFETY: `wide` is a NUL-terminated UTF-16 buffer that outlives
-            // the call, the security-attributes pointer is null as documented,
-            // and the returned handle is closed on every path below.
-            let handle = unsafe {
-                CreateFileW(
-                    wide.as_ptr(),
-                    FILE_WRITE_ATTRIBUTES,
-                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                    std::ptr::null(),
-                    OPEN_EXISTING,
-                    FILE_ATTRIBUTE_NORMAL | FILE_FLAG_BACKUP_SEMANTICS,
-                    std::ptr::null_mut(),
-                )
-            };
-            if handle == INVALID_HANDLE_VALUE || handle.is_null() {
-                return Err(std::io::Error::last_os_error());
-            }
-            // SAFETY: `handle` was opened above and is closed exactly once;
-            // `filetime` outlives the call.
-            let ok = unsafe {
-                SetFileTime(
-                    handle,
-                    std::ptr::null(),
-                    std::ptr::null(),
-                    &filetime as *const FILETIME,
-                )
-            };
-            // SAFETY: `handle` was successfully opened above.
-            unsafe { CloseHandle(handle) };
-            if ok == 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        }
-        #[cfg(not(windows))]
-        {
-            if fs::symlink_metadata(path)?.is_dir() {
-                fs::File::open(path)?.set_modified(when)
-            } else {
-                fs::OpenOptions::new()
-                    .write(true)
-                    .open(path)?
-                    .set_modified(when)
-            }
-        }
-    }
-
-    /// The activity guard keys on directory mtimes, not only on file mtimes.
-    ///
-    /// A project whose files are all old but whose directories were touched
-    /// recently is still active: backdating the sources is not enough to make
-    /// a project idle, because the walk counts every included entry and a
-    /// directory is an entry.
-    ///
+    /// A recent included directory mtime keeps a project active even when its files are old.
     /// *Fails if:* the guard stops counting a directory's own mtime, so a
-    /// fixture that backdates its files but not its directories reports a
-    /// quiet project on one platform and an active one on another.
+    /// fixture that backdates its files but not their directories reports quiet.
     #[test]
     fn a_fresh_directory_mtime_keeps_the_project_active() {
         let dir = tempfile::tempdir().unwrap();
@@ -1481,14 +1452,7 @@ mod tests {
         }
     }
 
-    /// The symlink predicate answers the same for every spelling of a link.
-    ///
-    /// *Fails if:* a spelling that hides the link is not recognised. The two
-    /// hiding spellings are `link/` and `link/.`: POSIX `symlink_metadata`
-    /// follows the final component for both, so the first probe answers "not
-    /// a symlink" about a link. The predicate was introduced as *the*
-    /// definition and had no test in this module at all, so both spellings
-    /// were unexamined.
+    /// Both `link/` and `link/.` must still be recognized as symlinks because the initial stat follows their final component.
     #[test]
     #[cfg(unix)]
     fn path_is_symlink_recognises_every_spelling_of_a_link() {
@@ -1544,19 +1508,9 @@ mod tests {
         );
     }
 
-    /// A link whose name is not valid UTF-8 is still a link.
-    ///
-    /// *Fails if:* the spelling arithmetic goes through a lossy string. The
-    /// bytes of a name that is not valid UTF-8 do not survive
-    /// `to_string_lossy`, so the trimmed probe stat'ed a path that does not
-    /// exist and the predicate answered "not a symlink" — about a spelling
-    /// that hides a link, which is exactly what the guard exists to catch.
-    ///
-    /// The gate is `target_os = "linux"`, not `unix`: it is the *fixture* that
-    /// is Linux-only — a file name that is not valid UTF-8 is not
-    /// representable on macOS's filesystem. The behaviour under test is
-    /// platform-independent, and the other two spellings are covered by the
-    /// unix-gated test above.
+    /// A non-UTF-8 symlink spelling must remain detectable without lossy conversion.
+    /// The fixture is Linux-only because macOS cannot represent such filenames; behavior is
+    /// platform-independent, with other spellings covered by the Unix-gated test.
     #[test]
     #[cfg(target_os = "linux")]
     fn a_non_utf8_link_spelled_with_a_trailing_separator_is_still_a_symlink() {
