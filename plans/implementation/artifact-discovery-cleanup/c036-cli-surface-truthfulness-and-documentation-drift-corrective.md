@@ -12,6 +12,12 @@ see "The 2026-12-22 resolution of the residual 119" below; D105 stays **open**.
 reads-table rows that pass recorded as observed but not fixed, and the two
 `eprintln!` sentences that repeated row 91's old number, are corrected; see
 "The 2026-12-22 correction of the four reads-table rows" below.
+
+**Extended 2026-12-22 (second follow-up)**: the `discovery.rs:386-393` span
+cited at `04-policy-and-scope.md:162` and `:689` is corrected to
+`discovery.rs:394-400`, and the quoted diagnostic message at `:690` is
+corrected to `scan`; see "The 2026-12-22 correction of the `discovery.rs`
+diagnostic span" below.
 Date: 2026-10-19. Promoted from `proposed` on 2026-12-08; implemented 2026-12-08.
 Repository baseline: `main` at 0.2.9 (unpublished; latest published tag `v0.2.8`).
 Source roadmap: `plans/subsystems/artifact-discovery-cleanup-roadmap.md`.
@@ -1443,9 +1449,12 @@ corrected to `policy.rs:678` with row 91.
 - `04-policy-and-scope.md:400` cites `policy.rs:701-705` for a block whose
   first line is `automatic_root_is_maintainable` (`policy.rs:700`); the full
   predicate is `policy.rs:700-705`.
-- `04-policy-and-scope.md:162` cites `discovery.rs:386-393` for the
-  "no Routine roots are available" diagnostic; the push is
-  `discovery.rs:394-400` and its condition is `discovery.rs:393`.
+- `04-policy-and-scope.md:162` and `:689` cited `discovery.rs:386-393`
+  for the "no Routine roots are available" diagnostic; the push is
+  `discovery.rs:394-400` and its condition is `discovery.rs:393`. Both
+  were corrected on 2026-12-22, with the quoted message at `:690`; see
+  "The 2026-12-22 correction of the `discovery.rs` diagnostic span"
+  below.
 
 ### Verification
 
@@ -1468,4 +1477,53 @@ Run on the edited tree:
   --self-test` — pass.
 - the manifest was regenerated after the edit: **2,426** cited blocks across
   19 files, 2 added and 2 removed; `scripts/check-doc-citations.py` reports
+  **17 document(s) clean**.
+
+## The 2026-12-22 correction of the `discovery.rs` diagnostic span
+
+Date: 2026-12-22. Baseline: `ef3b0e7`.
+
+The `discovery.rs:386-393` span recorded as observed above at
+`04-policy-and-scope.md:162` (and repeated at `:689`) was corrected to
+`discovery.rs:394-400`, and the message quoted at `:690`, which still named
+the hidden `scan --full` alias, was corrected to `scan` in the same edit —
+**3 insertions and 3 deletions** over one document, so no source or corpus
+line moved.
+
+| Line | Cited before | Cited now | The code it names |
+|---|---|---|---|
+| 162 | `discovery.rs:386-393` | `discovery.rs:394-400` | the `diagnostics.push(ScanDiagnostic { ... })` block in `discover_manifests_with_attribution` |
+| 689 | `discovery.rs:386-393` | `discovery.rs:394-400` | the same block, quoted in the numbered item |
+| 690 | the `scan --full` wording | the `scan` wording | the message at `discovery.rs:398` |
+
+The condition is `discovery.rs:393`:
+`if roots.is_empty() && matches!(policy.scope, ScanScope::Routine(_)) {`
+
+`04-policy-and-scope.md:94`'s `policy.rs:678` was re-read and left as is:
+it is the single `eprintln!` in `src/policy.rs`, and every production
+`fs::` call in that file is a read (`policy.rs:33`, `:249`, `:274`,
+`:410`, `:471`, `:643`); the writes are test-only, after `#[cfg(test)]` at
+`policy.rs:845`.
+
+### Verification
+
+Run on the edited tree:
+
+- `cargo fmt --all -- --check` — clean.
+- `cargo clippy --all-targets --all-features -- -D warnings` — clean; the
+  pre-existing `package.homepage` redundant warning only.
+- `cargo test --all-targets --all-features` — 726 tests: 627 lib, 12 binary,
+  2 xtask, 81 CLI-contract, 4 end-to-end; 0 failed.
+- the six Python checkers with their `--self-test` — clean: fixture
+  portability (40 fixtures), doc citations (17 documents), selector
+  qualification (9 profile + 2 package releases), source comments, proof
+  reason codes, published counts.
+- `cargo run --quiet --features dev-tools --bin generate-docs -- --check` —
+  13 artifacts match the clap model.
+- the MSRV lane (`cargo +1.89 check` and `test --locked --all-targets`),
+  `scripts/check-release-contract.py` (5 contracted targets, 11 release
+  assets, wrappers aligned) and `packaging/tests/test_installers.py
+  --self-test` — pass.
+- the manifest was regenerated after the edit: **2,427** cited blocks across
+  19 files, 1 added and 1 removed; `scripts/check-doc-citations.py` reports
   **17 document(s) clean**.

@@ -4784,9 +4784,6 @@
    },
    "896497b5c02aab13": {
     "by": {
-     "architecture/04-policy-and-scope.md": {
-      "r": "386-393"
-     },
      "architecture/overview.md": {
       "r": "386-393"
      }
@@ -4943,6 +4940,13 @@
     "by": {
      "architecture/11-progress.md": {
       "r": "785"
+     }
+    }
+   },
+   "beb6a194fedddeca": {
+    "by": {
+     "architecture/04-policy-and-scope.md": {
+      "r": "394-400"
      }
     }
    },

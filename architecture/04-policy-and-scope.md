@@ -159,7 +159,7 @@ Explicit branch:
 The Full and Routine branches of `resolve` are infallible. A Routine scope
 with no available roots returns `Ok(ScanScope::Routine(vec![]))`, never an
 error; the user-facing signal is a diagnostic emitted later by
-`discovery.rs:386-393` and the one stderr line at `policy.rs:678`.
+`discovery.rs:394-400` and the one stderr line at `policy.rs:678`.
 
 The **module** as a whole has three more error sites, all on the cleanup side:
 
@@ -686,8 +686,8 @@ subtree to be scanned twice.
     unreadable), via the admission seam above — a stale advisory path can no
     longer reach explicit-root validation and abort the run.
 6. **Empty Routine roots are not an error.** `resolve` returns
-   `Ok(Routine(vec![]))`; `discovery.rs:386-393` emits `Info` / `PlatformRoot`
-   "no Routine roots are available; run `scan --full` or scan an explicit root".
+   `Ok(Routine(vec![]))`; `discovery.rs:394-400` emits `Info` / `PlatformRoot`
+   "no Routine roots are available; run `scan` or scan an explicit root".
 7. **`learned_root_retention_days as u16` (`policy.rs:46`) is lossless only
    because of the caller's validation.** `config::load` range-checks it to
    0–3650 (`config.rs:118-122`), which fits in `u16`; a `ScanConfig` built
