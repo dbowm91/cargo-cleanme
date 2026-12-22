@@ -66,7 +66,7 @@ module for exactly one function.
 | `ManifestDiscovery` | struct, 8 public fields (`:319-336`) | the walk's whole result; see §6. |
 | `verify_root_coverage` | `(&[PathBuf], &EffectiveScanPolicy, &dyn ProgressObserver) -> Result<(Vec<RootCoverage>, Vec<ScanDiagnostic>), AppError>` (`:557-588`) | M018: re-walks each root as its own walk root and reports a per-root coverage verdict plus the diagnostics that pass produced. It collects **no manifests** — it is a coverage measurement, not a second discovery. |
 | `discover_manifests` | `(&EffectiveScanPolicy, &dyn ProgressObserver) -> Result<ManifestDiscovery, AppError>` (`:341-343``) | convenience wrapper: delegates with `attribution = false` (`:341-343`). |
-| `discover_manifests_with_attribution` | `(&EffectiveScanPolicy, &dyn ProgressObserver, bool) -> Result<ManifestDiscovery, AppError>` (`:354``) | the real function. The third argument is `attribution` (`:348`); it adds the `--stats` top-level map. |
+| `discover_manifests_with_attribution` | `(&EffectiveScanPolicy, &dyn ProgressObserver, bool) -> Result<ManifestDiscovery, AppError>` (`discovery.rs:351-355`) | the real function. The third argument is `attribution` (`discovery.rs:354`); it adds the `--stats` top-level map. |
 
 `discover_manifests` is a one-line delegation (`:341-343`); all logic is in
 `discover_manifests_with_attribution`, and `discover_manifests` exists so that
@@ -85,7 +85,7 @@ block is listed here because it *is* the ignore engine:
 
 | Method | Signature | Contract |
 |---|---|---|
-| `new` | `(&[String], &[PathBuf]) -> Result<Self, AppError>` (`:28`) | compiles the ignore globs into one `GlobSet`; a bad glob is a fatal `AppError::Config` (`:32`), a `GlobSet` build failure likewise (`:23`). |
+| `new` | `(&[String], &[PathBuf]) -> Result<Self, AppError>` (`discovery.rs:23`) | compiles the ignore globs into one `GlobSet`; a bad glob is a fatal `AppError::Config` (`discovery.rs:28`), a `GlobSet` build failure likewise (`discovery.rs:32`). |
 | `directly_ignored` | `(&self, &Path) -> bool` (`:42`) | `true` when the lossy string form of *this* path matches any glob. The only glob match site, so it also pins the lossy-match policy. Short-circuits to `false` on an empty glob set (`:43-45`). |
 | `inherits_ignore` | `(&self, &Path) -> bool` (`:53`) | `true` when `p` **or any ancestor** is matched directly (`:54-55`). This is what carries a literal ignore rule down to the children it does not textually name — the C019 correction. |
 | `disposition` | `(&self, &Path) -> Disposition` (`:61`) | the whole filter decision: `ReIncluded` if `p` is at/below an unignore entry (`:65-67`), else `Pruned`/`PassThrough` by whether an unignore entry lies at or below `p` (`:76-79`), else `Included` (`:91-93`). Bounded by path depth × rule count, never by tree size. |
@@ -112,7 +112,7 @@ distinction between the two excluded ones is the point of the type (`:82-89`):
 Precedence: `RUSTUP_HOME` → `~/.rustup`. A configured value is returned **only
 if absolute** (`:143` `.is_absolute().then_some(path)`); a relative `RUSTUP_HOME`
 yields `None` rather than a guess. If unset, `directories::BaseDirs::new()`'s
-`home_dir()` joined with `.rustup` (`:148`), or `None` when there is no home
+`home_dir()` joined with `.rustup` (`discovery.rs:148`), or `None` when there is no home
 directory. No syscall: the string/prefix logic is factored into the pure
 `effective_rustup_home_from` (`:140-149`) precisely so the precedence table is
 testable without touching the process environment (`:1379-1398``).
@@ -151,8 +151,8 @@ system lists overlap on Linux:
 | Prune set | Owner | Consulted when | Applied in |
 |---|---|---|---|
 | `<cargo home>/{registry,git}` | **this module** (`:376``) | always | every scope |
-| `global_only_prunes` (`/System /dev /bin /sbin /usr` on macOS; `/proc /sys /dev /run` on Linux — `policy.rs:757-767`) | `policy.rs` | only when the scope is `Global` **and** its roots match the policy's own roots (`:357-366`) | global path only (`:585-587`, `:414`) |
-| `managed_tool_prunes` (the rustup home) | `policy.rs:867-871`, *computed from* `effective_rustup_home` | same guard (`:359-366`) | global path only (`:586`, `:380-386`) |
+| `global_only_prunes` (`/System /dev /bin /sbin /usr` on macOS; `/proc /sys /dev /run` on Linux — `policy.rs:757-767`) | `policy.rs` | only when the scope is `Global` **and** its roots match the policy's own roots (`discovery.rs:357-366`) | global path only (`discovery.rs:585-587`, `discovery.rs:414`) |
+| `managed_tool_prunes` (the rustup home) | `policy.rs:839-843`, *computed from* `effective_rustup_home` | same guard (`discovery.rs:359-366`) | global path only (`discovery.rs:586`, `discovery.rs:380-386`) |
 | `system_prune` (hardcoded: `/proc /sys /dev /run` on Linux, `/dev` on macOS, `false` on Windows) | **this module** (`:114-127`) | always | sequential path only (`:1040`, `:1077`) |
 
 `policy` is authoritative for *what to walk*; this module for the env-derived
@@ -204,7 +204,7 @@ its children (`dua-core lib.rs:1409-1421`); `Order::Completion` schedules first
 (`:1406-1418`); "sibling order is unspecified in both modes" (`lib.rs:6`). The
 stream is parent-before-descendant but otherwise scheduler-dependent — §7.
 
-**Descent decision.** The `descend` predicate (`:694-724`` global, `:1052-1072`
+**Descent decision.** The `descend` predicate (`discovery.rs:694-724` global, `:1052-1072`
 sequential) returns `false` to refuse a subtree. Two properties matter: a refused
 directory is **still yielded** (`dua-core lib.rs:8-9`), which is why discovery can
 count the directory it just decided to skip; and the predicate runs for the root
@@ -268,7 +268,7 @@ solely as the route to an exact `unignore` path below it, and a manifest beside
 that exception is not the exception.
 
 **Progress batching** (observer contract: no per-entry allocation,
-`progress.rs:27-38`): `dirs_visited` every 512 entries (`:783-786`, `:1064-1067`),
+`progress.rs:27-38`): `dirs_visited` every 512 entries (`discovery.rs:783-786`, `discovery.rs:1064-1067`),
 `dirs_pruned` every 64 (`:853-856`, `:1083-1086`), residuals flushed at `:883-888`
 and `:1110-1115``.
 
@@ -280,10 +280,10 @@ Every skip the code implements, with the reason it is auditable:
 
 | Reason | Rule | Global path | Sequential path | Counter | Diagnostic |
 |---|---|---|---|---|---|
-| Platform system dir | `global_only_prunes` (`policy.rs:734-744`) | descend `:709`, count `:814` | **not applied** | `platform_system_prunes` | none |
+| Platform system dir | `global_only_prunes` (`policy.rs:734-744`) | descend `discovery.rs:709`, count `discovery.rs:814` | **not applied** | `platform_system_prunes` | none |
 | Platform system dir (hardcoded) | `system_prune` (`:114-127`) | **not applied** | descend `:114`, count `:114` | — (the sequential literal has no such field) | none |
 | Cargo home `registry`/`git` | `cargo_home_prunes()` (`:165`) | descend `:165`, count `:165` | descend `:165`, count `:165` | `cargo_home_prunes` | none |
-| Rustup home (managed tool) | `managed_tool_prunes` (`:380-386`) | descend `:708`, count `:818` | **not applied** | `rustup_home_prunes` | none |
+| Rustup home (managed tool) | `managed_tool_prunes` (`:380-386`) | descend `discovery.rs:708`, count `discovery.rs:818` | **not applied** | `rustup_home_prunes` | none |
 | `target/`, `.git/`, `.hg/`, `.svn/` | hardcoded, `vcs()` (`:111-113`) | descend `:701``, count `:799`` | descend `:1036``, count `:1076`` | `target_vcs_prunes` | none |
 | `scan.ignore` globs | `Filters::disposition` == `Pruned` | descend `:92`, count `:92-96` | descend `:92`, count `:92` | `user_ignore_prunes` | none |
 | Root is a symlink | `root_is_usable` (`:487-500`) | `:486-489` | `:486-489` | — | **Error + `PlatformRoot`** (`:487-500`) |
@@ -373,7 +373,7 @@ short-circuits the descend predicate (`:1027``) *and* the counter condition repe
 | `coverage_complete: bool` | `false` on any unusable root or any walk error (`:434`, `:618`, `:737`, `:1034`) | the fail-closed coverage flag (C029) |
 | `root_coverage: Vec<RootCoverage>` | one entry per walk root, built **before** the walk (`:610-644`) and corrected by the walk's error events (`:891-903`) | M018: the per-root coverage verdict; see the subsection below |
 
-The doc comment calls `top_level_entries` "bounded" (`:328`). The bound is
+The doc comment calls `top_level_entries` "bounded" (`discovery.rs:328`). The bound is
 structural, not a cap: `top_level_component` (`:216-229`) keys each entry by the
 first component of its root-relative path (or the entry's own name at
 `depth == 1`), so the map holds at most `roots × distinct top-level names` rows.
@@ -384,7 +384,7 @@ Small, but not a limit the code enforces.
 | Shape | Sites | Notes |
 |---|---|---|
 | `Info` + `PlatformRoot` + `path: None` | `:393-402` | Routine scope with no available roots; report-only |
-| `Error` + `PlatformRoot` + `path: Some(root)` | `:493-503` | root is a symlink (`:493-497`) or unavailable/not a dir (`:510-511`) |
+| `Error` + `PlatformRoot` + `path: Some(root)` | `:493-503` | root is a symlink (`:493-497`) or unavailable/not a dir (`discovery.rs:510-511`) |
 | `Warning` + `PermissionDenied` / `Vanished` / `Metadata` + `path: None` | `:911-925`, `:1119-1137` | aggregated traversal errors; dua-core supplies no failing child path |
 
 **Attribution honesty (C029).** dua-core 4.1's `RootEvent::Entry(io::Result<Entry>)`
@@ -658,7 +658,7 @@ diagnostic.** (Contrast `policy.rs:32-41`, where an unusable *root* is a fatal
 
 42 `#[test]` functions (verified `grep -c '#\[test\]' src/discovery.rs`), all in
 `discovery.rs:1123-2606`. Nine are compile-time platform-gated — `:1143``
-(`unix`), `:1674`` (`macos`/`windows`), `:1694`` (`linux`), and `:1745``, `:1777``,
+(`unix`), `discovery.rs:1674`` (`macos`/`windows`), `discovery.rs:1694`` (`linux`), and `:1745``, `:1777``,
 `:1822``, `:1883``, `:2085-2087``, `:2513-2515`` (all `unix`) — so a Linux run executes 40,
 a macOS run 41 and a Windows run 33.
 
@@ -747,7 +747,7 @@ a macOS run 41 and a Windows run 33.
    are the right form — compile-time, not a runtime `if` that silently passes.
 7. **Windows is the thinnest lane**: 33 of 41 tests, including *neither* symlink
    test (both are `unix`-gated), with `system_prune` (`:114-127`)
-   unconditionally `false` and `skip_metadata` always `false` (`:553-555`).
+   unconditionally `false` and `skip_metadata` always `false` (`discovery.rs:553-555`).
 
 ---
 

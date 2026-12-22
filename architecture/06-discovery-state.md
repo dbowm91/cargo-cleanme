@@ -77,7 +77,7 @@ The module's import block is still three external crates plus `std` (`:1-9`):
 | `std::{collections, fs, io::Write, path, time}` | `:3-9` | — |
 
 The module is not pure either — `fs::canonicalize` (`:794`, `:1509-1510``),
-`fs::read` (`:596``), `fs::create_dir_all` (`:649`), `fs::OpenOptions` (`:705-708`)
+`fs::read` (`:596``), `fs::create_dir_all` (`discovery_state.rs:649`), `fs::OpenOptions` (`discovery_state.rs:705-708`)
 and the rename family (`:539``, `:542-560``) all perform real I/O. It is a
 near-leaf in the *dependency* graph, not a pure function module.
 
@@ -186,7 +186,7 @@ Three distinct outcomes, and only one of them is "migrate":
 | On-disk `schema_version` | Outcome | Behaviour |
 |---|---|---|
 | `> 2` | `StateLoad::UnsupportedNewer` (`:616-620`) | **Rejected.** Never overwritten, never used as a prior (`full_reconciliation_prior` returns `None`, `:53-59`). Matches ADR §7 (`:53-59`). |
-| `1` | `StateLoad::Loaded`, silently upgraded | **Migrated in memory only.** `:636` sets `state.schema_version = CURRENT_SCHEMA` in the loaded value; the file on disk is unchanged until some `publish` rewrites it. |
+| `1` | `StateLoad::Loaded`, silently upgraded | **Migrated in memory only.** `discovery_state.rs:636` sets `state.schema_version = CURRENT_SCHEMA` in the loaded value; the file on disk is unchanged until some `publish` rewrites it. |
 | `0`, or `schema_version` absent | `StateLoad::RecoverableInvalid("invalid schema 0")` (`:632-634`) | **Recoverable.** An absent key decodes to `0` through the struct-level `#[serde(default)]`, so it lands on the *same* branch as a literal `0` — not on the serde-message branch below. |
 | non-numeric, or undecodable | `StateLoad::RecoverableInvalid(serde message)` (`:628-630``) | **Recoverable.** |
 | structurally invalid at the current version | `StateLoad::RecoverableInvalid(serde message)` (`:628-630``) | **Recoverable.** |
@@ -967,7 +967,7 @@ Re-verified against the current code:
 
 - `covered` is built **only** from roots that were actually admitted
   (`:319-328`` runs before the old-root loop, and only admitted roots are in
-  `learned` at that point). So a root that failed C030 (`:269`, `:338-340`) or
+  `learned` at that point). So a root that failed C030 (`:269`, `discovery_state.rs:338-340`) or
   M-7's broad-root recheck (`:306``) never enters `covered` and can never cause
   an old root to be dropped by rule 1.
 - `covered.contains(&old.path)` is true only when `old.path` is an
@@ -1124,7 +1124,7 @@ what is removable.
 | 922 | `v1_migrates_in_memory_and_newer_schema_is_rejected` | `:893` | v1 loads, `schema_version` becomes `CURRENT_SCHEMA`, `resolution` defaults to `Resolved`; v99 → `UnsupportedNewer`. |
 | 939 | `state_load_classifies_absent_invalid_newer_and_unavailable_paths` | `:910` | All five `StateLoad` outcomes, including a directory-as-file → `Unavailable` and `u64::MAX` → `UnsupportedNewer`. |
 | 963 | `supported_schema_with_invalid_structure_is_recoverable` | `:934` | Current version + structurally invalid record → `RecoverableInvalid`. |
-| 975 | `full_reconciliation_recovers_invalid_only_after_complete_scan` | `:946` | `replacing_invalid == true`; `complete=false` → `NoPublication` **and the corrupt bytes survive** (`:967`); then recovery to v2. |
+| 975 | `full_reconciliation_recovers_invalid_only_after_complete_scan` | `:946` | `replacing_invalid == true`; `complete=false` → `NoPublication` **and the corrupt bytes survive** (`discovery_state.rs:967`); then recovery to v2. |
 | 1011 | `full_reconciliation_never_selects_newer_or_unavailable_state_for_publication` | `:982` | `full_reconciliation_prior` → `None` for `UnsupportedNewer` and `Unavailable`; the `"future"` field's bytes are preserved verbatim. |
 | 1025 | `full_reconciliation_creates_missing_and_migrates_v1_state` | `:996` | First run and v1 run both publish; `replacing_invalid == false`; `last_full_at == Some(10)`. |
 | 1057 | `unique_temp_attempts_replace_existing_state` | `:1028` | A colliding `.{name}.{pid}.0.tmp` is skipped, not clobbered; the destination is replaced. |

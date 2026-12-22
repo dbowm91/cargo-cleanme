@@ -24,6 +24,7 @@ command-line, JSON, and release-asset contracts are the stable surface.
 - **The architecture corpus's bare citations were re-pointed by reading the source.** The machine-decidable subset was re-pointed by content, and a stratified sample was re-pointed by hand: 152 citations renumbered and 11 re-formed by the first pass, 29 more by the second. The residual is recorded as an open finding in C036, and the coverage gap in the citation gate is unchanged — the bare form is still resolved by no gate.
 
 - **The 399 bare citations the resolver called stale were hand-verified.** Every one was read in the source before it was moved: 356 edits over 253 lines in ten documents, 34 left as already correct, 5 left unresolved and 4 left as found. The resolver's stale count fell from 399 to 119, and the residual — with the two sentences that need a prose rewrite — is recorded in C036.
+- **The residual 119 stale bare citations were resolved.** Every one was either re-formed to the explicit `module.rs:N` form (102) or rewritten with the sentence it supported (17): 108 lines replaced one for one across eleven architecture documents, so no source or corpus line moved. The resolver now names no stale bare citation; the 1,616 unattributable ones and the gate gap (C036 D105) remain open.
 - **The architecture corpus's citations were re-derived against the current
   tree.** All 5,969 citations were re-pointed by content rather than by
   arithmetic, and the citation manifest was regenerated. The bare `:N` form is

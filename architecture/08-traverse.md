@@ -127,7 +127,7 @@ not.
 records the first package directory it finds and ignores a staging area, but
 a genuine package directory *below* a staging area is still a package
 directory, so the root is still refused. Both measurement paths call it:
-`measure_single_target` at `:447`, and the batch path at `:546` inside
+`measure_single_target` at `traverse.rs:445`, and the batch path at `traverse.rs:546` inside
 `accumulate_inventory_entry` (`:533-556`).
 
 The consumer is `workspace.rs`: a root with a `package_dir` is refused
@@ -216,7 +216,7 @@ rather than sized, and the refusal is re-proved at the moment of the spawn.
 Root guard → `dua_core::walk` with `Order::ParentFirst` and a constant `|_| true` descend
   predicate (`:312-320`) → linear fold over the yielded entries. The recursion lives in the engine's
   heap-allocated job queue, so **this module contains no recursion of its own** and no explicit
-  stack. Every entry is then re-`stat`ed from scratch (`fs::symlink_metadata` at `:423`),
+  stack. Every entry is then re-`stat`ed from scratch (`fs::symlink_metadata` at `traverse.rs:423`),
   deliberately — `traverse.rs:20` gives the reason as keeping platform behaviour, error
   conservatism, and the allocated-bytes metric from drifting with the engine change.
 
@@ -347,7 +347,7 @@ Evidence is the **maximum** mtime over *non-excluded* entries, with early exit a
   one (`:684-687`). Excluded from evidence, including their own boundary mtime (`:399-411` and
   `is_excluded` at `:739-747`):
 
-1. `target` and everything under it (`:829-834`);
+1. `target` and everything under it (`traverse.rs:829-834`);
 2. any entry named `.git` / `.hg` / `.svn` (`:651-656`);
 3. any directory that *contains* a nested VCS marker, i.e. a nested checkout
    (`:657-658`).
@@ -442,7 +442,7 @@ Source activity is the **cheap gate that runs before the expensive one**: a rece
   mtime" — not "no one is working here". A project edited only through a symlinked or out-of-tree
   source directory, one whose edits preserve mtimes, one edited while its member root was
   momentarily unreadable, and one whose only recent file sits inside a nested repo all report
-  `Quiet`. A pruned subtree is invisible by construction (`:696-705`). The signal is a **one-sided
+  `Quiet`. A pruned subtree is invisible by construction (`traverse.rs:696-705`). The signal is a **one-sided
   safety test**: `Recent` is authoritative, `Quiet` is merely permissive. Both production callers
   treat it that way (`workspace.rs:1613-1635` skips a group only on `true`; `cleanup.rs:4953-4958`
   aborts only on `true`).
@@ -510,9 +510,9 @@ One Windows-specific hazard, verifiable and worth stating: that path calls `std:
 
 | Cost | Where | Note |
 |---|---|---|
-| **Proof sizing re-stats; Linux and macOS inventory does not.** `measure_single_target` (`:423`) re-stats every entry, and so does Windows inventory inside `note_inventory_entry` (`:476`). Linux inventory passes the walker's `std::fs::Metadata` to `filesize`. macOS inventory uses `allocated_size()` (`blocks * 512`) and `modified()`. A missing stat, a metadata error, or a missing mtime marks that root `uncertain`. | `:396`, `:474` | The proof re-stat is the vanish check. Inventory on Linux and macOS trusts the walker because that metadata is the same allocated-size figure. Windows compressed size is a different number, so that inventory path keeps the re-stat. |
+| **Proof sizing re-stats; Linux and macOS inventory does not.** `measure_single_target` (`:423`) re-stats every entry, and so does Windows inventory inside `note_inventory_entry` (`:476`). Linux inventory passes the walker's `std::fs::Metadata` to `filesize`. macOS inventory uses `allocated_size()` (`blocks * 512`) and `modified()`. A missing stat, a metadata error, or a missing mtime marks that root `uncertain`. | `traverse.rs:423`, `traverse.rs:476` | The proof re-stat is the vanish check. Inventory on Linux and macOS trusts the walker because that metadata is the same allocated-size figure. Windows compressed size is a different number, so that inventory path keeps the re-stat. |
 | `PathBuf` allocated per entry. `entry.path()` joins parent + filename and returns an owned `PathBuf` (`dua-core lib.rs:748`). | `:340`, `:502` | O(entries) heap allocations. Unavoidable given the re-stat design. |
-| **Double directory read in source activity.** The descend closure and the entry classification used to ask the same question of the same directory, each costing a `fs::read_dir`. | `:592` + `:657-658`, and `:485` + `:532` | **Fixed.** One definition, `contains_vcs_marker` (`:265-273`), behind a `NestedRepoMarkers` memo (`:278-293`) shared by both. Only *positives* are recorded, so the memo is bounded by the number of nested repositories rather than by the size of the tree, and a miss costs exactly what it cost before — the entry loop degrades to the old behaviour rather than to a wrong answer. |
+| **Double directory read in source activity.** The descend closure and the entry classification used to ask the same question of the same directory, each costing a `fs::read_dir`. | `NestedRepoMarkers::probe` (`traverse.rs:281-292`), called from `is_excluded` (`traverse.rs:739-747`) and `is_excluded_multi` (`traverse.rs:815-839`); one definition, `contains_vcs_marker` (`traverse.rs:265-273`) | **Fixed.** `NestedRepoMarkers::probe` memoises both answers in one `HashMap<PathBuf, bool>` per walk (`traverse.rs:278-293`), created at `traverse.rs:689`, `traverse.rs:775` and `traverse.rs:858`; `contains_vcs_marker` reads a directory's markers once, so the entry loop and the descend decision share the answer. |
 | O(entries) with two passes for roots. `symlink_metadata` runs once in the batch pre-pass and again per entry inside the walk. | `:586`, `:423` | |
 | `root_paths` clones every path. | `:603` | O(roots) `PathBuf` clones per batch, for a comparison that only ever needs the root's own `path()`. |
 | Sizing is O(bytes-of-inodes), not O(bytes). | — | Measuring a 40 GB tree costs one `st_blocks` lookup per file, not a read. This is the property that makes whole-machine sizing affordable. |
@@ -526,7 +526,7 @@ Hot spots for a whole-machine scan, in order: the double `stat` per entry; and �
 
 **Are results deterministic given identical filesystem state?** **Yes for all measured values,
   with one exception.** `bytes` and `entries` are `checked_add` sums over the entry set and
-  `newest` is a `max` fold (`:382-384`, `:437`, `:538`). All three are commutative and
+  `newest` is a `max` fold (`:382-384`, `traverse.rs:437`, `traverse.rs:538`). All three are commutative and
   associative, so the traversal interleaving cannot change them. The `ParentFirst` order plus the
   `|| _` `Finished` no-op (`:639`) means no event is counted twice. `Ordering` is restored by
   index at `:540-543`, so even the `Vec` is deterministic.
@@ -680,7 +680,7 @@ Filesystem measurement is the easiest thing in this project to test against a fi
   `stat` succeeds. The *consequences* of uncertainty are well covered
    (`workspace.rs:2125-2134`, `cleanup.rs:4686-4691`), but the module's ability to *produce*
      `uncertain` from each failure mode (walk error `:413-418`, `symlink_metadata` error
-     `:382-388`, `modified()` error `:432-435`, `filesize` error `:455-459`, `entries` overflow
+     `:382-388`, `modified()` error `traverse.rs:432-435`, `filesize` error `traverse.rs:455-459`, `entries` overflow
      `:391-397`, `bytes` overflow `:448-454`) is untested per mode. The two overflow branches are
      unreachable in practice and untestable without injection.
 3. **The nested-repository boundary rule** — specifically the decision to

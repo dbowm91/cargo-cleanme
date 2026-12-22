@@ -50,11 +50,11 @@ setting.
 | `[scan]` | `recency_seconds` | `u64` | `300` (`src/config.rs:64-66`, `:44`) | Inactivity window: a candidate must be untouched at least this long. `0` is rejected; values above `u64::MAX / 1_000_000_000` are rejected (`:110-117`). |
 | `[scan]` | `root` | `Option<PathBuf>` | `None` (`:45`, `:57`) | Exclusive scan scope. Must be absolute (`:123-125`). Consulted only outside a Full scope — see below. A CLI root takes precedence (`src/policy.rs:31`). |
 | `[scan]` | `ignore` | `Vec<String>` | `[]` (`:47`, `:58`) | Absolute glob patterns pruned from global and Routine discovery. Compiled with `globset` (`:95-98`) and matched against the lossy string form of the walked path, which starts from a canonicalized root (`src/discovery.rs:37-42`, `src/discovery.rs:470-471`). |
-| `[scan]` | `unignore` | `Vec<PathBuf>` | `[]` (`:49`, `:59`) | Exact absolute directories re-included beneath ignored trees. Not globs — a component-wise prefix test (`p.starts_with(u)`) resolved by `Filters::disposition` (`src/discovery.rs:57-75`). Must be absolute (`:133-135`). |
+| `[scan]` | `unignore` | `Vec<PathBuf>` | `[]` (`:49`, `:59`) | Exact absolute directories re-included beneath ignored trees. Not globs — a component-wise prefix test (`p.starts_with(u)`) resolved by `Filters::disposition` (`src/discovery.rs:57-75`). Must be absolute (`config.rs:133-135`). |
 | `[scan]` | `learned_root_retention_days` | `u32` | `30` (`src/config.rs:67-69`, `:51`) | How long a learned developer root survives after the last project observation. `0` disables expiration (`config.toml:14-15`). Accepted range `0..=3650`, enforced in `load` (`:118-122`). |
 | `[cleanup]` | `allowed_output_roots` | `Vec<PathBuf>` | `[]` (`:24-25`) | Authorization for already-private output outside the `clean ROOT` sandbox. Must be absolute (`:136-138`). See below. |
 | `[cleanup.policy]` | `min_reclaimable_bytes` | `u64` | `0` (`:32-33`) | Minimum reclaimable size for a group. `--min-reclaimable-bytes` replaces it when supplied (`src/main.rs:338-343`). |
-| `[cleanup.policy]` | `min_inactive_seconds` | `Option<u64>` | `None` (`:34`) | Optional *extra* quiet age on top of the safety recency guard. `--older-than` wins (`src/main.rs:344`). Values above `u64::MAX / 1_000_000_000` are rejected (`:139-145`). |
+| `[cleanup.policy]` | `min_inactive_seconds` | `Option<u64>` | `None` (`:34`) | Optional *extra* quiet age on top of the safety recency guard. `--older-than` wins (`src/main.rs:344`). Values above `u64::MAX / 1_000_000_000` are rejected (`config.rs:139-145`). |
 | `[cleanup.policy]` | `include` | `Vec<String>` | `[]` (`:35-36`) | Globs a cleanup unit's **workspace root** must match to be selected at all (`src/cleanup.rs:1633`). |
 | `[cleanup.policy]` | `exclude` | `Vec<String>` | `[]` (`:37-38`) | Globs that prune a cleanup unit's workspace root (`src/cleanup.rs:1643`). |
 
@@ -553,7 +553,7 @@ What must remain true for this surface to stay safe:
    degraded policy file.
 4. **Creation never overwrites.** `load_or_create` acts only when the file is
    absent (`:329-330`) and `create_initial` publishes via a non-clobbering
-   `hard_link` (`:416-423`); a malformed config is never replaced (`:1121-1131`).
+   `hard_link` (`:416-423`); a malformed config is never replaced (`config.rs:1121-1131`).
 5. **`allowed_output_roots` is authorization, not ownership proof.** It must
    never be read as a way to make an unproven class actionable (`config.toml:33-36`;
    `src/cleanup.rs:1414-1423`; [overview invariant
@@ -676,7 +676,7 @@ three failure modes) and `tests/cli_contract.rs:148-169` (the
 6. Do new pattern lists pass through `canonical_pattern_prefix` (`:282-326`,
    applied at `:155-183`)? A list that skips it excludes nothing.
 7. Does anything still create, link over, or truncate an existing config?
-   Publication is `create_new` + `fs::hard_link` (`:397-400`, `:416-423`) and
+   Publication is `create_new` + `fs::hard_link` (`config.rs:397-400`, `:416-423`) and
    `load_or_create` acts only when the file is absent (`:329-330`).
 8. Are the three post-edit checks still present and still ordered non-zero-exit
    → deletion → validity (`src/main.rs:266-285`)? Reordering them changes which

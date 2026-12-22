@@ -75,7 +75,7 @@ calls are reads:
 | Call | Location | Reads |
 |---|---|---|
 | `fs::symlink_metadata` | `policy.rs:33` | explicit root stat (resolve) |
-| `fs::symlink_metadata` | `policy.rs:230`, `:262` | symlink identity, trailing separators stripped |
+| `fs::symlink_metadata` | `traverse.rs:74`, `traverse.rs:81`, via `root_is_symlink` (`policy.rs:233`) | symlink identity, trailing separators stripped |
 | `fs::symlink_metadata` | `policy.rs:249` | admission classification |
 | `fs::symlink_metadata` | `policy.rs:410`, `:471` | late premise recheck |
 | `fs::symlink_metadata` | `policy.rs:643` | raw seed existence (cleanup candidates) |
@@ -86,7 +86,7 @@ calls are reads:
 | `discovery_state::now_seconds()` | `policy.rs:648`, `:694` | wall clock |
 | `Path::new("/usr/local").is_dir()` | `policy.rs:742` | macOS filesystem |
 | `GetLogicalDrives` / `GetDriveTypeW` | `policy.rs:780`, `:783-792` | Windows volumes |
-| `fs::canonicalize` | `policy.rs:585`, `:830` | root identity |
+| `fs::canonicalize` | `traverse.rs:51`, `traverse.rs:131`, `traverse.rs:147`, via `canonical_or_raw` (`policy.rs:585`) and `resolve_as_far_as_possible` (`policy.rs:830`) | root identity |
 | `discovery::effective_rustup_home` | `policy.rs:890-891` | `RUSTUP_HOME`, home |
 | `eprintln!` | `policy.rs:701` | one stderr warning line |
 

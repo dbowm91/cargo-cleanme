@@ -403,7 +403,7 @@ composes a message. Test at `progress.rs:523-525` fires 1000 events and asserts
 that is exactly `in_memory = ["vt100"]` (indicatif `Cargo.toml:55`): it pulls in the
 `vt100` terminal emulator so indicatif can expose `InMemoryTerm` — a draw target
 backed by an in-process `Screen` whose frames are read back as a `String` via
-`contents()` (indicatif `in_memory.rs:19`, `:32-55`).
+`contents()` (indicatif `in_memory.rs:19`, `in_memory.rs:32-55`).
 
 Why a **production** dependency, not a dev-dependency: the affordance is compiled
 into the shipped library API. `new_in_memory_for_test` (`progress.rs:282`) is a
@@ -698,7 +698,7 @@ contains **no reference to `progress.rs` or to `progress` at all** (grepped
 directly). Not covered by `tests/cli_contract.rs` either, which always passes
 `--no-progress` and asserts only that `--stats` lands on stderr
 (`tests/cli_contract.rs:198`), nor by `tests/end_to_end.rs`, which imports
-`progress` solely for `NoopObserver` (`:10`, `:132`).
+`progress` solely for `NoopObserver` (`tests/end_to_end.rs:10`, `tests/end_to_end.rs:132`).
 
 ## 10. Review checklist
 
