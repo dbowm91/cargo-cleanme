@@ -1505,6 +1505,13 @@ it is the single `eprintln!` in `src/policy.rs`, and every production
 `:410`, `:471`, `:643`); the writes are test-only, after `#[cfg(test)]` at
 `policy.rs:845`.
 
+### Observed while correcting, not fixed
+
+- `architecture/overview.md:850` (finding 23) and `:871` (finding 56) still
+  cite `src/discovery.rs:386-393`; that range is now the `rustup_prunes`
+  tail and the walk's initial initializers, while the "no Routine roots are
+  available" diagnostic block is `discovery.rs:394-400`.
+
 ### Verification
 
 Run on the edited tree:
@@ -1520,7 +1527,9 @@ Run on the edited tree:
   reason codes, published counts.
 - `cargo run --quiet --features dev-tools --bin generate-docs -- --check` —
   13 artifacts match the clap model.
-- the MSRV lane (`cargo +1.89 check` and `test --locked --all-targets`),
+- the MSRV lane (`cargo +1.89 check` and `test --locked --all-targets`; the
+  test run covers 627 lib, 12 binary, 81 CLI-contract and 4 end-to-end
+  tests, since `--all-features` is not passed there),
   `scripts/check-release-contract.py` (5 contracted targets, 11 release
   assets, wrappers aligned) and `packaging/tests/test_installers.py
   --self-test` — pass.
