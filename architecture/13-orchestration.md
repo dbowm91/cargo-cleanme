@@ -709,7 +709,7 @@ worse than an early refusal.
 
 The listing goes through the *same*
 `cleanup::list_cleanup_candidates` pipeline the engine uses
-(`src/cleanup.rs:3372`), so the offered rows are the engine's own units. A
+(`src/cleanup.rs:3414`), so the offered rows are the engine's own units. A
 blocked listing is refused outright (`:666-675``) — offering rows from an
 unproven universe would be the ADR 006 shape in a new costume. The session
 result maps to `SelectionOutcome::Chosen(Roots(..))`, `Cancelled`, or
@@ -844,12 +844,12 @@ The absolute-root invariant the cleanup boundary depends on is established
 *earlier*, by `absolutize_root` (`src/cli.rs:925-934`), and only for the
 explicit-`ROOT` source. For the other two sources the roots were admitted as
 real directories by classification (`src/policy.rs:271-273`), so in practice they
-resolve; the engine's own strict validation (`src/cleanup.rs:3985`) plus
+resolve; the engine's own strict validation (`src/cleanup.rs:4027`) plus
 the admission→validation race defence (`run_engine_guarded`, `:845-921`)
 cover the residual window.
 
 **The engine re-collapses, fail-closed.** `cleanup.rs` has its *own*
-`collapse_roots` (`src/cleanup.rs:4005-4016`), and it is the strict one: a
+`collapse_roots` (`src/cleanup.rs:4047-4058`), and it is the strict one: a
 canonicalize failure is an `InvalidRoot`, not a passthrough. So the permissive
 `unwrap_or` in `main.rs` is not the last word — the engine re-derives the
 canonical set and refuses to continue if a root stopped resolving between
@@ -1563,7 +1563,7 @@ to a module are the ones with no coverage.
 11. **Redundant root echo.** `src/main.rs:1259-1278` and `src/cleanup.rs:1226-1236`
     print the same root list, in two formats, as the first two lines of a human
     `clean` report (`selected_roots` is `roots.clone()`,
-    `src/cleanup.rs:2367`). **M020 moved both under `--verbose`**, so the default
+    `src/cleanup.rs:2364`). **M020 moved both under `--verbose`**, so the default
     surface no longer echoes the roots at all — the redundancy survives only on
     the verbose surface.
 12. **Human/JSON cleanup ordering divergence.** `src/cleanup.rs:794-800` sorts a
@@ -1579,7 +1579,7 @@ to a module are the ones with no coverage.
 14. **`collapse_roots` canonicalization is best-effort.**
     `src/main.rs:1559` uses `unwrap_or(p)`, so a missing or unresolvable root
     passes through unvalidated. The engine's own `collapse_roots`
-    (`src/cleanup.rs:4005`) is the fail-closed one and is what actually
+    (`src/cleanup.rs:4047`) is the fail-closed one and is what actually
     guards the boundary. Confirm the permissive version in `main.rs` is
     understood to be a *pre*-pass, and that the `sort()` at `src/main.rs:1326` is
     understood to be *required* by the containment filter at `:1475`.
@@ -1587,7 +1587,7 @@ to a module are the ones with no coverage.
     calls it (only `Maintenance` does, `:1145`), so the exists/is-a-directory/
     is-not-a-symlink checks at `src/policy.rs:32-41` never run for `clean ROOT` —
     a promise `src/cli.rs:724-726` makes while naming a different layer. The
-    engine's own validation (`src/cleanup.rs:3985`) is what actually holds
+    engine's own validation (`src/cleanup.rs:4027`) is what actually holds
     the line there.
 16. **`main.rs` is almost untested.** Four `#[cfg(test)]` cases here; 21 in `output.rs`; 11 in
     `report.rs`. The machine contract *is* pinned by `tests/cli_contract.rs`

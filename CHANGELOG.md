@@ -10,6 +10,8 @@ command-line, JSON, and release-asset contracts are the stable surface.
 
 ### Changed
 
+- **Cleanup rechecks remaining output targets between Cargo calls, and Cargo discovery probes are bounded.** When one unit needs more than one `cargo clean` invocation, each pending target's path identity, package shape, recency, cache marker and admission premise are rechecked before its call; a refusal after an earlier call is reported as partial cleanup with the specific reason code rather than `cargo_failed`. `cargo metadata`, `cargo locate-project` and `cargo --version` probes now capture output through anonymous temporary files under a 60-second deadline, making `tempfile` a runtime dependency; a timeout is a discovery failure, not evidence of inactivity, and destructive Cargo calls are not bounded. `tests/git_worktrees.rs` covers linked Git worktrees with custom output paths, and the usage and automation guides describe the behaviour.
+
 - **The scan's resolution time is reported.** The human timings line gains a
   `resolution=` field carrying the time the scan spent resolving manifests,
   which was measured and then discarded. The JSON envelope is unchanged.

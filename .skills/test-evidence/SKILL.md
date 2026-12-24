@@ -127,16 +127,16 @@ set is valuable.
 
 ## Coverage shape, honestly
 
-**642** inline `#[test]` functions are **declared** in `src/`; **640** compile
+**645** inline `#[test]` functions are **declared** in `src/`; **643** compile
 and run on Linux. Two are excluded there: one `#[cfg(windows)]`
-(`src/config.rs:1041`) and one `#[cfg(any(target_os = "macos", windows))]`
-(`src/discovery.rs:1701`). A further **51** carry `#[cfg(unix)]` and **5** are
-Linux-only (`src/config.rs:1489`, `src/discovery.rs:1721`, `src/output.rs:308`,
-`src/workspace.rs:7119` and `src/traverse.rs:1561`, whose fixtures write a
+(`src/config.rs:877`) and one `#[cfg(any(target_os = "macos", windows))]`
+(`src/discovery.rs:1674`). A further **51** carry `#[cfg(unix)]` and **5** are
+Linux-only (`src/config.rs:1323`, `src/discovery.rs:1694`, `src/output.rs:302`,
+`src/workspace.rs:6876` and `src/traverse.rs:1515`, whose fixtures write a
 file name that is not valid UTF-8), so the three hosted lanes compile
-**640 of 642 on Linux**, **586 of 642 on Windows**, and **636 of 642 on
+**643 of 645 on Linux**, **589 of 645 on Windows**, and **639 of 645 on
 macOS** — `#[cfg(unix)]` is true *on* macOS, which is the half people get
-wrong. On Windows, 56 of the 642 are excluded: the 51 unix-gated tests and
+wrong. On Windows, 56 of the 645 are excluded: the 51 unix-gated tests and
 the five Linux-only ones. A green
 local run is not a green run elsewhere — that is what the OS matrix in `ci.yml`
 is for, and why `check-fixture-portability.py` exists to catch a *new* ungated
@@ -144,7 +144,7 @@ fixture before a lane disagrees about it.
 
 > **Count the tests a gate excludes, not the gates.** A naive "the `#[cfg(unix)]`
 > immediately above `#[test]`" grep finds 39, because Rust allows `#[test]` to
-> come *before* the gate (`src/cleanup.rs:9305` does exactly that, and eleven
+> come *before* the gate (`src/cleanup.rs:8865` does exactly that, and eleven
 > more do). The answer is **51**, the number of tests a `#[cfg(unix)]` gate
 > actually excludes. Derive these numbers with a brace-tracking parser that
 > evaluates each test's *effective* gate set, and check them against
@@ -153,11 +153,11 @@ fixture before a lane disagrees about it.
 > test binaries for `x86_64-pc-windows-gnu` and confirm they carry exactly the
 > derived set.
 
-State which number you mean. "642 tests" (declared) and "640 passing" (on
+State which number you mean. "645 tests" (declared) and "643 passing" (on
 Linux) are both true, and a record that gives one while meaning the other is
 ambiguous in the direction that matters.
 
-Of the 642, **39.3% live in two modules** (`cleanup.rs` 157, `workspace.rs` 95).
+Of the 645, **39.5% live in two modules** (`cleanup.rs` 158, `workspace.rs` 97).
 That concentration is a direct consequence of the architecture: cleanup and
 workspace resolution are where the invariants are. It is not a balanced suite,
 and a flat count would hide that. A change to a small module can be genuinely

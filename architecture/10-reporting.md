@@ -397,7 +397,7 @@ The tally also carries the mode note: Simulate adds
 `(N failed)` and `(N skipped)` follow (`cleanup.rs:722-727`). The word choice is
 the safety property: a simulation's bytes are *not* reclaimed bytes, and the
 execute tally is pinned never to borrow the simulation's wording
-(`cleanup.rs:13449`).
+(`cleanup.rs:13559`).
 
 **With a selector** (`--profile` / `--package`) in Simulate or CargoPreview mode,
 the byte figure is the **output union**, not the selector's share — the selector's
@@ -628,7 +628,7 @@ same information. That asymmetry is worth naming: the machine contract is the
 *less* machine-readable of the two surfaces here.
 
 `effective_policy: None` is reachable only if the policy were omitted from the
-`CleanReport` construction; live paths always set it (`cleanup.rs:1502`).
+`CleanReport` construction; live paths always set it (`cleanup.rs:1499`).
 
 **`out_of_scope_unresolved` has no field here.** `CleanReport` carries it
 (`cleanup.rs:457`) and the human renderer prints it (`cleanup.rs:578-583`), but
@@ -746,7 +746,7 @@ The source type is **`EligibleOutputGroup` (`domain.rs:290-299`)**, not
 `PhysicalOutputGroup`. `PhysicalOutputGroup` (`domain.rs:274-287`) is the
 *measurement-stage* type and never reaches either output module — it is confined
 to `workspace.rs` (1526, 1826, 1862-1863, 1945) plus one `cleanup.rs` test
-fixture (`cleanup.rs:8851`). `main.rs:1966-1975` and `tests/end_to_end.rs:174-192`
+fixture (`cleanup.rs:8961`). `main.rs:1966-1975` and `tests/end_to_end.rs:174-192`
 both perform the narrowing conversion, dropping `covering_roots`, `owners`, and
 `uncertain`, and lowering `owners: Vec<WorkspaceId>` to
 `workspace_roots: Vec<PathBuf>` by taking `.0` of each id. `report.rs` and
@@ -1277,9 +1277,9 @@ counters by matching `CleanOutcome`, including `failed`. It never reads
 `CleanReport.failed` (`cleanup.rs:441`). Meanwhile `main.rs:498-502` computes the
 exit code from `report.failed`. Two independent mechanisms that must agree.
 **They currently do, exactly**: `report.failed` is incremented at
-`cleanup.rs:1962` and `cleanup.rs:1977`, and those are the only two sites, each
-paired with a `CleanOutcome::Failed` push at `cleanup.rs:1968` and
-`cleanup.rs:1983`. But nothing enforces the coupling — a future `Failed` push
+`cleanup.rs:1959` and `cleanup.rs:1974`, and those are the only two sites, each
+paired with a `CleanOutcome::Failed` push at `cleanup.rs:1965` and
+`cleanup.rs:1980`. But nothing enforces the coupling — a future `Failed` push
 that forgets the increment would make `summary.failed: 0` in a document whose
 exit code is 1, with no test catching it.
 
@@ -1327,13 +1327,13 @@ unproven — transport failure, unparseable output, lost worker, metadata,
 identity, or a discovery hole; this merges everything).
 
 The capability is **load-bearing at runtime**.
-`workspace::attribute_unknown` (`workspace.rs:432`) reads it at
-`workspace.rs:436` and returns `UnknownDisposition::MergeAll` for anything that
+`workspace::attribute_unknown` (`workspace.rs:519`) reads it at
+`workspace.rs:523` and returns `UnknownDisposition::MergeAll` for anything that
 is not `RefusedByCargo` — and `MergeAll` is the case that **blocks the run**.
 A `RefusedByCargo` participant is downgraded to `PassengerOf` (it merges nothing
 and blocks nothing) or `ScopeNote` (a scope-level note), depending on whether
 Cargo named a workspace manifest that resolved in this run
-(`workspace.rs:395-400`).
+(`workspace.rs:482-487`).
 
 `UnresolvedParticipantV1` (`output.rs:72-76`) projects only `manifest` / `stage` /
 `reason` (`output.rs:241-245`). **The `capability` is not in the JSON at all.** A
@@ -1343,7 +1343,7 @@ re-parse the free-text `reason` — and the domain type explicitly warns against
 exactly that, at `domain.rs:184-185`: the capability is *"re-parsed from message
 text: a copy-edit to a diagnostic must not silently reclassify an unknown from
 merging to non-merging."* The code itself only parses `reason` to recover a
-refused manifest's *named workspace* (`workspace.rs:424-431`), never its capability.
+refused manifest's *named workspace* (`workspace.rs:511-518`), never its capability.
 `reason` is also the one field the schema document says a consumer must not
 match on. The human report has the same gap — it names the manifest and the
 reason but not the capability (`cleanup.rs:499-541`).
@@ -1472,9 +1472,9 @@ spread so a new field is a compile error rather than a silent default).
 (`output.rs:214-223` over an empty iteration). `mode` is `Some`, `scope` is the
 resolved scope. Valid, and asserted at `tests/cli_contract.rs:731`.
 - *Scope-blocked cleanup* — the two early returns leave `results` **empty** while
-`units_considered` is set from the live `units` vector at `cleanup.rs:1501`:
-the incomplete-discovery block at `cleanup.rs:1510-1521` and the
-ownership-unproven block at `cleanup.rs:1660-1671` both report the live
+`units_considered` is set from the live `units` vector at `cleanup.rs:1498`:
+the incomplete-discovery block at `cleanup.rs:1507-1518` and the
+ownership-unproven block at `cleanup.rs:1657-1668` both report the live
 counts. A consumer can therefore see `units_considered: N, units: []` with
 `scope_blocked: true` — structurally valid, semantically surprising, and not
 warned about in the document.
@@ -1792,8 +1792,8 @@ twentieth value, `skipped_outside_selection` (§8.3, G2): it is pinned by
 `tests/cli_contract.rs:1494` while the document still omits it. The
 twenty-first, `skipped_incomplete_coverage` (M018), is pinned only by
 `cleanup.rs`'s own unit tests — `the_coverage_exclusion_removes_candidates_and_names_the_cause`
-(`cleanup.rs:6680`) and `a_unit_under_an_unproven_root_is_reported_as_incomplete_coverage`
-(`cleanup.rs:6556-6562`) — and by **no** integration test, so the JSON projection of
+(`cleanup.rs:6762`) and `a_unit_under_an_unproven_root_is_reported_as_incomplete_coverage`
+(`cleanup.rs:6638-6644`) — and by **no** integration test, so the JSON projection of
 that code is unverified end to end.
 
 **This is the fragile case**: a versioned schema contract checked only by tests
@@ -1829,8 +1829,8 @@ shapes each sort a local vec
 that `output::cleanup` never sees, so cleanup `units` order differs between the
 two surfaces.
 5. **`summary.failed` vs the exit code, `output.rs:214-223` vs `main.rs:956** —
-two independent mechanisms that agree only because `cleanup.rs:1962/2026` and
-`cleanup.rs:1977/2045` are the sole paired sites. Re-verify that pairing on any
+two independent mechanisms that agree only because `cleanup.rs:1959/2026` and
+`cleanup.rs:1974/2045` are the sole paired sites. Re-verify that pairing on any
 diff touching failure paths.
 6. **Enum enumerations** — `cleanup.rs:320` (`skipped_ownership_unproven`) and
 `cleanup.rs:322` (`skipped_outside_selection`) are the two codes a consumer must
@@ -1838,7 +1838,7 @@ handle; the first is now in `plans/output-schema-v1.md:48`, the second is **not*
 (G2). `cleanup.rs:340` / `output.rs:279` (`selector_estimate_unavailable`) is
 in the document's six-value list (line 53).
 7. **Empty and blocked states** — `main.rs:438-453` gives
-`units_considered: 0, units: []`; `cleanup.rs:1523-1538` gives
+`units_considered: 0, units: []`; `cleanup.rs:1520-1535` gives
 `units_considered: N, units: []`. Confirm both are intended and that no
 consumer assumes `units.len() == units_considered`.
 8. **`mode` and `detail` are not optional, `output.rs:104` and `output.rs:104`** —

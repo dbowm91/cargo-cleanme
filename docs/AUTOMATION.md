@@ -73,6 +73,8 @@ Set `User` and `WorkingDirectory` to the account and scope you intend. Avoid run
 | `1` | An incomplete scan or cleanup report, blocked or partial cleanup, a failed cleanup unit, or an editor that exits unsuccessfully | Inspect the report and stderr before treating the job as complete |
 | `2` | Invalid command, configuration, or a fatal error before a report, including update failures | Fix the job or config; retrying unchanged will not help |
 
+Cargo discovery probes have a 60-second deadline per child. A timed-out probe becomes a discovery failure, not evidence of inactivity. This is not a deadline for destructive Cargo calls. A failed cleanup may already have removed some output.
+
 The process exit code is authoritative. A partial Full cleanup can log `status=ok` for the roots that were proven while exiting `1` because another learned root could not be proven. Do not alert on `status=` alone. The log line carries that fact as a count (`unproven_roots=N`) and never as a path.
 
 In `--format json` the same fact is in the envelope: `result.unproven_roots` lists the learned roots whose coverage could not be proven, and `result.summary.unproven_roots` counts them. A consumer that sees `scope_blocked: false`, `summary.failed: 0`, and `summary.skipped: 0` must still read `summary.unproven_roots` before treating the run as a complete cleanup.

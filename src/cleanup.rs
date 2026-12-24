@@ -1372,10 +1372,7 @@ pub struct SystemCleanupRunner;
 
 impl CargoRunner for SystemCleanupRunner {
     fn run(&self, cwd: &Path, args: &[OsString]) -> io::Result<ProcessOutput> {
-        let output = workspace::cargo_command_without_global_output_env(cwd)
-            .args(args)
-            .output()?;
-        Ok(workspace::process_output_from(output))
+        workspace::run_cargo_probe(cwd, args)
     }
 }
 
@@ -2503,6 +2500,7 @@ pub fn clean_with_roots_policy_selector_guarded(
             unit,
             proof,
             mode,
+            recency_seconds,
             &premise,
             &roots,
             &selector,
@@ -3050,6 +3048,7 @@ fn cleanup_dispatch_phase(
     unit: &workspace::CleanupUnit,
     proof: ExecutionProof,
     mode: CleanMode,
+    recency_seconds: u64,
     premise: &Option<AdmissionPremise>,
     roots: &[PathBuf],
     selector: &Option<CleanupSelector>,
@@ -3146,8 +3145,48 @@ fn cleanup_dispatch_phase(
             };
             let mut details: Vec<String> = Vec::new();
             let mut spawn_failure: Option<String> = None;
-            for (target_dir, explicit_target_dir) in targets.iter().zip(explicit_flags) {
+            let mut failure_code = CleanupReasonCode::CargoFailed;
+            for (index, (target_dir, mut explicit_target_dir)) in
+                targets.iter().zip(explicit_flags).enumerate()
+            {
                 let isolated = target_dir != &proof.target;
+                if index != 0 {
+                    // Earlier children may have removed their roots. Recheck
+                    // this still-pending isolated target, not those outputs.
+                    let recheck = (|| {
+                        if let Some(premise) = premise.as_ref()
+                            && let Some((path, reason)) =
+                                crate::policy::recheck_admission_premise(roots, &premise.omitted)
+                        {
+                            return Err(ProofFailure::new(
+                                CleanupReasonCode::SkippedChangedBeforeCleanup,
+                                format!("admission changed for {}: {reason}", path.display()),
+                            ));
+                        }
+                        recheck_pending_output(target_dir, recency_seconds)?;
+                        match read_cache_marker(target_dir) {
+                            CacheMarker::Signed => Ok(true),
+                            CacheMarker::Absent => Ok(false),
+                            CacheMarker::Invalid(failure) => Err(failure),
+                        }
+                    })();
+                    match recheck {
+                        Ok(explicit) => explicit_target_dir = explicit,
+                        Err(failure) => {
+                            failure_code = failure.code;
+                            let progress = if mode == CleanMode::Execute {
+                                "partial cleanup"
+                            } else {
+                                "partial Cargo preview"
+                            };
+                            spawn_failure = Some(format!(
+                                "{progress}: {index} Cargo command(s) completed; remaining commands not run: {}",
+                                failure.detail,
+                            ));
+                            break;
+                        }
+                    }
+                }
                 let args = clean_args_for(
                     &proof,
                     mode,
@@ -3181,7 +3220,10 @@ fn cleanup_dispatch_phase(
                 }
                 details.push(output_text(&output));
             }
-            if let Some(detail) = spawn_failure {
+            if let Some(mut detail) = spawn_failure {
+                if mode == CleanMode::Execute && failure_code == CleanupReasonCode::CargoFailed {
+                    detail = format!("cleanup may be partial: {detail}");
+                }
                 report.failed += 1;
                 report.results.push(CleanResult {
                     display_path: unit.root.clone(),
@@ -3190,7 +3232,7 @@ fn cleanup_dispatch_phase(
                     ownership: proof.ownership,
                     outcome: CleanOutcome::Failed,
                     policy_disposition: Some(PolicyDisposition::Selected),
-                    reason_code: CleanupReasonCode::CargoFailed,
+                    reason_code: failure_code,
                     before_bytes: Some(proof.pre_bytes),
                     after_bytes: None,
                     observed_decrease: None,
@@ -5056,6 +5098,46 @@ fn prove_covering_roots(covering: &[PathBuf]) -> Result<(), ProofFailure> {
             }
             Ok(_) => {}
         }
+    }
+    Ok(())
+}
+
+/// Revalidate the still-present target of a later child. Completed sibling
+/// paths may already be gone, so they cannot be measured again here.
+fn recheck_pending_output(target: &Path, recency_seconds: u64) -> Result<(), ProofFailure> {
+    prove_covering_roots(&[target.to_path_buf()])?;
+    if fs::canonicalize(target).ok().as_deref() != Some(target) {
+        return Err(ProofFailure::new(
+            CleanupReasonCode::SkippedChangedBeforeCleanup,
+            "preflight changed: pending output no longer resolves to its proven path",
+        ));
+    }
+    let cutoff = SystemTime::now()
+        .checked_sub(Duration::from_secs(recency_seconds))
+        .ok_or_else(|| {
+            ProofFailure::new(
+                CleanupReasonCode::SkippedSafety,
+                "recency window exceeds system time range",
+            )
+        })?;
+    let stats = traverse::measure_single_target(target);
+    if stats.uncertain {
+        return Err(ProofFailure::new(
+            CleanupReasonCode::SkippedUncertain,
+            "pending output measurement uncertain",
+        ));
+    }
+    if stats.package_dir.is_some() {
+        return Err(ProofFailure::new(
+            CleanupReasonCode::SkippedSafety,
+            "pending output now contains a source package",
+        ));
+    }
+    if stats.newest.is_some_and(|time| time >= cutoff) {
+        return Err(ProofFailure::new(
+            CleanupReasonCode::SkippedActive,
+            "pending output became active",
+        ));
     }
     Ok(())
 }
@@ -7731,6 +7813,34 @@ mod tests {
                 expected.display()
             );
         }
+    }
+
+    #[test]
+    fn later_package_target_is_rechecked_after_first_clean() {
+        let d = tempfile::tempdir().unwrap();
+        let base = d.path().canonicalize().unwrap();
+        let root = ws_root(&base, "app");
+        let member = ws_root(&root, "lib1");
+        let workspace_target = cargo_output(&root.join("target"), 2048);
+        let member_target = cargo_output(&member.join("target"), 1024);
+        backdate(&base, SystemTime::now() - Duration::from_secs(3600));
+        let mut runner = StagedCargo::new();
+        runner
+            .add(&root, workspace_target, None)
+            .and_member(&member);
+        let moved = member_target.with_file_name("saved-output");
+        runner.on_clean(move || fs::rename(&member_target, &moved).unwrap());
+
+        let report = clean_default(d.path(), CleanMode::Execute, &runner);
+        assert_eq!(runner.clean_calls().len(), 1, "{report:?}");
+        assert_eq!(report.failed, 1, "{report:?}");
+        let row = row_for(&report, &root);
+        assert_eq!(row.outcome, CleanOutcome::Failed);
+        assert_eq!(
+            row.reason_code,
+            CleanupReasonCode::SkippedChangedBeforeCleanup
+        );
+        assert!(row.detail.contains("partial cleanup"), "{row:?}");
     }
 
     /// A package `target/` with no cache marker is cleaned by pinning
