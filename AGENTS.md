@@ -7,7 +7,7 @@ the one architecture deep dive your change touches.
 
 A single Rust crate that finds Cargo build output and cleans it **through
 Cargo**, never by deleting directories. One binary over one library of 16
-modules, 18 source files, 45,783 lines in `src/`. No async runtime of its own.
+modules, 18 source files, 46,012 lines in `src/`. No async runtime of its own.
 `cargo metadata` is the only binary dependency that matters for safety.
 
 The working tree is **0.2.18**, and `v0.2.18` is tagged and published; the work
@@ -258,10 +258,10 @@ source of truth for module line counts and the inline-test total; verify each
 against `src/`, fix the overview first, then align the deep dives.
 
 The same rule applies to **per-platform test counts**, which have disagreed
-across three documents: they are 642 declared, 640 on Linux, 586 on Windows,
-636 on macOS. Those three figures count `src/` — the **lib target and the bin
+across three documents: they are 645 declared, 643 on Linux, 589 on Windows,
+639 on macOS. Those three figures count `src/` — the **lib target and the bin
 target together** — while a CI lane prints one number per target, so the Linux
-lane's library line reads 628 and the Windows lane's 575. Derive them with a
+lane's library line reads 631 and the Windows lane's 578. Derive them with a
 brace-tracking parser that evaluates each
 test's *effective* gate set against `rustc --print cfg --target <triple>`, and
 cross-check against `cargo test --lib --bins -- --list`. **Count the tests a gate
@@ -287,12 +287,13 @@ carrying it: run `48172184015` reported 564 library and 11 binary tests, the
 575 this section then claimed.
 
 That evidence describes the **2026-12-08** tree and has **not** been re-run
-since. The current tree derives 575 library and 11 binary tests on Windows —
-the same 56 gates, one more library test than then — so the Windows figure is
-now *derived* rather than executed; the cross-compile has to be repeated before
-that number is executed again. The macOS figure was re-checked by execution on
-2026-12-09: the host's own `cargo test --lib --bins -- --list` carries exactly
-the derived 636 names.
+since. The current tree derives 578 library and 11 binary tests on Windows —
+589 in total, with the same 56 gates — so the Windows figure is now *derived*
+rather than executed; the cross-compile has to be repeated before that number
+is executed again. The macOS figure was re-checked by execution on 2026-12-09:
+the host's own `cargo test --lib --bins -- --list` carried the derived 636
+names; this tree adds three ungated tests to that set and derives 639, which
+has not been re-run.
 
 ## 7. Planning and decision records
 
@@ -408,7 +409,7 @@ closure records.
 | Path | Contents |
 |---|---|
 | `src/` | the crate — 18 files; `main.rs` is the binary, `lib.rs` declares the 16 library modules |
-| `tests/` | `cli_contract.rs` (81 tests), `end_to_end.rs` (4), `common/` |
+| `tests/` | `cli_contract.rs` (81 tests), `end_to_end.rs` (4), `git_worktrees.rs` (1), `common/` |
 | `architecture/` | `overview.md` + 16 deep dives |
 | `docs/` | `USAGE.md`, `AUTOMATION.md`, `INSTALLING.md`, `RELEASING.md`, `TROUBLESHOOTING.md`, `UPDATE.md` |
 | `plans/` | decision records — see §7 |

@@ -23,7 +23,7 @@ Does **not** own:
   observer call; the report's numbers come from `ScanCounters`, carried in from
   discovery at `main.rs:1729` and written into the report at `main.rs:1756`.
   Independent counter sets — see §8.
-- **Phase sequencing.** `cleanup.rs:1403-1407` maps `CleanMode` → `ScanPhase`; the
+- **Phase sequencing.** `cleanup.rs:1400-1404` maps `CleanMode` → `ScanPhase`; the
   renderer reacts to whatever phase a caller names.
 
 **The stdout/stderr separation is a contract, verified on three axes:**
@@ -62,11 +62,11 @@ retired. Everything the production half needs is `std` (`progress.rs:7-14`) or
 |---|---|---|---|
 | `Discovery` | Filesystem walk for `Cargo.toml` | `main.rs:1703` | No — indeterminate |
 | `Resolution` | `cargo metadata` per manifest | `main.rs:1492` | No — no `units_total` ever |
-| `Analysis` | Parallel sizing + activity classification | `main.rs:1570-1578`, total at `workspace.rs:1536` | Yes — determinate |
+| `Analysis` | Parallel sizing + activity classification | `main.rs:1570-1578`, total at `workspace.rs:1623` | Yes — determinate |
 | `Reporting` | About to write the stdout report | `main.rs:1672-1679` | No — never drawn |
-| `CleanupPreview` | Cargo's own `clean --dry-run` preview | `cleanup.rs:1404` | Yes — `cleanup.rs:1566` |
-| `CleanupSimulate` | Application simulation, no Cargo spawned | `cleanup.rs:1405` | Yes — `cleanup.rs:1566` |
-| `CleanupExecute` | Real cleanup through Cargo | `cleanup.rs:1406` | Yes — `cleanup.rs:1566` |
+| `CleanupPreview` | Cargo's own `clean --dry-run` preview | `cleanup.rs:1401` | Yes — `cleanup.rs:1563` |
+| `CleanupSimulate` | Application simulation, no Cargo spawned | `cleanup.rs:1402` | Yes — `cleanup.rs:1563` |
+| `CleanupExecute` | Real cleanup through Cargo | `cleanup.rs:1403` | Yes — `cleanup.rs:1563` |
 
 `ProgressObserver` — `progress.rs:39-53`. `Send + Sync`. All thirteen methods take
 `&self` and **all thirteen have default empty bodies**, so an implementor overrides
@@ -80,17 +80,17 @@ is a complete, allocation-free implementation.
 | `dirs_pruned(u64)` | batch delta | Entries cut by prune rules, batched at 64 (`discovery.rs:861-863`) | `Discovery` |
 | `manifests_found(u64)` | batch delta | Validated `Cargo.toml` files (`discovery.rs:858-859`) | `Discovery` |
 | `discovery_issues(u64)` | final count | Discovery-stage diagnostics, kept separate from Cargo resolution failures (`main.rs:1401`) | `Discovery` → `Resolution` |
-| `workspaces_resolved(u64)` | batch delta | Successful `cargo metadata` runs (`workspace.rs:898`) | `Resolution` |
-| `cargo_failure()` | — | One Cargo workspace-resolution command failed, at either locate or metadata (`workspace.rs:777`, `:959`, `:972`, `:987`, `:1070`, `:1233`, `:1255`, `:1279`) | `Resolution` |
-| `empty_skipped()` | — | Group skipped: no eligible bytes (`workspace.rs:2054`, `2428`) | `Analysis` |
-| `active_skipped()` | — | Group or workspace skipped: protected by source activity (`workspace.rs:2120`, `2447`) | `Analysis` |
-| `group_measured(u64)` | bytes | A group finished sizing (`workspace.rs:2363`) | `Analysis` |
-| `reportable_group(&Path, u64)` | path, bytes | A group qualifies for the report (`workspace.rs:2392`, `cleanup.rs:3593`) | `Analysis`, cleanup |
-| `units_total(ScanPhase, u64)` | phase, total | Announce the unit count for a phase | `Analysis` (`workspace.rs:2417`), cleanup (`cleanup.rs:2283`) |
-| `unit_completed(ScanPhase)` | phase | One unit finished | `Analysis` (`workspace.rs:2254-2364`), cleanup (21 sites, `cleanup.rs:2601-3260`) |
+| `workspaces_resolved(u64)` | batch delta | Successful `cargo metadata` runs (`workspace.rs:985`) | `Resolution` |
+| `cargo_failure()` | — | One Cargo workspace-resolution command failed, at either locate or metadata (`workspace.rs:864`, `:959`, `:972`, `:987`, `:1070`, `:1233`, `:1255`, `:1279`) | `Resolution` |
+| `empty_skipped()` | — | Group skipped: no eligible bytes (`workspace.rs:2141`, `2428`) | `Analysis` |
+| `active_skipped()` | — | Group or workspace skipped: protected by source activity (`workspace.rs:2207`, `2447`) | `Analysis` |
+| `group_measured(u64)` | bytes | A group finished sizing (`workspace.rs:2450`) | `Analysis` |
+| `reportable_group(&Path, u64)` | path, bytes | A group qualifies for the report (`workspace.rs:2479`, `cleanup.rs:3635`) | `Analysis`, cleanup |
+| `units_total(ScanPhase, u64)` | phase, total | Announce the unit count for a phase | `Analysis` (`workspace.rs:2504`), cleanup (`cleanup.rs:2280`) |
+| `unit_completed(ScanPhase)` | phase | One unit finished | `Analysis` (`workspace.rs:2341-2451`), cleanup (21 sites, `cleanup.rs:2599-3302`) |
 
-`active_skipped` reports one active **workspace** (`workspace.rs:2120`) and one
-**group** (`workspace.rs:2351`); the source comment at `workspace.rs:2115-2119`
+`active_skipped` reports one active **workspace** (`workspace.rs:2207`) and one
+**group** (`workspace.rs:2438`); the source comment at `workspace.rs:2202-2206`
 records why the workspace count must not be added to the group counter.
 
 Everything else:
@@ -143,12 +143,12 @@ after `group_measured(100)`, `determinate_done_value()` is still `0`; only
 
 **`Send + Sync` (`progress.rs:39`) is a contract, and today no call site
 exercises it across a thread.** The observer is threaded as a
-`&dyn ProgressObserver` (`main.rs:1702`, `discovery.rs:338`, `workspace.rs:433`),
+`&dyn ProgressObserver` (`main.rs:1702`, `discovery.rs:338`, `workspace.rs:520`),
 but every observer call in the crate happens on the calling thread. The
 `dua_core::walk_roots` pool (`discovery.rs:672`) is handed the *descend filter*
 closure (`discovery.rs:702`), not the observer; the observer is called from the
 consumer loop at `discovery.rs:754`. The bounded-parallel Cargo resolution
-(`workspace.rs:457-458`) likewise keeps the observer out of its workers. So
+(`workspace.rs:544-545`) likewise keeps the observer out of its workers. So
 `Send + Sync` is forward-looking permission, not a bound the current code needs —
 and it is exactly why the trait is also the reason every method takes `&self`:
 shared counters under `&self` require interior mutability, `AtomicU64` for the
@@ -159,8 +159,8 @@ counters, `Mutex` for the candidate list, the phase, and the draw timestamp
 **Testability:** `discovery`, `workspace` and `cleanup` are tested with
 `NoopObserver` (152 references across `src/` and `tests/`; `cleanup.rs` alone
 names it 81 times) and with
-`TestObserver` for event assertions (`cleanup.rs:10707`, `:10741`, `:11406`;
-`workspace.rs:6124`, `:6739`); without a trait every one of those tests would need
+`TestObserver` for event assertions (`cleanup.rs:10817`, `:10741`, `:11406`;
+`workspace.rs:6243`, `:6739`); without a trait every one of those tests would need
 a real terminal or a global renderer hook. **Multiple independent producers, one
 renderer:** the scan and cleanup paths each build a single `IndicatifRenderer`
 (`main.rs:501`, `main.rs:1699`) and never learn about one another — none of
@@ -192,9 +192,9 @@ message). `Resolution` has no cheap cardinality — one subprocess per manifest,
 failures unknown until run. `Reporting` is never left on screen.
 
 **Determinate: `Analysis` and the three cleanup phases.** `Analysis` gets its
-total from `workspace::analyze_groups` at `workspace.rs:2442` (and redundantly from
-`main.rs:1936`). Cleanup gets its total at `cleanup.rs:2283`, gated on complete
-ownership coverage — the comment at `cleanup.rs:2282` is explicit that a
+total from `workspace::analyze_groups` at `workspace.rs:2529` (and redundantly from
+`main.rs:1936`). Cleanup gets its total at `cleanup.rs:2280`, gated on complete
+ownership coverage — the comment at `cleanup.rs:2279` is explicit that a
 partial total would be a lie.
 
 **Re-scoping semantics.** `main.rs:1624` says *"Phase first (re-scopes totals),
@@ -496,7 +496,7 @@ exit code? No — definitively.** Traced end to end:
 
 1. No trait method returns a `Result` (`progress.rs:40-52`); nothing to propagate.
 2. No caller in `src/` writes `?` against an observer call. All are bare
-   statements: `discovery.rs:784`, `workspace.rs:2417`, `cleanup.rs:2283`,
+   statements: `discovery.rs:784`, `workspace.rs:2504`, `cleanup.rs:2280`,
    `main.rs:1936`.
 3. `new` is infallible (`progress.rs:256`); the only fallible indicatif call,
    `multi.clear()`, has its `io::Result` dropped at `progress.rs:436`.
@@ -530,7 +530,7 @@ honour it: `discovery.rs:770-772` batches `dirs_visited` at 512 entries,
 The exception: **`unit_completed` takes a `Mutex` on every call** —
 `reset_totals_for_phase` locks `current_phase` (`progress.rs:327`) before checking
 whether the phase changed. That lock is taken by every `unit_completed` (21 sites
-in `cleanup.rs:2601-3260`, 6 in `workspace.rs:2254-2364`) and every `units_total`.
+in `cleanup.rs:2599-3302`, 6 in `workspace.rs:2341-2451`) and every `units_total`.
 Bounded by group and unit count, not entry count, so not a hot-loop problem — but
 an uncontended lock per progress unit that a `load`/`store` on an `AtomicU8` phase
 tag would avoid.

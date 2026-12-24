@@ -72,7 +72,7 @@ module for exactly one function.
 `discover_manifests_with_attribution`, and `discover_manifests` exists so that
 callers who do not want the per-entry attribution map do not have to pass a
 `false`. Callers: `main.rs:1445-1448` (with `options.stats`),
-`cleanup.rs:1412-1418`, `cleanup.rs:1868` and `cleanup.rs:3245` (the destructive
+`cleanup.rs:1409-1415`, `cleanup.rs:1865` and `cleanup.rs:3287` (the destructive
 paths, without), `tests/end_to_end.rs:135`,
 `examples/traversal-qualification.rs:35`.
 
@@ -522,16 +522,16 @@ negative evidence.
 
 **Cleanup, under ADR 007.** The old "any discovery diagnostic blocks the whole
 scope" rule is gone. Cleanup blocks only on *in-boundary* discovery diagnostics
-(`cleanup.rs:3725-3728`, `cleanup.rs:3603`): a diagnostic whose path lies
+(`cleanup.rs:3767-3770`, `cleanup.rs:3645`): a diagnostic whose path lies
 outside the selected boundary is reported and never blocks. Pathless diagnostics
 cannot be attributed, so they count as in-boundary (fail-closed,
-`cleanup.rs:3720-3723`) — which is exactly why discovery's path-aggregated walk
+`cleanup.rs:3762-3765`) — which is exactly why discovery's path-aggregated walk
 errors still block the scope they occurred in. The block is raised only after
 metadata resolution, so workspace and unit counts describe attempted work
-(`cleanup.rs:3831-3851`). The final proof re-walk is
+(`cleanup.rs:3873-3893`). The final proof re-walk is
 unchanged: it re-discovers over the *selected* roots and refuses any diagnostic
-(`cleanup.rs:1868-1888`), and the ownership refresh does the same
-(`cleanup.rs:4194-4219`).
+(`cleanup.rs:1865-1885`), and the ownership refresh does the same
+(`cleanup.rs:4236-4261`).
 
 ---
 
@@ -553,7 +553,7 @@ with* the measurement traversal, capped at 8.
 **One pool for all roots, in the global path** (`:480``): N roots share ≤8
 workers. **One pool per root, in the sequential path** (`:1003``): `walk` starts
 a fresh pool, and dropping the iterator stops and joins its workers
-(`dua-core lib.rs:11`). `ScanScope::ExplicitRoots` from `cleanup.rs:1399`
+(`dua-core lib.rs:11`). `ScanScope::ExplicitRoots` from `cleanup.rs:1396`
 therefore pays one pool startup per selected root.
 
 **Result ordering, honestly.** Results are *not* merged from several threads —
@@ -758,7 +758,7 @@ a macOS run 41 and a Windows run 33.
    to the `PlatformRoot && Error` check (`main.rs:1724-1728`) and to the
    `coverage_complete` flag (`:332`, `:332`). Missing the first silently
    converts a hole in the scan into certainty about learned roots. Before adding
-   anything at all, check `cleanup.rs:3603`: under ADR 007 a discovery
+   anything at all, check `cleanup.rs:3645`: under ADR 007 a discovery
    diagnostic blocks only when it is in-boundary, and a pathless one always
    counts as in-boundary.
 2. **Does a new prune reason have a `ScanCounters` field and a position in the

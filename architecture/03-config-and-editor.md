@@ -21,7 +21,7 @@ scope and recency belong to `policy::resolve`, `src/policy.rs:20-59`, and the
 CLI-over-config merge of the *cleanup policy* to `src/main.rs:340-355`; see
 [Policy & scope](04-policy-and-scope.md)); any authorization decision
 (`cleanup.allowed_output_roots` is carried and absoluteness-checked here,
-interpreted by `cleanup::is_authorized`, `src/cleanup.rs:1419-1427`; see
+interpreted by `cleanup::is_authorized`, `src/cleanup.rs:1416-1424`; see
 [Cleanup](09-cleanup.md)); process launching (`editor.rs` resolves,
 `src/main.rs:259-265` spawns); persisted discovery state, a separate file with its
 own atomic publish (see [Discovery state](06-discovery-state.md)).
@@ -55,15 +55,15 @@ setting.
 | `[cleanup]` | `allowed_output_roots` | `Vec<PathBuf>` | `[]` (`:24-25`) | Authorization for already-private output outside the `clean ROOT` sandbox. Must be absolute (`:136-138`). See below. |
 | `[cleanup.policy]` | `min_reclaimable_bytes` | `u64` | `0` (`:32-33`) | Minimum reclaimable size for a group. `--min-reclaimable-bytes` replaces it when supplied (`src/main.rs:338-343`). |
 | `[cleanup.policy]` | `min_inactive_seconds` | `Option<u64>` | `None` (`:34`) | Optional *extra* quiet age on top of the safety recency guard. `--older-than` wins (`src/main.rs:344`). Values above `u64::MAX / 1_000_000_000` are rejected (`config.rs:139-145`). |
-| `[cleanup.policy]` | `include` | `Vec<String>` | `[]` (`:35-36`) | Globs a cleanup unit's **workspace root** must match to be selected at all (`src/cleanup.rs:1633`). |
-| `[cleanup.policy]` | `exclude` | `Vec<String>` | `[]` (`:37-38`) | Globs that prune a cleanup unit's workspace root (`src/cleanup.rs:1643`). |
+| `[cleanup.policy]` | `include` | `Vec<String>` | `[]` (`:35-36`) | Globs a cleanup unit's **workspace root** must match to be selected at all (`src/cleanup.rs:1630`). |
+| `[cleanup.policy]` | `exclude` | `Vec<String>` | `[]` (`:37-38`) | Globs that prune a cleanup unit's workspace root (`src/cleanup.rs:1640`). |
 
 **`include`/`exclude` select on the *workspace root*, not the output root.** Both
 globsets are matched against `unit.root` — the workspace root of the cleanup
-unit — at `src/cleanup.rs:1633` and `:2621`, and the skip reasons say so
+unit — at `src/cleanup.rs:1630` and `:2621`, and the skip reasons say so
 ("cleanup policy: workspace root is not included"). The physical output root is
 not what these two lists select on, and the `globset` is compiled per run from
-the merged list (`src/cleanup.rs:2331-2332`, `compile_policy_globs`,
+the merged list (`src/cleanup.rs:2328-2329`, `compile_policy_globs`,
 `:3508-3518`).
 
 ### `scan.root` — an exclusive override, and Full outranks it
@@ -154,7 +154,7 @@ is [overview invariant 2](overview.md#8-cross-cutting-invariants).
 
 Every pattern in `include`, `exclude` and `scan.ignore` is compiled with
 `globset::Glob::new` (`src/config.rs:95`; recompiled per use at
-`src/discovery.rs:22`, `src/cleanup.rs:2253`), always with default `globset`
+`src/discovery.rs:22`, `src/cleanup.rs:2250`), always with default `globset`
 construction: no `literal_separator`, no `backslash_escape` override,
 case-sensitive. So `*` crosses path separators, `/` is not special on Windows,
 and matching is `globset`'s own: both sides are `/`-spelled, because
@@ -556,7 +556,7 @@ What must remain true for this surface to stay safe:
    `hard_link` (`:416-423`); a malformed config is never replaced (`config.rs:1121-1131`).
 5. **`allowed_output_roots` is authorization, not ownership proof.** It must
    never be read as a way to make an unproven class actionable (`config.toml:33-36`;
-   `src/cleanup.rs:1414-1423`; [overview invariant
+   `src/cleanup.rs:1411-1420`; [overview invariant
    2](overview.md#8-cross-cutting-invariants)). "Operationally redundant"
    (`config.toml:37-38`) does not mean unvalidated — it is still absoluteness-
    checked at `:125-127`.
