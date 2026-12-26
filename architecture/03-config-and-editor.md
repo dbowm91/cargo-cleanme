@@ -2,9 +2,9 @@
 
 > Component deep dive · part of the [architecture overview](overview.md)
 
-Covers `src/config.rs` (1547 lines: 616 production, 21 inline tests), the
-repository-root `config.toml` (48 lines), and `src/editor.rs` (292 lines,
-5 inline tests).
+Covers `src/config.rs` (1379 lines: 480 production, 21 inline tests), the
+repository-root `config.toml` (48 lines), and `src/editor.rs` (392 lines:
+226 production, 7 inline tests).
 
 ## 1. Responsibility
 
@@ -18,12 +18,12 @@ projection (`show`, `src/config.rs:477-479`); editor resolution
 
 **Does not own** — any policy *decision* (`config.rs` validates shape and range;
 scope and recency belong to `policy::resolve`, `src/policy.rs:20-59`, and the
-CLI-over-config merge of the *cleanup policy* to `src/main.rs:340-355`; see
+CLI-over-config merge of the *cleanup policy* to `src/main.rs:348-363`; see
 [Policy & scope](04-policy-and-scope.md)); any authorization decision
 (`cleanup.allowed_output_roots` is carried and absoluteness-checked here,
 interpreted by `cleanup::is_authorized`, `src/cleanup.rs:1416-1424`; see
 [Cleanup](09-cleanup.md)); process launching (`editor.rs` resolves,
-`src/main.rs:259-265` spawns); persisted discovery state, a separate file with its
+`src/main.rs:274-284` spawns); persisted discovery state, a separate file with its
 own atomic publish (see [Discovery state](06-discovery-state.md)).
 
 **The template is not the runtime config.** The most load-bearing fact about
@@ -49,12 +49,12 @@ setting.
 |---|---|---|---|---|
 | `[scan]` | `recency_seconds` | `u64` | `300` (`src/config.rs:64-66`, `:44`) | Inactivity window: a candidate must be untouched at least this long. `0` is rejected; values above `u64::MAX / 1_000_000_000` are rejected (`:110-117`). |
 | `[scan]` | `root` | `Option<PathBuf>` | `None` (`:45`, `:57`) | Exclusive scan scope. Must be absolute (`:123-125`). Consulted only outside a Full scope — see below. A CLI root takes precedence (`src/policy.rs:31`). |
-| `[scan]` | `ignore` | `Vec<String>` | `[]` (`:47`, `:58`) | Absolute glob patterns pruned from global and Routine discovery. Compiled with `globset` (`:95-98`) and matched against the lossy string form of the walked path, which starts from a canonicalized root (`src/discovery.rs:37-42`, `src/discovery.rs:470-471`). |
+| `[scan]` | `ignore` | `Vec<String>` | `[]` (`:47`, `:58`) | Absolute glob patterns pruned from global and Routine discovery. Compiled with `globset` (`:95-98`) and matched against the lossy string form of the walked path, which starts from a canonicalized root (`src/discovery.rs:37-42`, `src/discovery.rs:513-514`). |
 | `[scan]` | `unignore` | `Vec<PathBuf>` | `[]` (`:49`, `:59`) | Exact absolute directories re-included beneath ignored trees. Not globs — a component-wise prefix test (`p.starts_with(u)`) resolved by `Filters::disposition` (`src/discovery.rs:57-75`). Must be absolute (`config.rs:133-135`). |
 | `[scan]` | `learned_root_retention_days` | `u32` | `30` (`src/config.rs:67-69`, `:51`) | How long a learned developer root survives after the last project observation. `0` disables expiration (`config.toml:14-15`). Accepted range `0..=3650`, enforced in `load` (`:118-122`). |
 | `[cleanup]` | `allowed_output_roots` | `Vec<PathBuf>` | `[]` (`:24-25`) | Authorization for already-private output outside the `clean ROOT` sandbox. Must be absolute (`:136-138`). See below. |
-| `[cleanup.policy]` | `min_reclaimable_bytes` | `u64` | `0` (`:32-33`) | Minimum reclaimable size for a group. `--min-reclaimable-bytes` replaces it when supplied (`src/main.rs:338-343`). |
-| `[cleanup.policy]` | `min_inactive_seconds` | `Option<u64>` | `None` (`:34`) | Optional *extra* quiet age on top of the safety recency guard. `--older-than` wins (`src/main.rs:344`). Values above `u64::MAX / 1_000_000_000` are rejected (`config.rs:139-145`). |
+| `[cleanup.policy]` | `min_reclaimable_bytes` | `u64` | `0` (`:32-33`) | Minimum reclaimable size for a group. `--min-reclaimable-bytes` replaces it when supplied (`src/main.rs:346-351`). |
+| `[cleanup.policy]` | `min_inactive_seconds` | `Option<u64>` | `None` (`:34`) | Optional *extra* quiet age on top of the safety recency guard. `--older-than` wins (`src/main.rs:352`). Values above `u64::MAX / 1_000_000_000` are rejected (`config.rs:139-145`). |
 | `[cleanup.policy]` | `include` | `Vec<String>` | `[]` (`:35-36`) | Globs a cleanup unit's **workspace root** must match to be selected at all (`src/cleanup.rs:1630`). |
 | `[cleanup.policy]` | `exclude` | `Vec<String>` | `[]` (`:37-38`) | Globs that prune a cleanup unit's workspace root (`src/cleanup.rs:1640`). |
 
@@ -71,10 +71,10 @@ the merged list (`src/cleanup.rs:2328-2329`, `compile_policy_globs`,
 A rootless `cargo cleanme scan` is a Full reconciliation and **never** consults
 the configured root: `policy::resolve` returns from its `full` arm before
 `config.root` is read (`src/policy.rs:20-29`), so configuration cannot narrow
-the canonical reconciliation command (`src/main.rs:1346-1349`). `scan --known` and
+the canonical reconciliation command (`src/main.rs:1360-1363`). `scan --known` and
 the Routine cleanup scope both resolve with `full: false` and no CLI root, so
 *there* the configured root *is* the scope — an exclusive Explicit override
-rather than an extra root to add (`src/policy.rs:31`, `src/main.rs:1145-1152`). A
+rather than an extra root to add (`src/policy.rs:31`, `src/main.rs:1157-1164`). A
 CLI root outranks the configured one wherever both are present
 (`src/policy.rs:31`).
 
@@ -250,13 +250,14 @@ prefixes (`:160-188`); then re-validate the rewritten patterns (`:190-203`).
 
 The absence rule and the range checks together are why deletion is dangerous: an
 absent file yields `recency_seconds = 300`, which validates clean. **Absence is
-indistinguishable from "all defaults"** — the whole reason `src/main.rs:275-282`
+indistinguishable from "all defaults"** — the whole reason `src/main.rs:283-290`
 refuses to accept a deletion as an edit, and the reason `ensure_exists` exists.
 Errors surface as `AppError::Config(String)`, printed as `cargo-cleanme:
 configuration error: …` with exit code 2 in the human format
-(`src/main.rs:33-35`, `src/error.rs:4-5`); in `--format log` the same failure is
-the bounded `op=config status=error reason=config` line
-(`src/main.rs:28-31`, `src/output.rs:436-441`) and still exits 2. The rationale
+(`src/main.rs:34`, via `fatal_human_message` at `src/main.rs:46-51`; `src/error.rs:4-5`);
+in `--format log` the same failure is the bounded
+`op=config status=error reason=config` line
+(`src/main.rs:29-32`, `src/output.rs:539-544`) and still exits 2. The rationale
 for compiling globs here, at `:135-136`, is the
 design rule: "`config edit` fails exactly as loudly as the next scan/clean would."
 
@@ -271,8 +272,8 @@ migration shim.
 file is missing, then `load`s it. It never overwrites: a malformed file stays
 malformed and stays on disk (`:326` — creation is attempted only when the
 file is absent; `malformed_config_is_not_replaced_automatically`,
-`:1121-1131`). Used by `scan` (`src/main.rs:1342-1345`), `clean` (`src/main.rs:322-330`)
-and `config show` (`src/main.rs:245-248`).
+`:1121-1131`). Used by `scan` (`src/main.rs:1356-1359`), `clean` (`src/main.rs:330-338`)
+and `config show` (`src/main.rs:253-256`).
 
 `ensure_exists` (`:345-350`), documented at `:350` as "Ensure a config editor
 target exists without requiring its current contents to parse," creates the
@@ -283,15 +284,17 @@ where `load_or_create` would refuse to show them the file they need to fix.
 ### `create_initial` — atomic, verbatim, never overwriting
 
 `src/config.rs:369-476`: `create_dir_all` the parent (`:370-374`, re-checked at
-`:377-382`); write to `<file_name>.tmp.<pid>.<nonce>.<attempt>` in the **same
-directory** (`:390-393`, so publication stays on one volume) opened
-`create_new(true)` (`:394-397`); `write_all` the template verbatim and `sync_all`
-it (`:411-414`); publish with `fs::hard_link(&temp, path)` (`:415`) then
-`remove_file(&temp)` (`:441-446`). Linking is atomic and **cannot overwrite**. A
-regular file already at the destination means a racer published first, which is
-success (`:454-456`). After 100 attempts: `AppError::Config("could not create a
-temporary config beside …")` (`:469-472`); and if the destination exists and is
-not a regular file the error path refuses to replace it (`:459-464`).
+`:380-385`); write to `<file_name>.tmp.<pid>.<nonce>.<attempt>` in the **same
+directory** (`:390-396`, so publication stays on one volume) opened
+`create_new(true)` (`:397-400`); `write_all` the template verbatim and `sync_all`
+it (`:411-414`); publish with `fs::hard_link(&temp, path)` (`:418`) then
+`remove_file(&temp)` (`:444-449`, with a best-effort `output::stderr_line`
+warning at `:445-448` if the staging file cannot be removed). Linking is atomic
+and **cannot overwrite**. A regular file already at the destination means a
+racer published first, which is success (`:454-459`). After 100 attempts:
+`AppError::Config("could not create a temporary config beside …")` (`:472-475`);
+and if the destination exists and is not a regular file the error path refuses
+to replace it (`:460-467`).
 
 So writes are atomic at publication, the template is byte-for-byte verbatim, and
 an existing config is never replaced.
@@ -373,7 +376,7 @@ struct declaration order.
 ## 4. Path resolution
 
 `ConfigPathResolver` (`src/config.rs:70-89`) holds `override_path:
-Option<PathBuf>`. `src/main.rs:74` constructs it once from `cli.config` (the
+Option<PathBuf>`. `src/main.rs:89` constructs it once from `cli.config` (the
 `--config` global flag, `src/cli.rs:39-40`) and resolves the path once per
 process, before any command dispatch — including for `update`, which does not use
 the config at all.
@@ -403,21 +406,21 @@ directory on any platform (`directories-6.0.0` `src/win.rs:98-99`,
 `src/lin.rs:92-94`, `src/mac.rs:91-97`). `ProjectDirs` returns `None` only when
 the home directory (Unix) or both known-folder lookups (Windows) are unavailable
 — an environment failure, not a permissions one. `config path` prints the path and
-nothing else (`src/main.rs:251-257`): it creates and reads nothing.
+nothing else (`src/main.rs:259-265`): it creates and reads nothing.
 
 ## 5. `config show` and `config edit`
 
-All three subcommands are one match arm at `src/main.rs:250-318`, inside
-`run_config` (`:231-320`), after the shared path resolution at `:72`.
+All three subcommands are one match arm at `src/main.rs:258-326`, inside
+`run_config` (`:239-328`), after the shared path resolution at `:89`.
 
 **`config` refuses `--format json`.** `run_config` returns `AppError::Config`
-for `--format json` before the match (`:216-220`): `config path` and
+for `--format json` before the match (`:248-252`): `config path` and
 `config show` exist precisely to put a path and TOML text on stdout, and
 emitting either would break the one-JSON-document automation contract, so the
 refusal is loud (exit 2). In `--format log` the same three subcommands print one
 bounded `cargo-cleanme op=config status=ok action=<path|show|edit>` line and no
-path or config text at all (`:213-214`, `:217-218`, `:236-237`;
-`src/output.rs:443-452`).
+path or config text at all (`:260-261`, `:268-269`, `:320-321`;
+`src/output.rs:550-555`).
 
 **`config path`** (`:218-222`) — `println!("{}", path.display())`. No load, no
 create. The diagnostic answer to "which file is this?", which matters because
@@ -431,7 +434,7 @@ anything.
 **`config edit`** (`:224-247`) — `config::ensure_exists(&path)?` first (`:224-225`),
 so the editor always has something to open and the current bytes need not parse;
 then `editor::resolve_editor()`, mapping its `String` error into
-`AppError::Config` (`src/main.rs:269`) — resolution deliberately *after* creation, so a
+`AppError::Config` (`src/main.rs:277`) — resolution deliberately *after* creation, so a
 user with no editor configured still ends up with a config file; then
 `Command::new(&program).args(args).arg(&path).status()` (`:226-229`), with the
 config path as the **last** argument after any editor flags, and a spawn failure
@@ -491,48 +494,58 @@ No shell is involved — the editor string is tokenized by the crate, not handed
 one, `:9-10`); the trimmed value must be non-empty (`:10`); `split_words` must
 succeed, with a tokenizer error `continue`-ing to the next candidate rather than
 failing the command (`:12-15`); the token list must be non-empty (`:16-18`); and
-`resolve_program(words[0])` must return `Some` (`src/editor.rs:39-47`). The comment at `src/editor.rs:19-20`
+`resolve_program(words[0])` must return `Some` (`src/editor.rs:21-25`,
+`src/editor.rs:39-61`). The comment at `src/editor.rs:19-20`
 states the intent: "An unusable value in one variable must not hide the next
 candidate."
 
 **Why the tuple.** `(PathBuf, Vec<String>)` separates the program from its
 arguments because the program is resolved and validated on its own while the
 remaining tokens must reach the child verbatim. `VISUAL="code --wait"` resolves
-`code` on `PATH` and keeps `["--wait"]` as an argument; `src/main.rs:259-262` then
+`code` on `PATH` and keeps `["--wait"]` as an argument; `src/main.rs:274-284` then
 spawns `code --wait <config path>`. Folding the string into one `PathBuf` would
 force either a shell or a guess about which token is the program. The fallbacks
 return an empty `Vec` because they take no flags (`src/editor.rs:28-32`).
 
-**Program resolution** (`resolve_program`, `:39-47`): a spec with more than one
-component, or an absolute path, must be an existing file (`path.is_file()`) and
-is returned as-is; anything else goes to `PATH` lookup. Note the asymmetry — an
-explicit path is checked for existence only, a `PATH` hit for runnability —
-because the user named that file deliberately and executability of an arbitrary
-file is not reliably testable cross-platform.
+**Program resolution** (`resolve_program`, `src/editor.rs:39-61`): a spec with
+more than one component, or an absolute path, must be **runnable**, not merely
+present, so a known launch failure falls through to the next candidate;
+anything else goes to `PATH` lookup. On Unix the explicit path is checked with
+`runnable_file` (`src/editor.rs:55-58`); on Windows it is expanded through
+`windows_candidate_names` (`src/editor.rs:144-152`, appending `PATHEXT` suffixes
+to an extensionless path and trying a named extension as spelled) and each
+candidate must pass `windows_runnable_file` (`src/editor.rs:156-167`, a regular
+file whose extension is in `PATHEXT`, case-insensitively; an extensionless file
+is not runnable). `PATHEXT` is parsed by `pathext_suffixes`
+(`src/editor.rs:115-136`), which trims, drops empty entries, and falls back to
+`DEFAULT_PATHEXT = ".COM;.EXE;.BAT;.CMD"` (`src/editor.rs:111`) when the variable
+is unset or yields no entries.
 
-**`PATH` lookup** (`find_on_path`, `src/editor.rs:49-82`): `env::var_os("PATH")`, and if unset
-it returns `None` rather than guessing a default path (`src/editor.rs:81`). Directories are
-walked in order via `env::split_paths`; on Windows each is tried with the bare
-name plus each `PATHEXT` suffix, defaulting to `.COM;.EXE;.BAT;.CMD` when
-`PATHEXT` is unset (`src/editor.rs:54-65`), other platforms joining the bare name (`src/editor.rs:73-79`).
-Candidates must pass `runnable_file`: a regular file, and on Unix one with any
-execute bit set (`src/editor.rs:84-92`); on non-Unix `is_file()` alone suffices (`src/editor.rs:93-96`).
+**`PATH` lookup** (`find_on_path`, `src/editor.rs:63-85`): `env::var_os("PATH")`, and if unset
+it returns `None` rather than guessing a default path. Directories are walked
+in order via `env::split_paths`; on Windows each is tried through the same
+`windows_candidate_names` / `windows_runnable_file` pair (`src/editor.rs:66-75`),
+and on other platforms the bare name is joined and checked with `runnable_file`
+(`src/editor.rs:76-82`).
+Candidates must pass `runnable_file` (`src/editor.rs:87-107`): on Unix a regular
+file with any execute bit set (`:88-95`); on Windows the PATHEXT check
+(`:96-101`); on other non-Unix platforms `is_file()` alone (`:102-106`).
 
 **Fallback list** (`:28-32`): `hx`, `vim`, `vi`, `nano`, first hit wins, each with
 an empty argument vector — ordered by preference, not alphabetically. **Error**
 (`:33-36`): `"no editor found; set VISUAL or EDITOR to an executable, or install
-hx, vim, vi, or nano"`, which `src/main.rs:257-258` wraps as `AppError::Config` so it
+hx, vim, vi, or nano"`, which `src/main.rs:276-277` wraps as `AppError::Config` so it
 prints with the other configuration errors and exits 2 — a missing editor is
 reported as a configuration problem, which is what it is.
 
-**Tokenizer** (`split_words`, `src/editor.rs:99-155`): a hand-rolled lexer. Single and double
+**Tokenizer** (`split_words`, `src/editor.rs:169-225`): a hand-rolled lexer. Single and double
 quotes open a run that only the *matching* quote closes, and backslash escapes
-are honoured only inside a double-quoted run (`:104-113`). Outside quotes a
+are honoured only inside a double-quoted run (`:176-192`). Outside quotes a
 backslash escapes only whitespace, another backslash, or a quote, and is otherwise
-kept literally with its successor (`:152-164`) — that is what lets
+kept literally with its successor (`:193-205`) — that is what lets
 `C:\Users\Jane\file.toml` survive. A trailing backslash is `Err("… unfinished
-escape")` (`:160-162`) and an unterminated quote `Err("… unfinished quote")`
-(`:147-149`); both fall through to the next candidate rather than aborting.
+escape")` (`:201-203`) and an unterminated quote `Err("… unfinished quote")`
+(`:218-220`); both fall through to the next candidate rather than aborting.
 
 ## 7. Invariants and edge cases
 
@@ -548,8 +561,8 @@ What must remain true for this surface to stay safe:
    `ConfigPathResolver::path` has no CWD input, `:80-88`).
 3. **Editing must never silently reset policy to defaults.** `load` maps absence
    to `Config::default()` (`:102-109`); the defences are the non-zero-exit warning
-   (`src/main.rs:266-274`), the deletion refusal (`src/main.rs:298-305`) and the post-edit
-   `load` (`src/main.rs:306`). Removing any of them reopens a path to a silently
+   (`src/main.rs:274-282`), the deletion refusal (`src/main.rs:306-313`) and the post-edit
+   `load` (`src/main.rs:314`). Removing any of them reopens a path to a silently
    degraded policy file.
 4. **Creation never overwrites.** `load_or_create` acts only when the file is
    absent (`:329-330`) and `create_initial` publishes via a non-clobbering
@@ -568,7 +581,7 @@ What must remain true for this surface to stay safe:
 8. **Glob spelling is normalized, or exclusions silently exclude nothing.** Any new
    pattern list must pass through `canonical_pattern_prefix` (`:282-326`), because
    the walk starts from a canonicalized root
-   (`src/discovery.rs:470-471`) and only a canonicalized pattern matches it
+   (`src/discovery.rs:513-514`) and only a canonicalized pattern matches it
    (`src/discovery.rs:37-42`).
 9. **Unknown keys are errors.** `deny_unknown_fields` on all four structs
    (`:14`, `:22`, `:30`, `:45`) means no field can ship without a struct change.
@@ -645,7 +658,7 @@ template" guards need to be named explicitly (or the template's instruction
 widened) to be run.
 
 `src/editor.rs` **does** have inline tests — 2 of them, module starting at
-`src/editor.rs:158`: `parser_preserves_arguments_and_windows_backslashes`
+`src/editor.rs:228`: `parser_preserves_arguments_and_windows_backslashes`
 (`:161`), which checks `split_words("code --wait 'path with spaces'")` →
 `["code", "--wait", "path with spaces"]`, a quoted Windows path surviving
 backslashes, and an unfinished quote erroring; and
@@ -679,7 +692,7 @@ three failure modes) and `tests/cli_contract.rs:148-169` (the
    Publication is `create_new` + `fs::hard_link` (`config.rs:397-400`, `:416-423`) and
    `load_or_create` acts only when the file is absent (`:329-330`).
 8. Are the three post-edit checks still present and still ordered non-zero-exit
-   → deletion → validity (`src/main.rs:266-285`)? Reordering them changes which
+   → deletion → validity (`src/main.rs:274-293`)? Reordering them changes which
    failure is reported for a broken editor.
 9. Is `resolve_editor`'s candidate loop still fall-through rather than fail-fast
    (`src/editor.rs:8-27`), and is the program still separated from its arguments

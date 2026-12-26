@@ -724,7 +724,10 @@ fn read_cargo_record(root: &Path, package: &str, binary: &str) -> CargoRecord {
             saw_malformed_matching_package = true;
             continue;
         };
-        if names.iter().any(|name| name.as_str() == Some(binary)) {
+        if names.iter().any(|name| {
+            name.as_str()
+                .is_some_and(|entry| cargo_record_name_matches(entry, binary))
+        }) {
             return CargoRecord::Recorded {
                 version: version.to_owned(),
             };
@@ -857,6 +860,84 @@ fn disposition_claim(disposition: TransactionDisposition) -> &'static str {
         }
         TransactionDisposition::RecoveryRequired => {
             "left the live state unrestored and needs manual recovery"
+        }
+    }
+}
+
+/// Whether a recorded executable name claims the running binary.
+///
+/// Cargo's `.crates.toml` records the executable name without a platform
+/// suffix, while on Windows the running file is `<name>.exe`. Stripping one
+/// trailing `.exe` (case-insensitively) from either side keeps a Cargo-managed
+/// installation classified as Cargo-owned instead of falling through to the
+/// self-managed path.
+fn cargo_record_name_matches(recorded: &str, binary: &str) -> bool {
+    if recorded == binary {
+        return true;
+    }
+    fn stem(name: &str) -> &str {
+        let bytes = name.as_bytes();
+        if bytes.len() > 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".exe") {
+            &name[..name.len() - 4]
+        } else {
+            name
+        }
+    }
+    let recorded_stem = stem(recorded);
+    let binary_stem = stem(binary);
+    (recorded_stem.len() != recorded.len() || binary_stem.len() != binary.len())
+        && recorded_stem == binary_stem
+}
+
+/// Decide the update outcome once the transaction receipt and staging cleanup
+/// are both known.
+///
+/// A committed transaction whose staging cleanup failed stays a `Transaction`
+/// error (the commit is the more important fact, and the leftover is reported).
+/// A transaction that did **not** commit keeps its receipt: the recovery path,
+/// rollback failure and original failure detail are what the operator needs,
+/// and a cleanup failure is appended rather than replacing them.
+fn finish_update_outcome(
+    disposition: TransactionDisposition,
+    detail: String,
+    recovery_path: Option<PathBuf>,
+    rollback_failure: Option<String>,
+    staging: &Path,
+    cleanup: Result<(), String>,
+    plan: UpdatePlan,
+) -> Result<UpdatePlan, UpdateError> {
+    match disposition {
+        TransactionDisposition::Committed => {
+            if let Err(cleanup_detail) = cleanup {
+                let claim = disposition_claim(disposition);
+                return Err(UpdateError::Transaction {
+                    detail: format!(
+                        "the update transaction {claim}, but its staging directory {} could not be removed: {cleanup_detail}",
+                        staging.display()
+                    ),
+                });
+            }
+            Ok(plan)
+        }
+        TransactionDisposition::RolledBack | TransactionDisposition::RecoveryRequired => {
+            let disposition = match disposition {
+                TransactionDisposition::RolledBack => "rolled_back",
+                TransactionDisposition::RecoveryRequired => "recovery_required",
+                TransactionDisposition::Committed => unreachable!(),
+            };
+            let detail = match cleanup {
+                Ok(()) => detail,
+                Err(cleanup_detail) => format!(
+                    "{detail}; its staging directory {} could not be removed: {cleanup_detail}",
+                    staging.display()
+                ),
+            };
+            Err(UpdateError::Receipt {
+                disposition,
+                detail,
+                recovery_path,
+                rollback_failure,
+            })
         }
     }
 }
@@ -1364,46 +1445,34 @@ fn execute(
         // staging cleanup must not be swallowed silently either.
         Err(error) => {
             if let Err(detail) = cleanup {
-                eprintln!(
+                crate::output::stderr_line(&format!(
                     "cargo-cleanme: staging directory {} could not be removed after a failed update: {detail}",
                     staging.display()
-                );
+                ));
             }
             return Err(error);
         }
     };
     let disposition = receipt.disposition();
-    if let Err(detail) = cleanup {
-        // The transaction's own outcome is the more important fact, so the
-        // message states what it actually did. A rolled-back transaction
-        // *restored* the previous executable; it did not replace it, and
-        // saying otherwise would be a false claim about the user's binary.
-        let claim = disposition_claim(disposition);
-        return Err(UpdateError::Transaction {
-            detail: format!(
-                "the update transaction {claim}, but its staging directory {} could not be removed: {detail}",
-                staging.display()
-            ),
-        });
-    }
-    let disposition = match disposition {
-        TransactionDisposition::Committed => return Ok(plan.clone()),
-        TransactionDisposition::RolledBack => "rolled_back",
-        TransactionDisposition::RecoveryRequired => "recovery_required",
-    };
     let detail = receipt
         .failure()
         .map(|f| f.detail().to_owned())
         .unwrap_or_else(|| "no failure detail was recorded".to_owned());
-    Err(UpdateError::Receipt {
+    let recovery_path = receipt.recovery_path().map(|p| p.to_path_buf());
+    let rollback_failure = receipt.rollback_failure().map(|f| f.detail().to_owned());
+    // The transaction's own outcome is the more important fact, so the
+    // message states what it actually did. A rolled-back transaction
+    // *restored* the previous executable; it did not replace it, and
+    // saying otherwise would be a false claim about the user's binary.
+    finish_update_outcome(
         disposition,
         detail,
-        // The retained backup is the only copy of the user's previous working
-        // binary. Dropping its location would leave the operator with a
-        // recovery they cannot perform.
-        recovery_path: receipt.recovery_path().map(|p| p.to_path_buf()),
-        rollback_failure: receipt.rollback_failure().map(|f| f.detail().to_owned()),
-    })
+        recovery_path,
+        rollback_failure,
+        &staging,
+        cleanup,
+        plan.clone(),
+    )
 }
 
 /// Convenience entry point for the CLI.
@@ -2410,6 +2479,132 @@ mod tests {
                 Provenance::VerifiableSelfManaged { .. }
             ),
             "an installer placement was wrongly claimed by a neighbouring Cargo record"
+        );
+    }
+
+    #[test]
+    fn a_windows_exe_binary_name_matches_cargos_bare_record_name() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(".crates.toml"),
+            real_crates_toml(PRODUCT, "0.1.3", &[PRODUCT]),
+        )
+        .unwrap();
+        for binary in [
+            "cargo-cleanme.exe",
+            "cargo-cleanme.EXE",
+            "cargo-cleanme.Exe",
+        ] {
+            assert_eq!(
+                read_cargo_record(dir.path(), PRODUCT, binary),
+                CargoRecord::Recorded {
+                    version: "0.1.3".to_owned()
+                },
+                "{binary} must still be claimed by Cargo's bare record name"
+            );
+        }
+        // And the reverse spelling: a record that names the .exe still claims
+        // the bare binary.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(".crates.toml"),
+            real_crates_toml(PRODUCT, "0.1.3", &["cargo-cleanme.exe"]),
+        )
+        .unwrap();
+        assert_eq!(
+            read_cargo_record(dir.path(), PRODUCT, PRODUCT),
+            CargoRecord::Recorded {
+                version: "0.1.3".to_owned()
+            }
+        );
+        // A different executable still does not match, even with the suffix.
+        assert!(matches!(
+            read_cargo_record(dir.path(), PRODUCT, "cargo-cleanme-elsewhere.exe"),
+            CargoRecord::DoesNotClaim { .. }
+        ));
+    }
+
+    #[test]
+    fn staging_cleanup_failure_keeps_the_receipt_when_the_update_did_not_commit() {
+        let plan = UpdatePlan {
+            from_version: "0.1.0".to_owned(),
+            to_version: "0.2.0".to_owned(),
+            target: "x86_64-unknown-linux-gnu".to_owned(),
+            asset: "cargo-cleanme-x86_64-unknown-linux-gnu".to_owned(),
+            tag: "v0.2.0".to_owned(),
+            provenance: Provenance::VerifiableSelfManaged { digest: [0u8; 32] },
+        };
+        let staging = PathBuf::from("/tmp/cargo-cleanme-staging-test");
+
+        // Committed + cleanup failure remains a Transaction error.
+        let committed = finish_update_outcome(
+            TransactionDisposition::Committed,
+            "no failure".to_owned(),
+            None,
+            None,
+            &staging,
+            Err("Directory not empty".to_owned()),
+            plan.clone(),
+        )
+        .expect_err("committed cleanup failure must be reported");
+        let UpdateError::Transaction { detail } = committed else {
+            panic!("committed cleanup failure must stay a Transaction error");
+        };
+        assert!(detail.contains("replaced"), "{detail}");
+        assert!(detail.contains("staging directory"), "{detail}");
+        assert!(detail.contains("Directory not empty"), "{detail}");
+
+        // Non-committed + cleanup failure keeps the receipt and appends cleanup.
+        for (disposition, label) in [
+            (TransactionDisposition::RolledBack, "rolled_back"),
+            (
+                TransactionDisposition::RecoveryRequired,
+                "recovery_required",
+            ),
+        ] {
+            let error = finish_update_outcome(
+                disposition,
+                "candidate identity mismatch".to_owned(),
+                Some(PathBuf::from("/tmp/retained-backup")),
+                Some("restore failed".to_owned()),
+                &staging,
+                Err("Directory not empty".to_owned()),
+                plan.clone(),
+            )
+            .expect_err("a non-committed update is an error");
+            match error {
+                UpdateError::Receipt {
+                    disposition: actual,
+                    detail,
+                    recovery_path,
+                    rollback_failure,
+                } => {
+                    assert_eq!(actual, label);
+                    assert!(detail.contains("candidate identity mismatch"), "{detail}");
+                    assert!(detail.contains("staging directory"), "{detail}");
+                    assert!(detail.contains("Directory not empty"), "{detail}");
+                    assert_eq!(
+                        recovery_path.as_deref(),
+                        Some(Path::new("/tmp/retained-backup"))
+                    );
+                    assert_eq!(rollback_failure.as_deref(), Some("restore failed"));
+                }
+                other => panic!("expected a receipt error, got {other:?}"),
+            }
+        }
+
+        // Committed + clean staging still reports success.
+        assert!(
+            finish_update_outcome(
+                TransactionDisposition::Committed,
+                String::new(),
+                None,
+                None,
+                &staging,
+                Ok(()),
+                plan,
+            )
+            .is_ok()
         );
     }
 

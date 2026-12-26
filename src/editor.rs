@@ -41,7 +41,21 @@ fn resolve_program(spec: &str) -> Option<PathBuf> {
     if path.components().count() > 1 || path.is_absolute() {
         // Explicit paths must be runnable, not merely present; otherwise a
         // known launch failure would hide the next candidate.
-        return runnable_file(path).then(|| path.to_path_buf());
+        #[cfg(windows)]
+        {
+            let pathext = pathext_suffixes(env::var_os("PATHEXT").as_deref());
+            for candidate in windows_candidate_names(spec, &pathext) {
+                let candidate = PathBuf::from(candidate);
+                if windows_runnable_file(&candidate, &pathext) {
+                    return Some(candidate);
+                }
+            }
+            return None;
+        }
+        #[cfg(not(windows))]
+        {
+            return runnable_file(path).then(|| path.to_path_buf());
+        }
     }
     find_on_path(spec)
 }
@@ -51,21 +65,10 @@ fn find_on_path(name: &str) -> Option<PathBuf> {
     for dir in env::split_paths(&paths) {
         #[cfg(windows)]
         {
-            let mut suffixes = vec![String::new()];
-            if Path::new(name).extension().is_none() {
-                let pathext =
-                    env::var_os("PATHEXT").unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".into());
-                suffixes.extend(
-                    pathext
-                        .to_string_lossy()
-                        .split(';')
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned),
-                );
-            }
-            for suffix in suffixes {
-                let p = dir.join(format!("{name}{suffix}"));
-                if runnable_file(&p) {
+            let pathext = pathext_suffixes(env::var_os("PATHEXT").as_deref());
+            for candidate in windows_candidate_names(name, &pathext) {
+                let p = dir.join(candidate);
+                if windows_runnable_file(&p, &pathext) {
                     return Some(p);
                 }
             }
@@ -92,8 +95,75 @@ fn runnable_file(path: &Path) -> bool {
     }
     #[cfg(not(unix))]
     {
-        path.is_file()
+        #[cfg(windows)]
+        {
+            windows_runnable_file(path, &pathext_suffixes(env::var_os("PATHEXT").as_deref()))
+        }
+        #[cfg(not(windows))]
+        {
+            path.is_file()
+        }
     }
+}
+
+/// Default Windows executable extensions when `PATHEXT` is unset or empty.
+#[cfg(any(windows, test))]
+const DEFAULT_PATHEXT: &str = ".COM;.EXE;.BAT;.CMD";
+
+/// Parse a Windows `PATHEXT` value into its non-empty suffixes.
+#[cfg(any(windows, test))]
+fn pathext_suffixes(raw: Option<&std::ffi::OsStr>) -> Vec<String> {
+    let list: Vec<String> = raw
+        .map(|value| {
+            value
+                .to_string_lossy()
+                .split(';')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    if list.is_empty() {
+        DEFAULT_PATHEXT
+            .split(';')
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect()
+    } else {
+        list
+    }
+}
+
+/// Candidate file names for a Windows program name.
+///
+/// A name with no extension is only tried with the `PATHEXT` suffixes — never
+/// bare, so an extensionless non-executable file cannot shadow `vim.exe`. A
+/// name that already carries an extension is tried as spelled.
+#[cfg(any(windows, test))]
+fn windows_candidate_names(name: &str, pathext: &[String]) -> Vec<String> {
+    if Path::new(name).extension().is_some() {
+        return vec![name.to_owned()];
+    }
+    pathext
+        .iter()
+        .map(|suffix| format!("{name}{suffix}"))
+        .collect()
+}
+
+/// True when a Windows path is a regular file whose extension is runnable.
+#[cfg(any(windows, test))]
+fn windows_runnable_file(path: &Path, pathext: &[String]) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    let Some(extension) = path.extension().and_then(|ext| ext.to_str()) else {
+        return false;
+    };
+    pathext.iter().any(|suffix| {
+        let suffix = suffix.strip_prefix('.').unwrap_or(suffix.as_str());
+        !suffix.is_empty() && extension.eq_ignore_ascii_case(suffix)
+    })
 }
 
 fn split_words(spec: &str) -> Result<Vec<String>, String> {
@@ -190,7 +260,11 @@ mod tests {
             return;
         }
         let program = tempfile::tempdir().unwrap();
-        let editor = program.path().join("ed");
+        #[cfg(windows)]
+        let editor_name = "ed.exe";
+        #[cfg(not(windows))]
+        let editor_name = "ed";
+        let editor = program.path().join(editor_name);
         // fixture-scope: never spawned on any platform — `resolve_editor` only
         // resolves a program, so the `#!` line is not an executability claim.
         fs::write(&editor, "#!/bin/sh\nexit 0\n").unwrap();
@@ -223,8 +297,10 @@ mod tests {
     /// with "Permission denied", while the resolver had already decided the
     /// value was good and never consulted `EDITOR` or the fallback list.
     ///
-    /// Platform scope: on Windows every file is a candidate to spawn, so
-    /// there is no "not executable" state to fall through from.
+    /// Platform scope: the executable-bit check is Unix-only; on Windows the
+    /// analogous rule is the `PATHEXT` extension filter (a file whose
+    /// extension is not in `PATHEXT`, or which has no extension, is not a
+    /// runnable candidate).
     #[cfg(unix)]
     #[test]
     fn an_unexecutable_visual_falls_through_to_the_next_candidate() {
@@ -233,6 +309,49 @@ mod tests {
             "editor::tests::unexecutable_visual_probe",
         );
         crate::progress::test_env::assert_probe_ran(&out);
+    }
+
+    #[test]
+    fn windows_candidates_use_pathext_and_never_a_bare_extensionless_name() {
+        let pathext = pathext_suffixes(None);
+        assert_eq!(pathext, [".COM", ".EXE", ".BAT", ".CMD"]);
+        let candidates = windows_candidate_names("vim", &pathext);
+        assert_eq!(
+            candidates,
+            ["vim.COM", "vim.EXE", "vim.BAT", "vim.CMD"],
+            "an extensionless file must never shadow a PATHEXT entry"
+        );
+        assert!(!candidates.iter().any(|c| c == "vim"));
+        assert_eq!(
+            windows_candidate_names("code.cmd", &pathext),
+            ["code.cmd"],
+            "a name that already has an extension is tried as spelled"
+        );
+        let custom = pathext_suffixes(Some(std::ffi::OsStr::new(".EXE;.CMD;")));
+        assert_eq!(custom, [".EXE", ".CMD"]);
+        assert_eq!(pathext_suffixes(Some(std::ffi::OsStr::new(""))), pathext);
+    }
+
+    #[test]
+    fn windows_runnable_file_requires_a_pathext_extension() {
+        let dir = tempfile::tempdir().unwrap();
+        let pathext = pathext_suffixes(None);
+        for (name, expected) in [
+            ("ed.exe", true),
+            ("ed.EXE", true),
+            ("ed.Cmd", true),
+            ("ed", false),
+            ("ed.txt", false),
+            ("ed.exe.bak", false),
+        ] {
+            let path = dir.path().join(name);
+            fs::write(&path, b"not executed").unwrap();
+            assert_eq!(windows_runnable_file(&path, &pathext), expected, "{name}");
+        }
+        assert!(
+            !windows_runnable_file(&dir.path().join("missing.exe"), &pathext),
+            "a missing file is not runnable"
+        );
     }
 
     /// Armed child-process probe; direct tests leave shared environment alone.

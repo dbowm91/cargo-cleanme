@@ -675,7 +675,9 @@ fn routine_roots(retention_days: u32) -> Vec<PathBuf> {
         crate::discovery_state::load_default(),
     );
     if let Some(warning) = warning {
-        eprintln!("cargo-cleanme: {warning}; using seed/configured Routine roots");
+        crate::output::stderr_line(&format!(
+            "cargo-cleanme: {warning}; using seed/configured Routine roots"
+        ));
     }
     roots
 }

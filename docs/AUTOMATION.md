@@ -19,7 +19,7 @@ If you schedule bare `cargo cleanme`, choose its working directory intentionally
 
 ## Output
 
-A successful `--format log` invocation writes one bounded ASCII line to stdout. It contains no paths and is limited to 384 bytes, excluding the newline. Optional fields may be omitted. A fatal runtime error before a report exists is written as one bounded line to stderr. Parser failures use the normal parser message; resolver usage errors exit `2` and, in log mode, produce one bounded `reason=config` line on stderr. `--stats`, if requested, also writes to stderr.
+A successful `--format log` invocation writes one bounded ASCII line to stdout. It contains no paths and is limited to 384 bytes, excluding the newline. Optional fields may be omitted. A fatal runtime error before a report exists is written as one bounded line to stderr. Parser failures use the normal parser message; resolver usage errors exit `2` and, in log mode, print `cargo-cleanme op=usage status=error reason=config` on stderr. `--stats`, if requested, also writes to stderr.
 
 For when `reclaimed_bytes` appears, see [Output and exit codes](USAGE.md#output-and-exit-codes).
 

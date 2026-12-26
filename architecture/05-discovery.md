@@ -2,8 +2,8 @@
 
 > Component deep dive · part of the [architecture overview](overview.md)
 
-`src/discovery.rs` — 2760 lines; production code ends at `:1140`, the inline
-`#[cfg(test)]` module opens at `:1143` and holds 43 `#[test]` functions. It is
+`src/discovery.rs` — 2871 lines; production code ends at `:1213`, the inline
+`#[cfg(test)]` module opens at `:1215` and holds 46 `#[test]` functions. It is
 step 3 of the scan pipeline: given the scope decided by
 [`policy.rs`](04-policy-and-scope.md), walk it for `Cargo.toml` files and report
 what could not be seen.
@@ -26,11 +26,11 @@ Since M018 it also owns the **per-root coverage ledger**
 
 - **Workspace resolution.** `manifests` are raw paths; turning them into
   workspaces, members and physical groups is `workspace::resolve_workspaces`
-  (`main.rs:1487`, see [Workspace](07-workspace.md)). Discovery never parses a
+  (`main.rs:1501`, see [Workspace](07-workspace.md)). Discovery never parses a
   manifest, never calls `cargo metadata`, and never asks Cargo where an output
   directory is.
 - **Sizing or activity.** No `mtime`, no byte counts —
-  `traverse.rs`/`workspace::analyze_groups` (`main.rs:1629-1635`).
+  `traverse.rs`/`workspace::analyze_groups` (`main.rs:1643-1649`).
 - **The inactivity decision.** `Active`/`Inactive`/`Uncertain`
   (`domain.rs:40-44`) is decided after physical grouping, on group ownership
   evidence.
@@ -50,7 +50,7 @@ use crate::{domain::*, error::AppError, progress::ProgressObserver, traverse};
 `ScanDiagnostic`, `DiagnosticCategory`, `DiagnosticSeverity`, `ScanCounters`
 ([Domain & errors](01-domain-and-errors.md)). External crates: `globset` (`:8`),
 `directories::BaseDirs` (`:136`, `:160`), `dua_core` 4.1 (`Cargo.toml:67`),
-`tempfile` in tests only (`:1146`). Note the inversion: `policy.rs:867-871` calls
+`tempfile` in tests only (`:1146`). Note the inversion: `policy.rs:869-873` calls
 back into `crate::discovery::effective_rustup_home`, so `policy` depends on this
 module for exactly one function.
 
@@ -66,17 +66,17 @@ module for exactly one function.
 | `ManifestDiscovery` | struct, 8 public fields (`:319-336`) | the walk's whole result; see §6. |
 | `verify_root_coverage` | `(&[PathBuf], &EffectiveScanPolicy, &dyn ProgressObserver) -> Result<(Vec<RootCoverage>, Vec<ScanDiagnostic>), AppError>` (`:557-588`) | M018: re-walks each root as its own walk root and reports a per-root coverage verdict plus the diagnostics that pass produced. It collects **no manifests** — it is a coverage measurement, not a second discovery. |
 | `discover_manifests` | `(&EffectiveScanPolicy, &dyn ProgressObserver) -> Result<ManifestDiscovery, AppError>` (`:341-343``) | convenience wrapper: delegates with `attribution = false` (`:341-343`). |
-| `discover_manifests_with_attribution` | `(&EffectiveScanPolicy, &dyn ProgressObserver, bool) -> Result<ManifestDiscovery, AppError>` (`discovery.rs:351-355`) | the real function. The third argument is `attribution` (`discovery.rs:354`); it adds the `--stats` top-level map. |
+| `discover_manifests_with_attribution` | `(&EffectiveScanPolicy, &dyn ProgressObserver, bool) -> Result<ManifestDiscovery, AppError>` (`discovery.rs:394-398`) | the real function. The third argument is `attribution` (`discovery.rs:397`); it adds the `--stats` top-level map. |
 
 `discover_manifests` is a one-line delegation (`:341-343`); all logic is in
 `discover_manifests_with_attribution`, and `discover_manifests` exists so that
 callers who do not want the per-entry attribution map do not have to pass a
-`false`. Callers: `main.rs:1445-1448` (with `options.stats`),
+`false`. Callers: `main.rs:1725-1729` (with `options.stats`),
 `cleanup.rs:1409-1415`, `cleanup.rs:1865` and `cleanup.rs:3287` (the destructive
 paths, without), `tests/end_to_end.rs:135`,
 `examples/traversal-qualification.rs:35`.
 
-`verify_root_coverage` has exactly one caller: `main.rs:847-874`, the M018
+`verify_root_coverage` has exactly one caller: `main.rs:857-884`, the M018
 verification pass, and it runs **only** when the platform walk was incomplete.
 
 **`impl Filters` is private API.** `struct Filters` at `:18` has no `pub`, so
@@ -138,7 +138,7 @@ subtrees hold *real, buildable* `Cargo.toml` files that are not user projects:
 `registry/src/*/*/` (extracted third-party crate sources) and
 `git/checkouts/*/*/` (git-dependency checkouts). Admitting them would (a) inflate
 the candidate set by thousands of entries, each of which becomes a `cargo
-metadata` subprocess in `workspace::resolve_workspaces` (`main.rs:1437-1443`), and
+metadata` subprocess in `workspace::resolve_workspaces` (`main.rs:1451-1457`), and
 (b) let the tool attribute `target/` output built *by* a dependency to a "project"
 it does not own. Test: `manifest_discovery_prunes_cargo_home_registry`
 (`:2010-2016``).
@@ -151,8 +151,8 @@ system lists overlap on Linux:
 | Prune set | Owner | Consulted when | Applied in |
 |---|---|---|---|
 | `<cargo home>/{registry,git}` | **this module** (`:376``) | always | every scope |
-| `global_only_prunes` (`/System /dev /bin /sbin /usr` on macOS; `/proc /sys /dev /run` on Linux — `policy.rs:757-767`) | `policy.rs` | only when the scope is `Global` **and** its roots match the policy's own roots (`discovery.rs:357-366`) | global path only (`discovery.rs:585-587`, `discovery.rs:414`) |
-| `managed_tool_prunes` (the rustup home) | `policy.rs:839-843`, *computed from* `effective_rustup_home` | same guard (`discovery.rs:359-366`) | global path only (`discovery.rs:586`, `discovery.rs:380-386`) |
+| `global_only_prunes` (`/System /dev /bin /sbin /usr` on macOS; `/proc /sys /dev /run` on Linux — `policy.rs:759-769`) | `policy.rs` | only when the scope is `Global` **and** its roots match the policy's own roots (`discovery.rs:400-409`) | global path only (`discovery.rs:628-630`, `discovery.rs:457`) |
+| `managed_tool_prunes` (the rustup home) | `policy.rs:841-845`, *computed from* `effective_rustup_home` | same guard (`discovery.rs:402-409`) | global path only (`discovery.rs:629`, `discovery.rs:423-429`) |
 | `system_prune` (hardcoded: `/proc /sys /dev /run` on Linux, `/dev` on macOS, `false` on Windows) | **this module** (`:114-127`) | always | sequential path only (`:1040`, `:1077`) |
 
 `policy` is authoritative for *what to walk*; this module for the env-derived
@@ -162,7 +162,7 @@ tests do) gets `None` for the policy and therefore no platform or rustup prunes 
 the module never silently reinterprets a caller-supplied scope as "the machine".
 
 There is a fourth, hardcoded system prune for the non-global path:
-`system_prune` (`:114-127`). It duplicates the Linux list from `policy.rs:765`
+`system_prune` (`:114-127`). It duplicates the Linux list from `policy.rs:767`
 in a second place and is reachable only when a user explicitly points a scan at
 a system directory. The two lists are not the same rule: macOS's `/usr` and
 `/System` are pruned only by the platform policy (and therefore only in a
@@ -204,7 +204,7 @@ its children (`dua-core lib.rs:1409-1421`); `Order::Completion` schedules first
 (`:1406-1418`); "sibling order is unspecified in both modes" (`lib.rs:6`). The
 stream is parent-before-descendant but otherwise scheduler-dependent — §7.
 
-**Descent decision.** The `descend` predicate (`discovery.rs:694-724` global, `:1052-1072`
+**Descent decision.** The `descend` predicate (`discovery.rs:747-783` global, `:1099-1119`
 sequential) returns `false` to refuse a subtree. Two properties matter: a refused
 directory is **still yielded** (`dua-core lib.rs:8-9`), which is why discovery can
 count the directory it just decided to skip; and the predicate runs for the root
@@ -268,7 +268,7 @@ solely as the route to an exact `unignore` path below it, and a manifest beside
 that exception is not the exception.
 
 **Progress batching** (observer contract: no per-entry allocation,
-`progress.rs:27-38`): `dirs_visited` every 512 entries (`discovery.rs:783-786`, `discovery.rs:1064-1067`),
+`progress.rs:27-38`): `dirs_visited` every 512 entries (`discovery.rs:842-845`, `discovery.rs:1136-1139`),
 `dirs_pruned` every 64 (`:853-856`, `:1083-1086`), residuals flushed at `:883-888`
 and `:1110-1115``.
 
@@ -280,10 +280,10 @@ Every skip the code implements, with the reason it is auditable:
 
 | Reason | Rule | Global path | Sequential path | Counter | Diagnostic |
 |---|---|---|---|---|---|
-| Platform system dir | `global_only_prunes` (`policy.rs:734-744`) | descend `discovery.rs:709`, count `discovery.rs:814` | **not applied** | `platform_system_prunes` | none |
+| Platform system dir | `global_only_prunes` (`policy.rs:736-746`) | descend `discovery.rs:768`, count `discovery.rs:885` | **not applied** | `platform_system_prunes` | none |
 | Platform system dir (hardcoded) | `system_prune` (`:114-127`) | **not applied** | descend `:114`, count `:114` | — (the sequential literal has no such field) | none |
 | Cargo home `registry`/`git` | `cargo_home_prunes()` (`:165`) | descend `:165`, count `:165` | descend `:165`, count `:165` | `cargo_home_prunes` | none |
-| Rustup home (managed tool) | `managed_tool_prunes` (`:380-386`) | descend `discovery.rs:708`, count `discovery.rs:818` | **not applied** | `rustup_home_prunes` | none |
+| Rustup home (managed tool) | `managed_tool_prunes` (`:380-386`) | descend `discovery.rs:760-768`, count `discovery.rs:889` | **not applied** | `rustup_home_prunes` | none |
 | `target/`, `.git/`, `.hg/`, `.svn/` | hardcoded, `vcs()` (`:111-113`) | descend `:701``, count `:799`` | descend `:1036``, count `:1076`` | `target_vcs_prunes` | none |
 | `scan.ignore` globs | `Filters::disposition` == `Pruned` | descend `:92`, count `:92-96` | descend `:92`, count `:92` | `user_ignore_prunes` | none |
 | Root is a symlink | `root_is_usable` (`:487-500`) | `:486-489` | `:486-489` | — | **Error + `PlatformRoot`** (`:487-500`) |
@@ -373,7 +373,7 @@ short-circuits the descend predicate (`:1027``) *and* the counter condition repe
 | `coverage_complete: bool` | `false` on any unusable root or any walk error (`:434`, `:618`, `:737`, `:1034`) | the fail-closed coverage flag (C029) |
 | `root_coverage: Vec<RootCoverage>` | one entry per walk root, built **before** the walk (`:610-644`) and corrected by the walk's error events (`:891-903`) | M018: the per-root coverage verdict; see the subsection below |
 
-The doc comment calls `top_level_entries` "bounded" (`discovery.rs:328`). The bound is
+The doc comment calls `top_level_entries` "bounded" (`discovery.rs:371`). The bound is
 structural, not a cap: `top_level_component` (`:216-229`) keys each entry by the
 first component of its root-relative path (or the entry's own name at
 `depth == 1`), so the map holds at most `roots × distinct top-level names` rows.
@@ -384,7 +384,7 @@ Small, but not a limit the code enforces.
 | Shape | Sites | Notes |
 |---|---|---|
 | `Info` + `PlatformRoot` + `path: None` | `:393-402` | Routine scope with no available roots; report-only |
-| `Error` + `PlatformRoot` + `path: Some(root)` | `:493-503` | root is a symlink (`:493-497`) or unavailable/not a dir (`discovery.rs:510-511`) |
+| `Error` + `PlatformRoot` + `path: Some(root)` | `:493-503` | root is a symlink (`:493-497`) or unavailable/not a dir (`discovery.rs:553-554`) |
 | `Warning` + `PermissionDenied` / `Vanished` / `Metadata` + `path: None` | `:911-925`, `:1119-1137` | aggregated traversal errors; dua-core supplies no failing child path |
 
 **Attribution honesty (C029).** dua-core 4.1's `RootEvent::Entry(io::Result<Entry>)`
@@ -402,9 +402,9 @@ roots, not by the number of errors: the test
 pins 1001 errors into one record.
 
 Unknown-location loss fails closed. `coverage_complete` is set `false` at the
-moment the error is observed (`:737`, `:1034`), so `main.rs:1549-1553` refuses to
+moment the error is observed (`:737`, `:1034`), so `main.rs:1563-1567` refuses to
 treat the walk as complete, `discovery_state.rs:216-218` refuses to publish a
-Full generation from it, and `main.rs:1702` with `main.rs:1820-1824` makes
+Full generation from it, and `main.rs:1716` with `main.rs:1834-1838` makes
 `scan --full` exit 1. An incomplete walk is positive inventory only.
 
 **Diagnostic-stream determinism.** Both walkers emit at most one summary per
@@ -449,7 +449,7 @@ no child path — only the root index — so a subtree's incompleteness *cannot*
 attributed below the root that contains it. The comment at `:887-890` says so
 explicitly.
 
-**`verify_root_coverage` (`discovery.rs:557-601`) is the measurement.** It
+**`verify_root_coverage` (`discovery.rs:600-644`) is the measurement.** It
 re-walks each root as its **own** walk root, so the existing per-walk-root
 attribution decides — per root — whether that root's subtree was fully read.
 It is a *coverage measurement*, not a second discovery: it collects no
@@ -467,12 +467,12 @@ The pass is **not** free: it costs a second traversal of the learned roots'
 subtrees. It **always** runs: M018 moved the Full cleanup's proof boundary to the
 **learned root**, so there is no platform walk whose completion could prove every
 root by definition, and the verdict is judged from the per-root coverage pass
-alone (`main.rs:1078-1082`).
+alone (`main.rs:1090-1094`).
 
 ### The `main.rs` contract, and how it can break
 
 ```rust
-// main.rs:1733-1745 — the three-category uncertainty filter
+// main.rs:1747-1759 — the three-category uncertainty filter
 let uncertainty: Vec<PathBuf> = discovered
     .diagnostics
     .iter()
@@ -503,7 +503,7 @@ negative evidence.
 
 > **Two traps live here.** First, the `matches!` filter above covers **three of
 > the seven** `DiagnosticCategory` variants and has **no `_` arm**
-> (`src/main.rs:1470-1477`), so a newly-added category is *silently* excluded.
+> (`src/main.rs:1750-1758`), so a newly-added category is *silently* excluded.
 > Second, the filter itself is correct and should not be "fixed" by adding a
 > catch-all that admits pathless diagnostics — that would make the vector
 > non-empty with values that carry no location, which is worse than empty.
@@ -547,7 +547,7 @@ parameter, which is why no lock appears.
 **Work division.** Directory reads are pool jobs; each finished read schedules
 its subdirectories into the shared queue and other workers steal them
 (`dua-core lib.rs:3-6`). `traverse::worker_threads()` is
-`available_parallelism().clamp(1, 8)` (`traverse.rs:298-302`) — a budget *shared
+`available_parallelism().clamp(1, 8)` (`traverse.rs:302-306`) — a budget *shared
 with* the measurement traversal, capped at 8.
 
 **One pool for all roots, in the global path** (`:480``): N roots share ≤8
@@ -609,15 +609,15 @@ final component on POSIX and would otherwise hide the symlink (B1).
 A root that vanishes between `root_is_usable` and the walk becomes a `Warning`
 (`:1033-1037``, `:1097-1118``), **not** `Error` + `PlatformRoot`. Because C029 it
 still sets `coverage_complete = false` (`:1034``), so a Full scan neither
-publishes (`main.rs:1479-1483` → `discovery_state.rs:216-218`) nor exits 0
-(`main.rs:1597`, `main.rs:1770-1776`). It never reaches the path-carrying
+publishes (`main.rs:1493-1497` → `discovery_state.rs:216-218`) nor exits 0
+(`main.rs:1611`, `main.rs:1784-1790`). It never reaches the path-carrying
 `uncertainty` vector, because the diagnostic is pathless.
 
 **Root vs deep-tree permission errors: distinguished, and it matters.** An
 unstat-able root is `Error` + `PlatformRoot` — the only thing that makes
 `scan --full` exit 1 through the `PlatformRoot && Error` predicate
-(`main.rs:1404-1407` → `main.rs:1597` → `main.rs:1770-1776`) and `complete` false
-(`main.rs:1479-1483` → `discovery_state.rs:216-218`). An unreadable subtree is
+(`main.rs:1418-1421` → `main.rs:1611` → `main.rs:1784-1790`) and `complete` false
+(`main.rs:1493-1497` → `discovery_state.rs:216-218`). An unreadable subtree is
 `Warning` + `PermissionDenied`/`Vanished`/`Metadata`, pathless, named by root in
 the message. It reaches the scan through the other predicate,
 `coverage_complete`. A platform-level failure and a deep hole both make the scan
@@ -656,11 +656,13 @@ diagnostic.** (Contrast `policy.rs:32-41`, where an unusable *root* is a fatal
 
 ## 9. Testing
 
-42 `#[test]` functions (verified `grep -c '#\[test\]' src/discovery.rs`), all in
-`discovery.rs:1123-2606`. Nine are compile-time platform-gated — `:1143``
-(`unix`), `discovery.rs:1674`` (`macos`/`windows`), `discovery.rs:1694`` (`linux`), and `:1745``, `:1777``,
-`:1822``, `:1883``, `:2085-2087``, `:2513-2515`` (all `unix`) — so a Linux run executes 40,
-a macOS run 41 and a Windows run 33.
+46 `#[test]` functions (verified `grep -c '#\[test\]' src/discovery.rs`), all in
+`discovery.rs:1215-2871`. Eleven are compile-time platform-gated —
+`discovery.rs:1747` (`any(target_os = "macos", windows)`),
+`discovery.rs:1767` (`target_os = "linux"`), and nine `#[cfg(unix)]` tests at
+`discovery.rs:1234`, `1818`, `1850`, `1915`, `1976`, `2081-2082`, `2179-2180`,
+`2272`, and `2781` — so a Linux x86_64 and a macOS run each execute 45,
+and a Windows run executes 36.
 
 | Test | Line | Invariant protected |
 |---|---|---|
@@ -711,7 +713,7 @@ a macOS run 41 and a Windows run 33.
 1. **The global path's walk-error branch has no test at all** (`:736-741``,
    `:876-919``): its per-root drain, its `coverage_complete = false`, and its
    `sort_by_key` ordering. The sequential path's equivalent *is* tested
-   (`:4`). This is the branch `main.rs:1458-1462` depends on. M018's
+   (`:4`). This is the branch `main.rs:1472-1476` depends on. M018's
    `verification_pass_attributes_coverage_to_the_root_that_failed` (`:1844`)
    covers the *per-root attribution* of the same failures through the
    verification pass, not the platform walk's own drain.
@@ -747,15 +749,15 @@ a macOS run 41 and a Windows run 33.
    are the right form — compile-time, not a runtime `if` that silently passes.
 7. **Windows is the thinnest lane**: 33 of 41 tests, including *neither* symlink
    test (both are `unix`-gated), with `system_prune` (`:114-127`)
-   unconditionally `false` and `skip_metadata` always `false` (`discovery.rs:553-555`).
+   unconditionally `false` and `skip_metadata` always `false` (`discovery.rs:596-598`).
 
 ---
 
 ## 10. Review checklist
 
 1. **Does any new `DiagnosticCategory` mean "I could not see here"?** Then it must
-   be added to `main.rs:1733-1745` *and*, if it should block Full reconciliation,
-   to the `PlatformRoot && Error` check (`main.rs:1724-1728`) and to the
+   be added to `main.rs:1747-1759` *and*, if it should block Full reconciliation,
+   to the `PlatformRoot && Error` check (`main.rs:1738-1742`) and to the
    `coverage_complete` flag (`:332`, `:332`). Missing the first silently
    converts a hole in the scan into certainty about learned roots. Before adding
    anything at all, check `cleanup.rs:3645`: under ADR 007 a discovery

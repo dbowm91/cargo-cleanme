@@ -2,8 +2,8 @@
 
 > Component deep dive · part of the [architecture overview](overview.md)
 
-Module under review: `src/cleanup.rs`, 14622 lines (5839 production, 8783 lines
-of test code, 155 `#[test]` functions). It is the largest module in the crate
+Module under review: `src/cleanup.rs`, 14404 lines (5572 production, 8827 lines
+of test code, 159 `#[test]` functions). It is the largest module in the crate
 and the densest concentration of safety logic. Every other module decides *what
 to look at*; this one decides *what may be destroyed*, proves the decision
 still holds, and only then acts.
@@ -24,16 +24,16 @@ post-clean accounting (`measure_union` `:5523`), and the human report
 It explicitly does **not** own:
 
 - **Activity measurement.** `traverse::workspace_member_activity`
-  `traverse.rs:449`, `traverse::measure_single_target` `traverse.rs:390-393`. This
+  `traverse.rs:453`, `traverse::measure_single_target` `traverse.rs:394-397`. This
   module consumes timestamps; it never turns them into eligibility. See
   [Traverse](08-traverse.md).
 - **Grouping and classification.** Every physical-group decision is delegated to
-  `workspace.rs`: `resolve_workspaces_with_coverage` `workspace.rs:932`,
-  `build_groups` `workspace.rs:1988`, `analyze_groups_detailed`
-  `workspace.rs:2491`, `build_cleanup_units` `workspace.rs:2683`,
+  `workspace.rs`: `resolve_workspaces_with_coverage` `workspace.rs:963`,
+  `build_groups` `workspace.rs:2026`, `analyze_groups_detailed`
+  `workspace.rs:2529`, `build_cleanup_units` `workspace.rs:2721`,
   `refresh_workspace_from_root_manifest` `workspace.rs:44`,
-  `map_workspace_groups` `workspace.rs:2574`, `outermost` `workspace.rs:1707`,
-  `workspace_member_roots` `workspace.rs:2047`.
+  `map_workspace_groups` `workspace.rs:2612`, `outermost` `workspace.rs:1745`,
+  `workspace_member_roots` `workspace.rs:2085`.
 - **Manifest discovery** — `discovery::discover_manifests`, called at `:1986`,
   `:1877`, and `:2939`.
 - **JSON rendering** — `output::cleanup` `output.rs:174` maps `CleanReport` to
@@ -52,18 +52,18 @@ Line `:924` re-exports
 `workspace::{ProcessOutput, SystemCargoRunner}` so tests can inject I/O through
 this module's own seam.
 
-**The "one-way edge" is test-only.** `workspace.rs:4812` and `workspace.rs:5080`
+**The "one-way edge" is test-only.** `workspace.rs:4949` and `workspace.rs:5217`
 call `crate::cleanup::covering_is_authorized`, but both lines sit inside
 `workspace.rs`'s own `#[cfg(test)] mod tests`, which begins at
-`workspace.rs:2158`. There is no production edge from `workspace.rs` into
+`workspace.rs:2196`. There is no production edge from `workspace.rs` into
 `cleanup.rs`.
 
 **Test-only back edges.** `cleanup.rs`'s `#[cfg(test)]` module begins at
-`cleanup.rs:5545`; only that module reaches `crate::cli::clean_mode`
-(`cleanup.rs:6044`, `cleanup.rs:6049`, `cleanup.rs:6053`, `cleanup.rs:6057`),
-`crate::output::cleanup` (`cleanup.rs:7542`, `cleanup.rs:7705`),
-`crate::domain::OutputRootKind` (`cleanup.rs:5729`) and
-`crate::progress::TestObserver` (`cleanup.rs:10817`). `domain`, `policy` and `progress`
+`cleanup.rs:5577`; only that module reaches `crate::cli::clean_mode`
+(`cleanup.rs:6076`, `cleanup.rs:6081`, `cleanup.rs:6085`, `cleanup.rs:6089`),
+`crate::output::cleanup` (`cleanup.rs:7574`, `cleanup.rs:7737`),
+`crate::domain::OutputRootKind` (`cleanup.rs:5761`) and
+`crate::progress::TestObserver` (`cleanup.rs:10932`). `domain`, `policy` and `progress`
 are **production** dependencies and should be read as import edges, not
 test-only ones: `crate::policy::AutomaticOmission` (`cleanup.rs:1892`),
 `crate::policy::recheck_admission_premise` (`cleanup.rs:2773`, `cleanup.rs:3092`)
@@ -143,7 +143,7 @@ variants, omitting `SelectorEstimateUnavailable` (emitted as
 | `final_cleanup_proof` | `pub fn (unit, universe, clean_root, allowed_output_roots, runner, recency_seconds, counters) -> Result<ExecutionProof, ProofFailure>` `:4462` | Single-root wrapper, `refresh_candidate=false`. **No production caller** — §7. |
 | `execute_pre_spawn_decision` | `pub fn (unit, universe, clean_root, allowed_output_roots, runner, recency_seconds) -> Result<ExecutionProof, ProofFailure>` `:5150` | Same gate set with throwaway counters. **No caller at all** — §7. |
 | `is_authorized` | `pub fn (group: &workspace::RawGroup, clean_root: &Path, allowed_roots: &[PathBuf]) -> Result<bool, String>` `:1416` | Wrapper. **Test-only callers** (`:8517`, `:8520`, `:8525`). |
-| `covering_is_authorized` | `pub fn (ownership, covering: &[PathBuf], clean_root: &Path, allowed_roots: &[PathBuf]) -> Result<bool, String>` `:1433` | Single-root wrapper. **Test-only** (`workspace.rs:5458-5462`, `workspace.rs:5519`). |
+| `covering_is_authorized` | `pub fn (ownership, covering: &[PathBuf], clean_root: &Path, allowed_roots: &[PathBuf]) -> Result<bool, String>` `:1433` | Single-root wrapper. **Test-only** (`workspace.rs:5595-5599`, `workspace.rs:5656`). |
 | `covering_is_authorized_roots` | `pub fn (ownership, covering, clean_roots: &[PathBuf], allowed_roots) -> Result<bool, String>` `:1447` | The real gate. Production callers `:1422` and `:1439`. |
 | `ownership_skip_detail` | `pub fn (ownership: OutputOwnershipClass) -> String` `:1628` | The "why wasn't this cleaned" sentence. |
 | `unit_block_reason` | `pub fn (unit: &workspace::CleanupUnit, clean_root: &Path, allowed_output_roots: &[PathBuf]) -> Result<(), String>` `:1675` | Single-root wrapper. **Test-only** (`:11782`, `:11788`, `:11805`). |
@@ -158,7 +158,7 @@ weight.
 **Entry-point delegation chain.**
 
 ```text
-clean_with_roots_policy_selector   :1003   ← run_engine_guarded (main.rs:845) calls the guarded form
+clean_with_roots_policy_selector   :1003   ← run_engine_guarded (main.rs:855) calls the guarded form
   └─ clean_with_roots_policy_selector_guarded :1174   (premise = None, selection = All for the unguarded path)
   └─ clean_with_roots_policy       :990   (selector = None)
        └─ clean_with_roots         :971   (policy = CleanupPolicy::default())
@@ -197,7 +197,7 @@ pub trait CleanupRunner: Sync {
 `refresh_proof_universe_with_limit` (`:4364-4454`): one `&dyn CleanupRunner` is
 shared across up to `PROOF_REFRESH_CONCURRENCY_CAP = 4` threads (`:2845`).
 `CargoRunner` has no such bound because `resolve_workspaces_with_coverage` is
-sequential and cached (`workspace.rs:932`).
+sequential and cached (`workspace.rs:963`).
 
 **What `SystemCleanupRunner` executes.** `run_with_env` (`:1383-1396`) builds
 `Command::new("cargo").args(args).current_dir(cwd)`, applies each `(k, v)` with
@@ -286,7 +286,7 @@ design in which the default was a Cargo-spawning preview: a reader who assumes
 
 **Where roots come from** (C028), all funnelled into
 `clean_with_roots_policy_selector_guarded` via `run_engine_guarded`
-(`main.rs:845`):
+(`main.rs:855`):
 
 | Source | Roots |
 | --- | --- |
@@ -295,10 +295,10 @@ design in which the default was a Cargo-spawning preview: a reader who assumes
 | Maintenance / `--known` | Raw Routine candidates classified `Automatic` before any collapse; a configured `scan.root` takes the strict explicit path instead. |
 | None | `AppError` (unknown scope) or a typed `ScopeBlock` (symlink/unreadable automatic root) — never a silent subset. |
 
-`run_engine_guarded` (`main.rs:845-921`) additionally defends the
+`run_engine_guarded` (`main.rs:855-931`) additionally defends the
 admission→validation race: a fatal `InvalidRoot` over an automatic scope
 triggers one fresh reclassification, and only a now-proven-omittable offender
-rebuilds the universe from scratch (`main.rs:889-902`); anything else becomes a
+rebuilds the universe from scratch (`main.rs:899-912`); anything else becomes a
 typed block, never a sibling cleanup against a stale proof.
 `cleanup.rs:4047` applies `collapse_roots` again and re-validates the collapsed
 set at `:1554` with the comment at `:1552-1553` that collapsing only
@@ -361,7 +361,7 @@ into `PrivateBounded`.
 
 The fresh proof repeats the class rule at the spawn: `Uncertain` fails
 (`cleanup.rs:4680`), and an active co-owner — or one whose sources cannot be
-statted — keeps a shared directory (`cleanup.rs:4788-4795`).
+statted — keeps a shared directory (`cleanup.rs:4811-4818`).
 
 `provably_private` (`cleanup.rs:3334`) is still true only for
 `PrivateBounded`. It is a presentation hint, not the eligibility verdict.
@@ -416,11 +416,11 @@ infrastructure path raises `scope_blocked` and exits 1 (`:2712-2721`,
 **Is `allowed_output_roots` actually redundant?** `config.toml:37-38` claims it
 is "currently operationally redundant because PrivateBounded output is normally
 workspace-contained." **Assessment: consistent with the code, with a caveat.** The
-reason is the classification rule at `workspace.rs:1671-1685`:
+reason is the classification rule at `workspace.rs:1709-1723`:
 `PrivateBounded` means "every covering root **strictly below the workspace
 root**"; `ExternalUnproven` means "output **outside workspace root**."
 Classification depends on the *workspace root*, not on the clean root or allowed
-roots — `build_groups` (`workspace.rs:1988`) takes only `&[ResolvedWorkspace]`. So
+roots — `build_groups` (`workspace.rs:2026`) takes only `&[ResolvedWorkspace]`. So
 a `PrivateBounded` group's covering roots are always beneath the workspace root
 and are already authorized by the `canonical_clean` branch at `:1611-1617` whenever
 the workspace root is inside a clean root. That is the ordinary case.
@@ -440,7 +440,7 @@ configured. An under-verified property, not a defect.
 **A separate divergence.** ADR 001 `:62-64` defines `PrivateBounded` as "every
 destructive output path is contained by an *authorized cleanup boundary*" — a
 predicate over authorization roots. The code defines it over the *workspace root*
-(`workspace.rs:1671-1677`). Reconciled by the argument above, but not the same
+(`workspace.rs:1709-1715`). Reconciled by the argument above, but not the same
 predicate, and the ADR's phrasing cannot be read literally alongside
 `workspace.rs`.
 
@@ -515,7 +515,7 @@ by root, so output is deterministic regardless of completion order. A thread
 panic degrades to `(ScanCounters::default(), None)`, treated by the caller as a
 re-resolve failure — fail-closed. Peak concurrency lands in
 `counters.proof_metadata_peak_concurrency` and reaches the user through the
-`--stats` line in `main.rs:696-706`.
+`--stats` line in `main.rs:706-726`.
 
 This apparatus is an efficiency concern the project tracked explicitly, not a
 safety mechanism: it keeps the *cost* of proving linear. Pinned by
@@ -585,8 +585,8 @@ The doc comment `:4456-4460` enumerates the frozen state. Execution order in
    files.
 9. `:4932-4961` — the cleaned region must not live inside a workspace's
    **source tree**. A resolved workspace's own output directory is exempt from
-   the source-tree clause (`workspace.rs:1544`), exactly as it is in the
-   classification; the on-disk containment check (`workspace.rs:1563`) still
+   the source-tree clause (`workspace.rs:1582`), exactly as it is in the
+   classification; the on-disk containment check (`workspace.rs:1601`) still
    refuses a root that lives inside the victim package's own source
    directories.
 10. `:4962-4964` — every covering root must exist, be a real directory, not be a
@@ -616,7 +616,7 @@ refused if that measurement reports a package directory.
 **The re-proof shares the classifier's discriminator because it shares its
 measurement.** It does not re-implement the rule; it asks the same function the
 sizing-time classification asked, and reads the same `TargetStats.package_dir`
-field (`traverse.rs:319-321`). A directory that is Cargo's own `cargo package`
+field (`traverse.rs:323-325`). A directory that is Cargo's own `cargo package`
 staging area is therefore judged identically at both points: the discriminator
 is structural — a manifest beside the `<manifest>.orig` Cargo wrote when it
 normalized the crate — and it fails closed on an unreadable or half-written
@@ -627,7 +627,7 @@ judgement is a fresh run of the same measurement rather than a different rule.
 The source-tree clause is re-proved separately, at step 9 of the walkthrough
 (`:4932-4961`), and it carries the same exemption the classification does: a
 resolved workspace's own output directory is not a source tree
-(`workspace.rs:1544`). The two exemptions are the same exemption; the
+(`workspace.rs:1582`). The two exemptions are the same exemption; the
 spawn-time check is where the proof catches a classification that was right
 when it ran and wrong by the time the spawn happens.
 
@@ -853,7 +853,7 @@ typed *skip* reason rather than an ownership failure.
 | `include: Vec<String>` | empty | `:1878-1885` | Empty ⇒ no include filtering. |
 | `exclude: Vec<String>` | empty | `:2602-2611` | Always applied; an empty `GlobSet` never matches. |
 
-Config interaction is `main.rs:340-356`. CLI overrides configured per field, and
+Config interaction is `main.rs:348-364`. CLI overrides configured per field, and
 for the two list fields an **empty CLI list falls back to config**:
 `min_reclaimable_bytes: min_reclaimable_bytes.unwrap_or(configured.min_reclaimable_bytes)`,
 `min_inactive_seconds: older_than.or(configured.min_inactive_seconds)`,
@@ -905,7 +905,7 @@ non-zero `min_reclaimable_bytes` skips the unit with
 `SelectorEstimateUnavailable` (`:2667-2672`), because `before_bytes` is the whole
 output union, not the selector's share. There is also a runtime capability gate:
 `runtime_cargo_release` (`:5333-5361`) parses `cargo --version` and asks
-`workspace::clean_capabilities_from_version` (`workspace.rs:237-242`); an
+`workspace::clean_capabilities_from_version` (`workspace.rs:255-260`); an
 unsupported runtime yields `SelectorUnsupported` before the unit is considered
 (`:1887-1906`).
 
@@ -963,10 +963,10 @@ and `output_union_before_bytes` carries the union.
 (`cleanup.rs:3082`); `proof` is bound at `cleanup.rs:2474` and passed by value
 to `cleanup_dispatch_phase` (`cleanup.rs:2499-2501`) with no `continue`.
 Other production calls: the proof-refresh meter (`cleanup.rs:4118`, `cleanup.rs:4132`)
-and the selector-gated `--version` query (`cleanup.rs:5335`). `ExecutionProof`
+and the selector-gated `--version` query (`cleanup.rs:5367`). `ExecutionProof`
 (`cleanup.rs:3912-3916`) says "earlier `RawGroup` data cannot drive mutation
 decisions", and the spawn arm's `CleanResult` literals copy from `proof.*`,
-never `unit.*`; `unit_block_reason_roots` is gate 1 (`cleanup.rs:4897`).
+never `unit.*`; `unit_block_reason_roots` is gate 1 (`cleanup.rs:4920`).
 
 Two gates sit *between* the proof and the spawn, both re-verifying rather than
 re-proving: `prove_covering_roots` (`:5075-5143`) and `require_cargo_markers`
@@ -1114,7 +1114,7 @@ Mechanically, in `clean_with_roots_policy_selector_guarded` (`:2316`):
 
 The machine surface *lost* a field: `CleanupV1.islands` / `IslandV1` are gone.
 The key-set test was updated deliberately rather than deleted
-(`output.rs:661-671`), so a future field addition fails that test and forces a
+(`output.rs:760-770`), so a future field addition fails that test and forces a
 conscious contract decision. `unresolved_ownership` is boundary-relevant only
 and out-of-boundary poison travels in `diagnostics` as `out_of_scope`
 (`DiagnosticCategory::OutOfScope`, `domain.rs`). Exit aggregation is
@@ -1190,7 +1190,7 @@ and malformed metadata JSON from the second metadata call onward, in
 `PerPathFailRunner` (`:9183-9186`) tests a different property: that one unresolvable
 manifest blocks a *sibling* workspace that is perfectly clean — the completeness
 property of the third question, not a byte race. The byte-race property is
-covered by `StagedCargo`'s multi-workspace fixtures (`cleanup.rs:11909`, `:11904-11906`, `:11944-11946`).
+covered by `StagedCargo`'s multi-workspace fixtures (`cleanup.rs:12024`, `:11904-11906`, `:11944-11946`).
 
 ### Is deletion by `cargo clean`, by `std::fs::remove_dir_all`, or both?
 
@@ -1220,13 +1220,13 @@ Killed during `cargo clean`: the observable state is a partially emptied target
 directory, which Cargo treats as a cache miss and rebuilds; no workspace *sources*
 are damaged, because a source tree used as an output root is classified
 `Uncertain` upstream and can never be a cleanup target
-(`workspace.rs:1509-1517`; test `source_tree_as_output_root_is_never_cleaned` `:12488-12491`). Killed after the spawn but before `measure_union` (`:3300`): the
+(`workspace.rs:1547-1555`; test `source_tree_as_output_root_is_never_cleaned` `:12488-12491`). Killed after the spawn but before `measure_union` (`:3300`): the
 cleanup happened but no `after_bytes`/`observed_decrease` is reported —
 under-reporting, never over-reporting.
 
 The two variables that could redirect a child to the wrong directory are both
 pinned: `--target-dir` (`:4004-4005`), `CARGO_TARGET_DIR` (`:331-334`),
-`CARGO_BUILD_BUILD_DIR` (`:341-344`). `--locked` (`cleanup.rs:5262`) prevents a
+`CARGO_BUILD_BUILD_DIR` (`:341-344`). `--locked` (`cleanup.rs:5294`) prevents a
 lockfile update. I found no non-atomic window here that could leave a workspace
 in an unintended state.
 
@@ -1239,7 +1239,7 @@ code says so.**
 | --- | --- |
 | `validate_cleanup_root:2627-2645` | A clean ROOT must be absolute (`:2691-2696`) and a real, non-symlink directory (`:2701-2706`). |
 | `covering_is_authorized_roots:836-841` | A symlink allowed root is `Err`. |
-| `workspace.rs:1509-1517` | A symlink output root marks the whole workspace `Uncertain` upstream. |
+| `workspace.rs:1547-1555` | A symlink output root marks the whole workspace `Uncertain` upstream. |
 | Proof `:3748` → `prove_covering_roots:3478-3506` | Every covering root re-checked with `symlink_metadata`; a symlink is "preflight changed: covering root became symlink". |
 | Proof `:4818-4827` | Symlink/unresolvable *other* roots compared via `provable_output_paths` so they cannot be silently ignored. |
 | `measure_union:3723-3741` | Post-clean measurement refuses a path that changed type or became a symlink (`:4203-4205`). |
@@ -1259,10 +1259,10 @@ would require `cargo clean` to re-verify, outside this design.
 
 **No, and the code is stricter than the ADR's framing.** ADR 001 `:88-89` defines
 `PrivateBounded` relative to "authorized cleanup boundaries". The implementation
-is narrower: `workspace.rs:1671-1677` requires every covering root to be **strictly
+is narrower: `workspace.rs:1709-1715` requires every covering root to be **strictly
 below the workspace root**, disjoint from every member source root, with every
 universe root represented in the graph. Anything outside the workspace root is
-`ExternalUnproven` (`workspace.rs:1684`). An idle one is cleanable when it is a
+`ExternalUnproven` (`workspace.rs:1722`). An idle one is cleanable when it is a
 real artifact directory with Cargo's cache marker and it does not contain a
 source tree (§5).
 
@@ -1277,7 +1277,7 @@ once (`equal_and_nested_target_build_are_one_unit_and_one_invocation` `:11847`).
 
 ### Is the exit-code behaviour correct?
 
-`main.rs:492-496` returns `1` if `report.failed > 0 || report.scope_blocked.is_some()`.
+`main.rs:966-983` returns `1` if `report.failed > 0 || report.scope_blocked.is_some() || !unproven.is_empty() || held`, where `held` covers `report.roots_blocked > 0` and any result row whose reason is `SkippedRootBlocked` or `SkippedOutputClaim`.
 `report.failed` is incremented only at `:2253` (spawn error) and `:1887-1889` (non-zero
 exit). `scope_blocked` is set only at the typed block sites listed in §8 — the
 two scan-time boundary sites, the zero-unit edge, and the mid-run block sites
@@ -1341,7 +1341,7 @@ counterexample generator.
 | --- | --- | --- |
 | `FakeCleanupRunner` `:5774` | Synthetic `locate-project`/`metadata` JSON; deletes `artifact.bin` on non-dry-run cleans; `unresolved_manifest` fails one manifest. | The baseline: that a real clean changes the filesystem and the reported decrease matches. The only fake making post-clean measurement non-trivial. `unresolved_manifest` drives the scope-block path. |
 | `ChangingTargetRunner` `:9036-9040` | First `metadata` returns the base target; **every later** one a different `target_directory`. | A target redirected by Cargo's *own resolution* between scan and proof — the TOCTOU failure at the module's heart, caught by a proof that trusted the scan's cached `OutputSet`. |
-| `RaceRunner` `:10154` | Arbitrary mutation closure on the **second and later** `metadata` calls — precisely the scan→proof window. Optional `second_target`/`second_build`. | Filesystem changes landing *between* two different Cargo invocations. The general race injector: covering-root deletion (`cleanup.rs:10510`), mtime bump to now (`cleanup.rs:10525`, `cleanup.rs:10547`), marker removal or content change (`cleanup.rs:10741`), covering root replaced by a symlink (`cleanup.rs:10772`), target replacement (`cleanup.rs:10268`). |
+| `RaceRunner` `:10154` | Arbitrary mutation closure on the **second and later** `metadata` calls — precisely the scan→proof window. Optional `second_target`/`second_build`. | Filesystem changes landing *between* two different Cargo invocations. The general race injector: covering-root deletion (`cleanup.rs:10625`), mtime bump to now (`cleanup.rs:10640`, `cleanup.rs:10662`), marker removal or content change (`cleanup.rs:10856`), covering root replaced by a symlink (`cleanup.rs:10887`), target replacement (`cleanup.rs:10324`). |
 | `PerPathFailRunner` `:9183` | `locate-project` fails for any manifest path containing `"bad"`; everything else resolves cleanly. | **Partial resolution** — the dangerous shape is one unresolvable manifest plus one perfectly cleanable workspace, and the temptation to clean the cleanable one. Asserts `unresolved_ownership == 1`, `results.is_empty()`, and a `scope_blocked` render. The direct test of §9's incomplete-universe answer. |
 | `BuildChangingRunner` `:10414` | `build_directory` starts equal to `target_directory`, becomes distinct on later `metadata` calls. Explicitly does *not* consume a metadata call for `clean`. | A build-dir capability flip (`Equal` → `Distinct`) mid-transaction, where the *shape* of the affected output changes rather than its location. Also guards a subtle fake bug: a fake counting a `clean` as a `metadata` call would corrupt the call-index arithmetic. |
 | `StagedCargo` `:10920` | Multi-workspace Cargo; `stage(index, from_call, target, build)` changes output from the Nth `metadata` onward; `fail_metadata_from`; `on_clean` hook mutates the filesystem *during* the clean; `removes_on_clean`; `dry_run_calls()` separates preview from real clean. | The general N-workspace instrument. Cross-workspace contamination (one workspace's change affecting another's proof), per-workspace metadata failure at a chosen call index, and mutation *between* proof and spawn. The `on_clean` hook is what makes the post-spawn window testable at all. |
@@ -1496,7 +1496,7 @@ statically. Does that risk exist here? **Partly, in a narrower form.**
     (`:11015`) keeps both honest.
 15. **`config.toml:37-38`'s "operationally redundant" claim should be revisited.**
     It holds because `PrivateBounded` requires covering roots below the
-    *workspace* root (`workspace.rs:1509-1517`), but the positive
+    *workspace* root (`workspace.rs:1547-1555`), but the positive
     `allowed_output_roots` branch (`cleanup.rs:1530-1536`) and its advertised remediation
     (`:1013-1020`) have no end-to-end test. Add one or soften the comment.
 16. **The public wrappers with no production caller are a growing dead-code

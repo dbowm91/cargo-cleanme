@@ -1397,6 +1397,12 @@ fn paint_frames(
 ) -> io::Result<SessionResult> {
     loop {
         let (width, height) = terminal.size()?;
+        // A mid-session resize below the layout's own floor cannot be drawn
+        // without wrapping rows and breaking the erase geometry. Stop cleanly
+        // instead of painting past the edge.
+        if (width as usize) < MIN_FRAME_WIDTH || height == 0 {
+            return Ok(SessionResult::Cancelled);
+        }
         session.set_size(width, height);
         let frame = session.frame();
         if *painted > 0 {
@@ -1512,7 +1518,13 @@ fn normalize_event(event: Result<crossterm::event::Event, io::Error>) -> io::Res
 /// `Ctrl-C` is bound before any other examination, so `Ctrl-C` in INS mode
 /// quits rather than typing a control character into the filter.
 fn normalize(event: crossterm::event::KeyEvent) -> Key {
-    use crossterm::event::{KeyCode, KeyModifiers};
+    use crossterm::event::{KeyCode, KeyEventKind, KeyModifiers};
+    // Windows terminals report a Release event for every physical key. Only a
+    // Press or a Repeat is a key press; treating Release as a second press
+    // would toggle twice and defeat the two-step exit.
+    if event.kind == KeyEventKind::Release {
+        return Key::Ignored;
+    }
     if event.modifiers.contains(KeyModifiers::CONTROL) {
         return match event.code {
             KeyCode::Char('c') | KeyCode::Char('C') => Key::CtrlC,
@@ -2507,6 +2519,72 @@ mod tests {
     }
 
     #[test]
+    fn a_mid_session_resize_below_the_frame_floor_stops_without_painting() {
+        struct ResizingTerminal {
+            inner: FakeTerminal,
+            sizes: VecDeque<(u16, u16)>,
+            current: (u16, u16),
+            painted_widths: Vec<usize>,
+        }
+        impl Terminal for ResizingTerminal {
+            fn enter_raw(&mut self) -> io::Result<()> {
+                self.inner.enter_raw()
+            }
+            fn restore(&mut self) -> io::Result<()> {
+                self.inner.restore()
+            }
+            fn read_key(&mut self) -> io::Result<Key> {
+                self.inner.read_key()
+            }
+            fn size(&mut self) -> io::Result<(u16, u16)> {
+                self.current = self
+                    .sizes
+                    .pop_front()
+                    .or_else(|| self.sizes.back().copied())
+                    .unwrap_or((80, 20));
+                Ok(self.current)
+            }
+            fn rewind(&mut self, l: usize) -> io::Result<()> {
+                self.inner.rewind(l)
+            }
+            fn set_cursor_visible(&mut self, v: bool) -> io::Result<()> {
+                self.inner.set_cursor_visible(v)
+            }
+            fn clear(&mut self) -> io::Result<()> {
+                self.inner.clear()
+            }
+            fn draw(&mut self, l: &[String]) -> io::Result<()> {
+                self.painted_widths.push(self.current.0 as usize);
+                self.inner.draw(l)
+            }
+        }
+        let mut term = ResizingTerminal {
+            inner: FakeTerminal::new(vec![Key::Ignored]),
+            sizes: VecDeque::from([(80, 20), (5, 20)]),
+            current: (80, 20),
+            painted_widths: Vec::new(),
+        };
+        assert_eq!(
+            drive(&mut term, sample()).unwrap(),
+            SessionResult::Cancelled,
+            "a terminal resized below the frame floor ends the session cleanly"
+        );
+        assert_eq!(
+            term.inner.frames.len(),
+            1,
+            "the tiny frame is never painted"
+        );
+        assert!(
+            term.painted_widths.iter().all(|w| *w >= MIN_FRAME_WIDTH),
+            "no frame wider than the terminal was painted: {:?}",
+            term.painted_widths
+        );
+        assert!(!term.inner.raw, "the terminal is restored");
+        assert_eq!(term.inner.restored, 1);
+        assert_eq!(term.inner.cleared, 1);
+    }
+
+    #[test]
     fn a_read_failure_restores_the_terminal_and_propagates() {
         struct FailingRead {
             inner: FakeTerminal,
@@ -2972,6 +3050,44 @@ mod tests {
         );
         assert_eq!(press(KeyCode::F(5), KeyModifiers::NONE), Key::Ignored);
         assert_eq!(press(KeyCode::Tab, KeyModifiers::NONE), Key::Ignored);
+    }
+
+    #[test]
+    fn release_events_are_ignored_and_presses_are_unchanged() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+        for code in [
+            KeyCode::Char(' '),
+            KeyCode::Down,
+            KeyCode::Up,
+            KeyCode::Char('x'),
+            KeyCode::Backspace,
+            KeyCode::Esc,
+            KeyCode::Enter,
+            KeyCode::Char('c'),
+        ] {
+            let release = normalize(KeyEvent::new_with_kind(
+                code,
+                KeyModifiers::NONE,
+                KeyEventKind::Release,
+            ));
+            assert_eq!(
+                release,
+                Key::Ignored,
+                "{code:?} Release must not become a second press"
+            );
+            let repeat = normalize(KeyEvent::new_with_kind(
+                code,
+                KeyModifiers::NONE,
+                KeyEventKind::Repeat,
+            ));
+            assert_ne!(repeat, Key::Ignored, "{code:?} Repeat is still a key press");
+        }
+        let press = normalize(KeyEvent::new_with_kind(
+            KeyCode::Char(' '),
+            KeyModifiers::NONE,
+            KeyEventKind::Press,
+        ));
+        assert_eq!(press, Key::Space);
     }
 
     /// A read failure is not an unbound key.

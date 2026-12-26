@@ -239,6 +239,25 @@ def check(root: Path, recorded_mode: str) -> list[str]:
             if marker in body:
                 fail(f"{label} contains a TLS-bypass marker: {marker}")
 
+    # Placement must stage beside the destination and rename over it only
+    # after verification. A cross-directory temp or a direct copy can truncate
+    # or delete a working binary when the install is interrupted or fails.
+    if re.search(r'mv\s+-f\s+"\$TMP_DIR/\.place"\s+"\$DEST"', posix):
+        fail("packaging/install.sh moves a temp file from outside the destination directory")
+    if 'mktemp "$INSTALL_DIR/' not in posix:
+        fail("packaging/install.sh does not create its placement temp inside the install directory")
+    if not re.search(r'mv\s+-f\s+"\$[A-Za-z_][A-Za-z0-9_]*"\s+"\$DEST"', posix):
+        fail("packaging/install.sh does not rename a staged file into the destination")
+    if re.search(
+        r"Copy-Item[^\n]*-LiteralPath\s+\$source\s+-Destination\s+\$destination",
+        powershell,
+    ):
+        fail("packaging/install.ps1 copies directly over the destination")
+    if "Join-Path $Directory" not in powershell:
+        fail("packaging/install.ps1 does not create its placement temp inside the install directory")
+    if "[System.IO.File]::Move" not in powershell or "[System.IO.File]::Replace" not in powershell:
+        fail("packaging/install.ps1 does not replace the destination by rename")
+
     # Unreachable-here guard: the product id is read from the contract, so a
     # contract that stopped naming the product would silently check nothing.
     if not product:
@@ -313,6 +332,13 @@ if [ -n "$TARGET" ]; then
 \tSIDECAR="$ASSET.sha256"
 \tinfo "$BASE_URL/$ASSET $SIDECAR"
 fi
+
+INSTALL_DIR="/tmp/bin"
+DEST="$INSTALL_DIR/cargo-cleanme"
+place_verified_binary() {
+\t_place_temp=$(mktemp "$INSTALL_DIR/.$BINARY_NAME.XXXXXX")
+\tmv -f "$_place_temp" "$DEST"
+}
 """
 
 FIXTURE_POWERSHELL = """# cargo-cleanme fixture wrapper, used only by the checker's self-test.
@@ -331,6 +357,12 @@ if (-not $cargoFallbackHost) {
     Write-Note "$BaseUrl/$asset $sidecar"
     Get-FileHash -Algorithm sha256 $sidecar
 }
+
+$Directory = '/tmp/bin'
+$destination = Join-Path $Directory $binaryName
+$stagePath = Join-Path $Directory $binaryName
+[System.IO.File]::Move($stagePath, $destination)
+[System.IO.File]::Replace($stagePath, $destination, $null)
 """
 
 FIXTURE_README = """# cargo-cleanme (fixture)
@@ -473,6 +505,42 @@ def self_test() -> int:
         "a non-executable POSIX installer is rejected",
         lambda root: (root / "packaging/install.sh").chmod(0o644),
         "is not executable",
+    )
+    expect(
+        "a cross-directory POSIX placement is rejected",
+        edit(
+            "packaging/install.sh",
+            'mktemp "$INSTALL_DIR/.$BINARY_NAME.XXXXXX"',
+            'mv -f "$TMP_DIR/.place" "$DEST"',
+        ),
+        "moves a temp file from outside the destination directory",
+    )
+    expect(
+        "a POSIX placement temp outside the install directory is rejected",
+        edit(
+            "packaging/install.sh",
+            'mktemp "$INSTALL_DIR/.$BINARY_NAME.XXXXXX"',
+            'mktemp "$TMP_DIR/.place.XXXXXX"',
+        ),
+        "does not create its placement temp inside the install directory",
+    )
+    expect(
+        "a direct PowerShell copy over the destination is rejected",
+        lambda root: (root / "packaging/install.ps1").write_text(
+            (root / "packaging/install.ps1").read_text(encoding="utf-8")
+            + "\nCopy-Item -LiteralPath $source -Destination $destination -Force\n",
+            encoding="utf-8",
+        ),
+        "copies directly over the destination",
+    )
+    expect(
+        "a PowerShell move without atomic replace is rejected",
+        edit(
+            "packaging/install.ps1",
+            "[System.IO.File]::Replace($stagePath, $destination, $null)",
+            "",
+        ),
+        "does not replace the destination by rename",
     )
 
     # The durable exec-bit fact is what git recorded, so that branch is proven

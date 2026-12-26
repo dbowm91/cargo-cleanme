@@ -3745,11 +3745,11 @@ fn the_json_update_branch_prints_only_the_tested_seam() {
     let body = &body[..end];
 
     assert_eq!(
-        body.matches("print!(").count(),
+        body.matches("write_stdout(").count(),
         1,
-        "the JSON branch must have exactly one unterminated write to stdout; a \
-         second one is a second fragment on a stream a JSON consumer parses. \
-         (`print!(` cannot match the `println!(` the human branch uses.)"
+        "the JSON branch must have exactly one write_stdout call; a second \
+         one is a second fragment on a stream a JSON consumer parses. \
+         (`write_stdout(` cannot match the `stdout_line(` calls used here.)"
     );
     assert!(
         body.contains("update_json_stream"),
@@ -5124,6 +5124,42 @@ fn a_duplicate_override_is_a_usage_error() {
     }
 }
 
+/// A cross-level resolver conflict is reachable even though clap accepts
+/// each flag level separately. Log mode must keep its one bounded line and
+/// name the reachable `usage` operation with the config reason code.
+#[test]
+fn a_resolver_usage_error_in_log_mode_reports_the_usage_operation() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.toml");
+    fs::write(&config, "[scan]\nrecency_seconds = 300\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+        .args([
+            "--config",
+            config.to_str().unwrap(),
+            "--no-progress",
+            "--format",
+            "log",
+            "--full",
+            "clean",
+            "--known",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "a resolver usage error exits 2:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stdout.is_empty(), "no document is emitted");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "cargo-cleanme op=usage status=error reason=config\n",
+        "log mode must emit the bounded usage line"
+    );
+}
+
 /// M019 test 5: a scope selector handed to a read-only or local-only
 /// subcommand is a usage error.
 ///
@@ -5206,4 +5242,179 @@ fn a_policy_override_on_a_read_only_subcommand_is_a_usage_error() {
             String::from_utf8_lossy(&output.stdout)
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// C059 D1/D9 — broken-pipe resilience and fatal-line sanitization.
+// ---------------------------------------------------------------------------
+
+#[cfg(unix)]
+fn closed_peer_stdio() -> std::process::Stdio {
+    use std::os::fd::OwnedFd;
+    let (ours, peer) = std::os::unix::net::UnixStream::pair().unwrap();
+    // Close the read side before the child starts, so every write to this end
+    // deterministically reports BrokenPipe (the Rust runtime ignores SIGPIPE).
+    drop(peer);
+    std::process::Stdio::from(OwnedFd::from(ours))
+}
+
+/// D1: a pipe consumer that stops reading closes stdout's read side. A success
+/// path must still exit with its computed code instead of panicking (exit 101).
+#[cfg(unix)]
+#[test]
+fn a_closed_stdout_pipe_keeps_the_success_exit_code() {
+    use std::process::Stdio;
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.toml");
+    fs::write(&config, "[scan]\nrecency_seconds = 300\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+        .args(["--config", config.to_str().unwrap(), "config", "path"])
+        .stdout(closed_peer_stdio())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "a closed stdout pipe must not turn success into a panic:\nstderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !stderr.contains("panicked") && !stderr.contains("Broken pipe"),
+        "no panic may reach stderr: {stderr}"
+    );
+}
+
+/// D1: an exit-1 report written to a closed pipe still exits 1 without a
+/// panic. The blocked-scope report is a real stdout-producing exit-1 path.
+#[cfg(unix)]
+#[test]
+fn a_closed_stdout_pipe_keeps_the_exit_one_report_code() {
+    use std::process::Stdio;
+    let fixture = StaleLearnedFixture::new();
+    let target = fixture._temp.path().join("closed-pipe-target");
+    fs::create_dir(&target).unwrap();
+    let link = fixture._temp.path().join("closed-pipe-link");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    fixture.write_state(std::slice::from_ref(&link));
+    let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+        .args([
+            "--config",
+            fixture.config.to_str().unwrap(),
+            "--no-progress",
+            "--format",
+            "json",
+            "--dry-run",
+        ])
+        .env("HOME", &fixture.home)
+        .env("XDG_STATE_HOME", &fixture.state_home)
+        .env("PATH", path_with(&fixture.bin))
+        .env("FIXTURE_ROOT", &fixture.sibling)
+        .env("FIXTURE_TARGET", &fixture.target)
+        .env("CARGO_LOG", &fixture.log)
+        .env("CARGO_ARGS_LOG", &fixture.args_log)
+        .current_dir(&fixture.home)
+        .stdout(closed_peer_stdio())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "the blocked report's exit code must survive a closed stdout pipe:\nstderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !stderr.contains("panicked") && !stderr.contains("Broken pipe"),
+        "no panic may reach stderr: {stderr}"
+    );
+}
+
+/// D1: a fatal error with stderr's consumer gone exits 2 silently, not 101.
+#[cfg(unix)]
+#[test]
+fn a_closed_stderr_pipe_keeps_the_fatal_exit_code() {
+    use std::process::Stdio;
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.toml");
+    fs::write(&config, "[scan]\nrecency_seconds = [not a number\n").unwrap();
+    for format in ["human", "log"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+            .args([
+                "--config",
+                config.to_str().unwrap(),
+                "--format",
+                format,
+                "config",
+                "show",
+            ])
+            .stdout(Stdio::piped())
+            .stderr(closed_peer_stdio())
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "format={format}: a fatal error must exit 2 even with stderr closed:\nstdout: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+}
+
+/// D9: the fatal human line escapes parser newlines, so multiline TOML
+/// diagnostics stay one line and exit 2.
+#[test]
+fn fatal_human_error_keeps_multiline_toml_on_one_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.toml");
+    fs::write(&config, "[scan]\nrecency_seconds = [not a number\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+        .args(["--config", config.to_str().unwrap(), "config", "show"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.starts_with("cargo-cleanme: configuration error:"),
+        "unexpected fatal text: {stderr:?}"
+    );
+    assert_eq!(
+        stderr.matches('\n').count(),
+        1,
+        "the fatal line must be exactly one line: {stderr:?}"
+    );
+    assert!(
+        stderr.contains("\\u{a}"),
+        "parser newlines must be visibly escaped: {stderr:?}"
+    );
+}
+
+/// D9: a newline-bearing config path is escaped, including bidi controls.
+#[cfg(unix)]
+#[test]
+fn fatal_human_error_escapes_newlines_in_the_config_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("bad\nconfig-\u{202e}.toml");
+    fs::write(&config, "[scan]\nrecency_seconds = [not a number\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+        .args(["--config", config.to_str().unwrap(), "config", "show"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        stderr.matches('\n').count(),
+        1,
+        "the fatal line must be exactly one line: {stderr:?}"
+    );
+    assert!(
+        stderr.contains("\\u{a}"),
+        "the path's newline must be escaped: {stderr:?}"
+    );
+    assert!(
+        !stderr.contains('\u{202e}') && stderr.contains("\\u{202e}"),
+        "the path's bidi control must be escaped: {stderr:?}"
+    );
 }

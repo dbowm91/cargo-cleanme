@@ -150,10 +150,10 @@ def require_diagnostic(name: str, result: subprocess.CompletedProcess[str], need
 
 
 # --------------------------------------------------------------------- fixture
-STUB_CACHE: dict[str, bytes] = {}
+STUB_CACHE: dict[tuple[str, str], bytes] = {}
 
 
-def make_candidate_stub(version: str = VERSION) -> bytes:
+def make_candidate_stub(version: str = VERSION, product: str = PRODUCT) -> bytes:
     """A real compiled executable that answers `--version` like cargo-cleanme.
 
     A shell script is not a usable stand-in for the release binary on Windows:
@@ -165,14 +165,15 @@ def make_candidate_stub(version: str = VERSION) -> bytes:
     executable, so the fallback is allowed solely on POSIX hosts; on Windows a
     missing `rustc` is a hard failure rather than a silently weaker test.
     """
-    if version in STUB_CACHE:
-        return STUB_CACHE[version]
-    payload = _compile_candidate_stub(version)
-    STUB_CACHE[version] = payload
+    key = (product, version)
+    if key in STUB_CACHE:
+        return STUB_CACHE[key]
+    payload = _compile_candidate_stub(product, version)
+    STUB_CACHE[key] = payload
     return payload
 
 
-def _compile_candidate_stub(version: str) -> bytes:
+def _compile_candidate_stub(product: str, version: str) -> bytes:
     import tempfile as _tempfile
 
     rustc = shutil.which("rustc")
@@ -182,7 +183,7 @@ def _compile_candidate_stub(version: str) -> bytes:
             source = work_path / "stub.rs"
             source.write_text(
                 "fn main() {\n"
-                f"    println!(\"{PRODUCT} {version}\");\n"
+                f"    println!(\"{product} {version}\");\n"
                 "}\n",
                 encoding="utf-8",
             )
@@ -205,7 +206,7 @@ def _compile_candidate_stub(version: str) -> bytes:
             "the Windows installer lane needs rustc to build a real fixture "
             "candidate; install a Rust toolchain or skip this block"
         )
-    return f'#!/bin/sh\necho "{PRODUCT} {version}"\n'.encode()
+    return f'#!/bin/sh\necho "{product} {version}"\n'.encode()
 
 
 def build_release_root(base: Path, targets: list[str]) -> Path:
@@ -235,16 +236,20 @@ def build_release_root(base: Path, targets: list[str]) -> Path:
     return release
 
 
-def set_control(release: Path, asset: str, **values: str) -> None:
+def set_control(release: Path, asset: str, **values: str | bytes) -> None:
     control = release / CONTROL_DIR
     control.mkdir(exist_ok=True)
     for key, value in values.items():
-        (control / f"{asset}.{key}").write_text(f"{value}\n")
+        path = control / f"{asset}.{key}"
+        if isinstance(value, bytes):
+            path.write_bytes(value)
+        else:
+            path.write_text(f"{value}\n")
 
 
 def clear_control(release: Path, asset: str) -> None:
     control = release / CONTROL_DIR
-    for key in ("mode", "status"):
+    for key in ("mode", "status", "payload"):
         path = control / f"{asset}.{key}"
         if path.exists():
             path.unlink()
@@ -474,6 +479,64 @@ def fake_cargo(tmp: Path) -> Path:
     return bindir
 
 
+def fake_cargo_with_candidate(tmp: Path, payload: bytes) -> Path:
+    """A cargo stub that "builds" a caller-supplied candidate binary.
+
+    The Cargo source fallback must still verify product identity on the binary
+    it fabricated; this stub copies 'payload' to the exact path the wrapper
+    expects under '--root'.
+    """
+    bindir = tmp / "fakebin"
+    bindir.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        candidate_name = "candidate-payload.exe"
+        (bindir / candidate_name).write_bytes(payload)
+        stub = bindir / "cargo.cmd"
+        stub.write_text(
+            "@echo off\r\n"
+            "setlocal\r\n"
+            "set \"ROOT=\"\r\n"
+            ":loop\r\n"
+            "if \"%~1\"==\"\" goto done\r\n"
+            "if \"%~1\"==\"--root\" (\r\n"
+            "  set \"ROOT=%~2\"\r\n"
+            "  shift\r\n"
+            ")\r\n"
+            "shift\r\n"
+            "goto loop\r\n"
+            ":done\r\n"
+            "if \"%ROOT%\"==\"\" exit /b 1\r\n"
+            "if not exist \"%ROOT%\\bin\" mkdir \"%ROOT%\\bin\"\r\n"
+            f"copy /Y \"%~dp0{candidate_name}\" \"%ROOT%\\bin\\cargo-cleanme.exe\" >nul\r\n"
+            "exit /b 0\r\n",
+            encoding="ascii",
+        )
+    else:
+        candidate_name = "candidate-payload"
+        candidate = bindir / candidate_name
+        candidate.write_bytes(payload)
+        candidate.chmod(candidate.stat().st_mode | stat.S_IEXEC)
+        stub = bindir / "cargo"
+        stub.write_text(
+            "#!/bin/sh\n"
+            "root=\"\"\n"
+            "while [ $# -gt 0 ]; do\n"
+            "  case \"$1\" in\n"
+            "    --root) root=\"$2\"; shift 2 ;;\n"
+            "    *) shift ;;\n"
+            "  esac\n"
+            "done\n"
+            "[ -n \"$root\" ] || exit 1\n"
+            "mkdir -p \"$root/bin\" || exit 1\n"
+            f"cp {shlex.quote(str(candidate))} \"$root/bin/cargo-cleanme\" || exit 1\n"
+            "chmod 755 \"$root/bin/cargo-cleanme\" 2>/dev/null || true\n"
+            "exit 0\n",
+            encoding="utf-8",
+        )
+        stub.chmod(stub.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
+    return bindir
+
+
 # The tools the POSIX wrapper shells out to. A curated PATH is what makes
 # "cargo is absent" a real assertion instead of a claim: the wrapper must fail
 # on the missing cargo, not on a missing shell or curl.
@@ -644,17 +707,51 @@ def case_digest_mismatch(runner_name: str, runner, release: Path, base_url: str,
 
 
 def case_wrong_candidate(runner_name: str, runner, release: Path, base_url: str, work: Path, tools_dir: Path, asset: str) -> None:
-    for mode, label in (("wrong-product", "wrong product"), ("wrong-version", "wrong version")):
+    wrong_product_payload = make_candidate_stub(product="not-cargo-cleanme")
+    wrong_version_payload = make_candidate_stub(version="9.9.9")
+    for mode, label, payload, pinned in (
+        ("wrong-product", "wrong product", wrong_product_payload, False),
+        ("wrong-version", "wrong version", wrong_version_payload, True),
+    ):
         clear_control(release, asset)
-        set_control(release, asset, mode=mode)
+        clear_control(release, f"{asset}.sha256")
+        # The fixture server serves a sidecar matching this override payload,
+        # so the rejection can only come from the identity check.
+        set_control(release, asset, mode=mode, payload=payload)
         dest = work / f"wrong-{label.replace(' ', '')}-{runner_name}"
-        args = (["--dir", str(dest)] if runner_name == "posix" else ["-Directory", str(dest)])
+        if runner_name == "posix":
+            args = ["--dir", str(dest)]
+            if pinned:
+                args += ["--version", VERSION]
+        else:
+            args = ["-Directory", str(dest)]
+            if pinned:
+                args += ["-Version", VERSION]
         result = runner(args, base_url)
+        combined = result.stdout + result.stderr
+        expected = (
+            "candidate reports product not-cargo-cleanme, expected cargo-cleanme"
+            if mode == "wrong-product"
+            else f"requested {VERSION} but the candidate reports 9.9.9"
+        )
         name = f"[{runner_name}] candidate with the {label} is rejected before placement"
         if result.returncode == 0 or installed_binary(dest).exists():
             record(name, False, f"exit {result.returncode} with binary={installed_binary(dest).exists()}")
+        elif "checksum mismatch" in combined.lower():
+            record(name, False, f"rejected at the checksum, not identity: {combined.strip()[:240]}")
+        elif expected.lower() not in combined.lower():
+            record(
+                name,
+                False,
+                f"exit {result.returncode} without identity diagnostic {expected!r}; "
+                f"output: {combined.strip()[:240]!r}",
+            )
+        elif FALLBACK_ENTERED.lower() in combined.lower():
+            record(name, False, "fell back to Cargo after an identity failure")
         else:
             record(name, True)
+    clear_control(release, asset)
+    clear_control(release, f"{asset}.sha256")
 
 
 def case_transport_failure(runner_name: str, runner, release: Path, base_url: str, work: Path, tools_dir: Path, asset: str) -> None:
@@ -856,6 +953,136 @@ def case_cargo_produces_nothing(runner_name: str, runner, release: Path, base_ur
         record(name, False, "a binary was placed even though Cargo produced none")
         return
     require_diagnostic(name, result, CARGO_PRODUCED_NOTHING)
+
+
+def case_cargo_fallback_wrong_product(
+    runner_name: str,
+    runner,
+    release: Path,
+    base_url: str,
+    work: Path,
+    tools_dir: Path,
+    asset: str,
+) -> None:
+    """The Cargo fallback must validate the product it built, not just its version."""
+    clear_control(release, asset)
+    clear_control(release, f"{asset}.sha256")
+    set_control(release, asset, mode=MODE_404)
+    dest = work / f"cargowrongproduct-{runner_name}"
+    args = ["--dir", str(dest)] if runner_name == "posix" else ["-Directory", str(dest)]
+    payload = make_candidate_stub(product="not-cargo-cleanme")
+    stub_dir = fake_cargo_with_candidate(work / f"stub-wrong-{runner_name}", payload)
+    env_path = os.pathsep.join([str(stub_dir), os.environ.get("PATH", "")])
+    premise = host_env(base_url)
+    premise["PATH"] = env_path
+    problem = cargo_premise(runner_name, stub_dir, premise)
+    name = f"[{runner_name}] Cargo fallback rejects a wrong-product candidate"
+    if problem is not None:
+        record(name, False, f"premise: {problem}")
+        return
+    result = runner(args, base_url, {"PATH": env_path})
+    combined = result.stdout + result.stderr
+    expected = "candidate reports product not-cargo-cleanme, expected cargo-cleanme"
+    if installed_binary(dest).exists():
+        record(name, False, "a wrong-product Cargo build was placed")
+    elif result.returncode == 0:
+        record(name, False, "installer accepted a wrong-product Cargo build")
+    elif expected.lower() not in combined.lower():
+        record(
+            name,
+            False,
+            f"exit {result.returncode} without identity diagnostic {expected!r}; "
+            f"output: {combined.strip()[:240]!r}",
+        )
+    else:
+        record(name, True)
+
+
+def case_placement_staging_is_clean_and_preserves_existing(
+    runner_name: str,
+    runner,
+    release: Path,
+    base_url: str,
+    work: Path,
+    tools_dir: Path,
+    asset: str,
+) -> None:
+    """Placement stages beside the destination, leaves no temp, and never
+    destroys an existing destination when verification fails."""
+    clear_control(release, asset)
+    clear_control(release, f"{asset}.sha256")
+    dest = work / f"placement-ok-{runner_name}"
+    args = ["--dir", str(dest)] if runner_name == "posix" else ["-Directory", str(dest)]
+    result = runner(args, base_url)
+    name = f"[{runner_name}] placement leaves no staging file after success"
+    binary = installed_binary(dest)
+    if result.returncode != 0 or not binary.is_file():
+        record(name, False, f"exit {result.returncode}: {result.stderr.strip()[:200]}")
+    else:
+        extras = sorted(p.name for p in dest.iterdir() if p != binary)
+        record(name, not extras, f"leftover: {extras}")
+
+    dest = work / f"placement-fail-{runner_name}"
+    dest.mkdir(parents=True, exist_ok=True)
+    binary = installed_binary(dest)
+    foreign = b"previous-working-binary-not-replaced"
+    binary.write_bytes(foreign)
+    if os.name != "nt":
+        binary.chmod(0o755)
+    if runner_name == "posix":
+        # Make every digest computed on a file directly inside the destination
+        # disagree. Cross-directory placement verified only after moving over
+        # the destination and then deleted it; same-directory staging verifies
+        # before the rename and never touches the existing binary.
+        shim_dir = work / f"sha256-shim-{runner_name}"
+        shim_dir.mkdir(parents=True, exist_ok=True)
+        real = shutil.which("sha256sum")
+        tool = "sha256sum"
+        if real is None:
+            real = shutil.which("shasum")
+            tool = "shasum"
+        if real is None:
+            skip(name + " failure", "no sha256sum/shasum on host")
+            return
+        shim = shim_dir / tool
+        fake_digest = "0" * 64
+        shim.write_text(
+            "#!/bin/sh\n"
+            "for arg in \"$@\"; do target=\"$arg\"; done\n"
+            "if [ \"$(dirname \"$target\")\" = " + shlex.quote(str(dest)) + " ]; then\n"
+            f"  printf '%s  %s\\n' {shlex.quote(fake_digest)} \"$target\"\n"
+            "  exit 0\n"
+            "fi\n"
+            f"exec {shlex.quote(str(real))} \"$@\"\n",
+            encoding="utf-8",
+        )
+        shim.chmod(shim.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
+        env_path = os.pathsep.join([str(shim_dir), os.environ.get("PATH", "")])
+        runner_result = runner(["--dir", str(dest), "--force"], base_url, {"PATH": env_path})
+    else:
+        # PowerShell's Get-FileHash cannot be shimmed through PATH; preserve an
+        # existing destination on an identity failure after the verified
+        # download, which is the closest deterministic failure on Windows.
+        set_control(
+            release,
+            asset,
+            mode="wrong-product",
+            payload=make_candidate_stub(product="not-cargo-cleanme"),
+        )
+        runner_result = runner(["-Directory", str(dest), "-Force"], base_url)
+        clear_control(release, asset)
+    fail_name = f"[{runner_name}] failed placement preserves an existing destination byte-for-byte"
+    contents = sorted(p.name for p in dest.iterdir())
+    if runner_result.returncode == 0:
+        record(fail_name, False, "installer succeeded despite a placement verification failure")
+    elif not binary.is_file():
+        record(fail_name, False, "the existing destination disappeared")
+    elif binary.read_bytes() != foreign:
+        record(fail_name, False, "the existing destination was modified")
+    elif contents != [binary.name]:
+        record(fail_name, False, f"staging files leaked beside the destination: {contents}")
+    else:
+        record(fail_name, True)
 
 
 def case_temp_cleanup(runner_name: str, runner, release: Path, base_url: str, work: Path, tools_dir: Path, asset: str) -> None:
@@ -1544,11 +1771,13 @@ CASES = (
     case_wrong_candidate,
     case_transport_failure,
     case_existing_destination,
+    case_placement_staging_is_clean_and_preserves_existing,
     case_unwritable_destination,
     case_bad_version_syntax,
     case_cargo_missing,
     case_fake_cargo_is_actually_resolved,
     case_cargo_produces_nothing,
+    case_cargo_fallback_wrong_product,
     case_temp_cleanup,
 )
 

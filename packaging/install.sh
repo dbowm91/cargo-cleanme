@@ -48,7 +48,11 @@ FORCE=0
 IS_ROOT=0
 
 TMP_DIR=""
+PLACEMENT_TEMP=""
 cleanup() {
+	if [ -n "$PLACEMENT_TEMP" ] && [ -e "$PLACEMENT_TEMP" ]; then
+		rm -f "$PLACEMENT_TEMP" 2>/dev/null || true
+	fi
 	if [ -n "$TMP_DIR" ] && [ -d "$TMP_DIR" ]; then
 		rm -rf "$TMP_DIR"
 	fi
@@ -226,6 +230,46 @@ sha256_of() {
 	fi
 }
 
+# Stage a verified copy in the destination directory, then rename it over the
+# destination. Same-directory staging keeps the final move a single atomic
+# rename instead of a cross-device copy, and verification happens while an
+# existing destination is still untouched. Every failure removes the staging
+# file; the trap covers interruption too.
+place_verified_binary() {
+	_place_source="$1"
+	_place_expected="$2"
+	if [ -z "$_place_expected" ]; then
+		_place_expected=$(sha256_of "$_place_source")
+	fi
+	_place_temp=$(mktemp "$INSTALL_DIR/.$BINARY_NAME.XXXXXX" 2>/dev/null) || {
+		printf '%s: could not create a staging file in %s\n' "$PRODUCT" "$INSTALL_DIR" >&2
+		return 1
+	}
+	PLACEMENT_TEMP="$_place_temp"
+	if ! cp "$_place_source" "$_place_temp" 2>/dev/null; then
+		rm -f "$PLACEMENT_TEMP" 2>/dev/null || true
+		PLACEMENT_TEMP=""
+		printf '%s: could not stage the verified candidate in %s\n' "$PRODUCT" "$INSTALL_DIR" >&2
+		return 1
+	fi
+	chmod 755 "$_place_temp" 2>/dev/null || true
+	_place_actual=$(sha256_of "$_place_temp")
+	if [ -z "$_place_expected" ] || [ "$_place_actual" != "$_place_expected" ]; then
+		rm -f "$PLACEMENT_TEMP" 2>/dev/null || true
+		PLACEMENT_TEMP=""
+		printf '%s: staged bytes do not match the verified candidate\n' "$PRODUCT" >&2
+		return 1
+	fi
+	if ! mv -f "$_place_temp" "$DEST"; then
+		rm -f "$PLACEMENT_TEMP" 2>/dev/null || true
+		PLACEMENT_TEMP=""
+		printf '%s: could not place %s\n' "$PRODUCT" "$DEST" >&2
+		return 1
+	fi
+	PLACEMENT_TEMP=""
+	return 0
+}
+
 # Download to a file. Any transport, TLS, or timeout failure is a hard error.
 # Curl configuration and option injection from the environment are disabled.
 #
@@ -274,9 +318,17 @@ is_version() {
 	esac
 }
 
-# Resolve the version string printed by the candidate itself.
+# The first line printed by a candidate's own `--version`.
+candidate_identity() {
+	"$1" --version 2>/dev/null | head -n 1
+}
+
+candidate_product() {
+	printf '%s' "$1" | cut -d' ' -f1
+}
+
 candidate_version() {
-	"$1" --version 2>/dev/null | head -n 1 | cut -d' ' -f2
+	printf '%s' "$1" | cut -d' ' -f2
 }
 
 # ------------------------------------------------------------ PATH handling
@@ -538,11 +590,17 @@ install_binary() {
 
 	chmod 755 "$STAGED" 2>/dev/null || true
 
-	OBSERVED=$(candidate_version "$STAGED" || true)
-	if [ -z "$OBSERVED" ]; then
+	IDENTITY=$(candidate_identity "$STAGED" || true)
+	if [ -z "$IDENTITY" ]; then
 		printf '%s: the downloaded candidate did not report a version\n' "$PRODUCT" >&2
 		return 1
 	fi
+	REPORTED_PRODUCT=$(candidate_product "$IDENTITY")
+	if [ "$REPORTED_PRODUCT" != "$PRODUCT" ]; then
+		printf '%s: the downloaded candidate reports product %s, expected %s\n' "$PRODUCT" "$REPORTED_PRODUCT" "$PRODUCT" >&2
+		return 1
+	fi
+	OBSERVED=$(candidate_version "$IDENTITY")
 	if ! is_version "$OBSERVED"; then
 		printf '%s: the downloaded candidate reported a non-release version: %s\n' "$PRODUCT" "$OBSERVED" >&2
 		return 1
@@ -570,21 +628,7 @@ install_binary() {
 		return 1
 	fi
 
-	# Copy then verify the placed bytes, so a partial write cannot masquerade
-	# as a successful install.
-	cp "$STAGED" "$TMP_DIR/.place" || return 1
-	mv -f "$TMP_DIR/.place" "$DEST" || {
-		printf '%s: could not place %s\n' "$PRODUCT" "$DEST" >&2
-		return 1
-	}
-	chmod 755 "$DEST" 2>/dev/null || true
-
-	PLACED=$(sha256_of "$DEST")
-	if [ "$PLACED" != "$ACTUAL" ]; then
-		rm -f "$DEST"
-		printf '%s: installed bytes do not match the verified candidate\n' "$PRODUCT" >&2
-		return 1
-	fi
+	place_verified_binary "$STAGED" "$ACTUAL" || return 1
 
 	INSTALL_OK=1
 	return 0
@@ -617,7 +661,17 @@ install_cargo() {
 		return 1
 	fi
 
-	OBSERVED=$(candidate_version "$BUILT" || true)
+	IDENTITY=$(candidate_identity "$BUILT" || true)
+	if [ -z "$IDENTITY" ]; then
+		printf '%s: the Cargo-built candidate reported an unusable version: %s\n' "$PRODUCT" "" >&2
+		return 1
+	fi
+	REPORTED_PRODUCT=$(candidate_product "$IDENTITY")
+	if [ "$REPORTED_PRODUCT" != "$PRODUCT" ]; then
+		printf '%s: the Cargo-built candidate reports product %s, expected %s\n' "$PRODUCT" "$REPORTED_PRODUCT" "$PRODUCT" >&2
+		return 1
+	fi
+	OBSERVED=$(candidate_version "$IDENTITY")
 	if ! is_version "$OBSERVED"; then
 		printf '%s: the Cargo-built candidate reported an unusable version: %s\n' "$PRODUCT" "$OBSERVED" >&2
 		return 1
@@ -634,12 +688,7 @@ install_cargo() {
 		return 1
 	fi
 
-	cp "$BUILT" "$TMP_DIR/.place" || return 1
-	mv -f "$TMP_DIR/.place" "$DEST" || {
-		printf '%s: could not place %s\n' "$PRODUCT" "$DEST" >&2
-		return 1
-	}
-	chmod 755 "$DEST" 2>/dev/null || true
+	place_verified_binary "$BUILT" "" || return 1
 
 	INSTALL_OK=1
 	return 0
@@ -675,7 +724,8 @@ else
 	esac
 fi
 
-FINAL=$(candidate_version "$DEST" || true)
+FINAL_IDENTITY=$(candidate_identity "$DEST" || true)
+FINAL=$(candidate_version "$FINAL_IDENTITY")
 
 info ""
 info "$PRODUCT $FINAL installed to $DEST"

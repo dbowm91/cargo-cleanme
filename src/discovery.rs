@@ -172,6 +172,49 @@ fn is_cargo_home_pruned(path: &Path, prunes: &[PathBuf]) -> bool {
     prunes.iter().any(|p| path == *p || path.starts_with(p))
 }
 
+/// Expand prune prefixes so they match the spelling a walk emits.
+///
+/// Walk entries are spelled under the logical walk root, while a prune may be
+/// configured through a symlinked `CARGO_HOME`/`RUSTUP_HOME` (or the walk root
+/// itself may be a symlink). Adding the resolved spelling of each prune and
+/// re-spelling raw and resolved prunes under the root's logical spelling keeps
+/// the prune effective in both directions without canonicalizing every entry.
+pub(crate) fn prune_prefixes_for_root(root: &Path, prunes: &[PathBuf]) -> Vec<PathBuf> {
+    let mut expanded: Vec<PathBuf> = Vec::with_capacity(prunes.len() * 3);
+    let mut push = |path: PathBuf| {
+        if !expanded.contains(&path) {
+            expanded.push(path);
+        }
+    };
+    let resolved_root = crate::traverse::resolve_as_far_as_possible(root);
+    for prune in prunes {
+        let resolved_prune = crate::traverse::resolve_as_far_as_possible(prune);
+        push(prune.clone());
+        push(resolved_prune.clone());
+        for candidate in [prune, &resolved_prune] {
+            if let Ok(relative) = candidate.strip_prefix(&resolved_root) {
+                push(root.join(relative));
+            }
+        }
+        // When the walk root is inside the prune, map the prune's resolved
+        // ancestor back to the root's logical spelling.
+        if let Ok(relative) = resolved_root.strip_prefix(&resolved_prune) {
+            let mut ancestor = root.to_path_buf();
+            let mut popped = true;
+            for _ in relative.components() {
+                if !ancestor.pop() {
+                    popped = false;
+                    break;
+                }
+            }
+            if popped {
+                push(ancestor);
+            }
+        }
+    }
+    expanded
+}
+
 const MAX_DISCOVERY_PROFILE_WORKERS: usize = 32;
 const GLOBAL_DISCOVERY_WORKER_CAP: usize = 8;
 
@@ -677,11 +720,21 @@ fn discover_global_roots(
     let cargo_prunes = cargo_prunes.to_vec();
     let rustup_prunes = rustup_prunes.to_vec();
     let system_prunes = system_prunes.to_vec();
+    let cargo_prunes_by_root: Vec<Vec<PathBuf>> = roots
+        .iter()
+        .map(|(_, root)| prune_prefixes_for_root(root, &cargo_prunes))
+        .collect();
+    let rustup_prunes_by_root: Vec<Vec<PathBuf>> = roots
+        .iter()
+        .map(|(_, root)| prune_prefixes_for_root(root, &rustup_prunes))
+        .collect();
     let roots_for_walk = roots.clone();
     let descend_filters = filters.clone();
     let descend_cargo_prunes = cargo_prunes.clone();
     let descend_rustup_prunes = rustup_prunes.clone();
     let descend_system_prunes = system_prunes.clone();
+    let descend_cargo_prunes_by_root = cargo_prunes_by_root.clone();
+    let descend_rustup_prunes_by_root = rustup_prunes_by_root.clone();
     let walk = dua_core::walk_roots(
         roots.iter().map(|(i, p)| (*i, p.clone())),
         discovery_workers,
@@ -701,11 +754,17 @@ fn discover_global_roots(
             if entry.depth > 0 && (entry.file_name == "target" || vcs(&entry.file_name)) {
                 return false;
             }
+            let cargo_prunes_for_root = descend_cargo_prunes_by_root
+                .get(root_idx)
+                .map_or(descend_cargo_prunes.as_slice(), Vec::as_slice);
+            let rustup_prunes_for_root = descend_rustup_prunes_by_root
+                .get(root_idx)
+                .map_or(descend_rustup_prunes.as_slice(), Vec::as_slice);
             if prune_kind(
                 entry,
                 root,
-                &descend_cargo_prunes,
-                &descend_rustup_prunes,
+                cargo_prunes_for_root,
+                rustup_prunes_for_root,
                 &descend_system_prunes,
             )
             .is_some()
@@ -792,7 +851,19 @@ fn discover_global_roots(
             // the root's own problem, not a refused subtree, so it is not
             // counted here.
             let pruned_kind = if entry.depth > 0 {
-                prune_kind(&entry, root, &cargo_prunes, &rustup_prunes, &system_prunes)
+                let cargo_prunes_for_root = cargo_prunes_by_root
+                    .get(root_idx)
+                    .map_or(cargo_prunes.as_slice(), Vec::as_slice);
+                let rustup_prunes_for_root = rustup_prunes_by_root
+                    .get(root_idx)
+                    .map_or(rustup_prunes.as_slice(), Vec::as_slice);
+                prune_kind(
+                    &entry,
+                    root,
+                    cargo_prunes_for_root,
+                    rustup_prunes_for_root,
+                    &system_prunes,
+                )
             } else {
                 None
             };
@@ -867,7 +938,7 @@ fn discover_global_roots(
                 .map(|(path, count)| format!("{:?}={count}", path))
                 .collect::<Vec<_>>()
                 .join(" ");
-            eprintln!(
+            crate::output::stderr_line(&format!(
                 "scan subtree profile: workers={discovery_workers} skip_metadata={skip_metadata} order={} visited={} roots_finished={finished_roots} manifest_candidates={manifest_candidates} manifests_validated={manifest_validated} manifest_validation_seconds={:.3} {profile}",
                 if matches!(order, dua_core::Order::Completion) {
                     "completion"
@@ -876,7 +947,7 @@ fn discover_global_roots(
                 },
                 *visited,
                 manifest_validation_time.as_secs_f64()
-            );
+            ));
             last_profile = std::time::Instant::now();
         }
     }
@@ -931,13 +1002,13 @@ fn discover_global_roots(
         });
     }
     if profile_subtrees {
-        eprintln!(
+        crate::output::stderr_line(&format!(
             "scan phase: traversal_complete elapsed={:.3}s visited={} manifest_candidates={manifest_candidates} manifests_validated={manifest_validated} manifest_validation_seconds={:.3} diagnostics={}",
             traversal_started.elapsed().as_secs_f64(),
             *visited,
             manifest_validation_time.as_secs_f64(),
             diagnostics.len()
-        );
+        ));
     }
     let sort_started = profile_subtrees.then(std::time::Instant::now);
     manifests.sort();
@@ -945,11 +1016,11 @@ fn discover_global_roots(
     let before_dedup = manifests.len();
     manifests.dedup();
     if profile_subtrees {
-        eprintln!(
+        crate::output::stderr_line(&format!(
             "scan phase: manifest_sort_complete seconds={:.3} manifests_before_dedup={before_dedup} manifests_after_dedup={}",
             sort_elapsed.as_secs_f64(),
             manifests.len()
-        );
+        ));
     }
     let counters = ScanCounters {
         directories_visited: visited_dirs,
@@ -970,11 +1041,11 @@ fn discover_global_roots(
         _ => std::collections::BTreeMap::new(),
     };
     if profile_subtrees && let Some(started) = attribution_started {
-        eprintln!(
+        crate::output::stderr_line(&format!(
             "scan phase: attribution_finalized seconds={:.3} paths={}",
             started.elapsed().as_secs_f64(),
             top_level_entries.len()
-        );
+        ));
     }
     Ok(ManifestDiscovery {
         manifests: manifests.clone(),
@@ -1010,7 +1081,8 @@ fn discover_manifests_root(
         globs: filters.globs.clone(),
         unignore: filters.unignore.clone(),
     };
-    let descend_prunes = prunes.to_vec();
+    let root_prunes = prune_prefixes_for_root(&walker_root, prunes);
+    let descend_prunes = root_prunes.clone();
     let mut batch_visited = 0u64;
     let mut batch_pruned = 0u64;
     let mut traversal_errors = (0u64, 0u64, 0u64);
@@ -1075,7 +1147,7 @@ fn discover_manifests_root(
             && path != root_path
             && (path.file_name().is_some_and(|n| n == "target" || vcs(n))
                 || system_prune(&path)
-                || is_cargo_home_pruned(&path, prunes)
+                || is_cargo_home_pruned(&path, &root_prunes)
                 || (!explicit && matches!(filters.disposition(&path), Disposition::Pruned)))
         {
             *pruned = pruned.saturating_add(1);
@@ -2007,6 +2079,54 @@ mod tests {
     /// `CARGO_HOME` is process-global, and a lock over the writers only
     /// leaves another thread free to read it while it is being rewritten.
     #[test]
+    #[cfg(unix)]
+    fn prune_prefixes_match_both_symlink_spellings() {
+        use std::os::unix::fs::symlink;
+        let d = tempdir().unwrap();
+        let real = d.path().join("real");
+        let cargo_dir = real.join("home/.cargo/registry");
+        fs::create_dir_all(&cargo_dir).unwrap();
+        let alias = d.path().join("alias");
+        symlink(&real, &alias).unwrap();
+
+        // Root through the alias, prune through the real path.
+        let alias_root = alias.join("home");
+        let real_prune = real.join("home/.cargo/registry");
+        let expanded = prune_prefixes_for_root(&alias_root, std::slice::from_ref(&real_prune));
+        let alias_prune = alias_root.join(".cargo/registry");
+        assert!(
+            expanded.contains(&alias_prune),
+            "the resolved prune must be re-spelled under the logical root: {expanded:?}"
+        );
+        assert!(is_cargo_home_pruned(&alias_prune, &expanded));
+
+        // Root through the real path, prune through the alias.
+        let real_root = real.join("home");
+        let alias_prune = alias.join("home/.cargo/registry");
+        let expanded = prune_prefixes_for_root(&real_root, &[alias_prune]);
+        assert!(
+            expanded.contains(&cargo_dir),
+            "the logical prune must resolve to the walked spelling: {expanded:?}"
+        );
+        assert!(is_cargo_home_pruned(&cargo_dir, &expanded));
+
+        // Root inside the prune: the prune as an ancestor must be re-spelled
+        // under the root's logical path too.
+        let nested_root = alias.join("home/.cargo/registry/crate");
+        fs::create_dir_all(&nested_root).unwrap();
+        let expanded = prune_prefixes_for_root(&nested_root, &[real.join("home/.cargo")]);
+        let logical_ancestor = alias.join("home/.cargo");
+        assert!(
+            expanded.contains(&logical_ancestor),
+            "an ancestor prune must be re-spelled for a nested root: {expanded:?}"
+        );
+        assert!(is_cargo_home_pruned(
+            &alias.join("home/.cargo/registry/crate/src"),
+            &expanded
+        ));
+    }
+
+    #[test]
     fn manifest_discovery_prunes_cargo_home_registry() {
         let out = crate::progress::test_env::run_in_child(
             "DISCOVERY_ENV_PROBE_ARMED",
@@ -2046,6 +2166,50 @@ mod tests {
         assert_eq!(found.manifests.len(), 1);
         assert_eq!(found.manifests[0], proj.join("Cargo.toml"));
     }
+
+    #[test]
+    fn manifest_discovery_prunes_registry_under_symlinked_cargo_home() {
+        let out = crate::progress::test_env::run_in_child(
+            "DISCOVERY_SYMLINK_PRUNE_PROBE_ARMED",
+            "discovery::tests::symlinked_cargo_home_prune_probe",
+        );
+        crate::progress::test_env::assert_probe_ran(&out);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn symlinked_cargo_home_prune_probe() {
+        use std::os::unix::fs::symlink;
+        if std::env::var("DISCOVERY_SYMLINK_PRUNE_PROBE_ARMED").is_err() {
+            return;
+        }
+        let d = tempdir().unwrap();
+        let real = d.path().join("real");
+        let real_home = real.join("cargo-home");
+        fs::create_dir_all(real_home.join("registry/src/pkg")).unwrap();
+        fs::write(real_home.join("registry/src/pkg/Cargo.toml"), "").unwrap();
+        let alias = d.path().join("cargo-home-link");
+        symlink(&real_home, &alias).unwrap();
+        let proj = real.join("proj");
+        fs::create_dir_all(&proj).unwrap();
+        fs::write(proj.join("Cargo.toml"), "").unwrap();
+        // SAFETY: this process runs exactly this one test, so no other
+        // thread can observe the mutation.
+        unsafe { std::env::set_var("CARGO_HOME", &alias) }
+        let policy = EffectiveScanPolicy {
+            recency: std::time::Duration::from_secs(300),
+            scope: ScanScope::Explicit(real.clone()),
+            discovery_filters: DiscoveryFilters::Bypassed,
+        };
+        let noop = NoopObserver;
+        let found = discover_manifests(&policy, &noop).unwrap();
+        assert_eq!(
+            found.manifests,
+            vec![proj.join("Cargo.toml")],
+            "a registry under a symlinked CARGO_HOME must still be pruned"
+        );
+    }
+
     #[test]
     fn ignored_subtree_never_invokes_cargo_manifest_count_zero_for_pruned() {
         // Fail-fast instrumentation: ignored trees contribute pruned counts and

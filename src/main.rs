@@ -1,3 +1,4 @@
+use cargo_cleanme::output::{stderr_line, stdout_line, write_stdout};
 use cargo_cleanme::{
     cli::{
         self, CleanupRequest, CleanupScope, Cli, ConfigCommand, Invocation, OutputFormat,
@@ -25,16 +26,28 @@ fn main() {
                 // this is the single bounded stderr diagnostic instead. It
                 // carries a typed code and no text: a retained history pane has
                 // no use for a path or a Cargo error.
-                eprintln!(
-                    "{}",
-                    cargo_cleanme::output::log::fatal(operation_name(&invocation), error_code(&e))
-                );
+                stderr_line(&cargo_cleanme::output::log::fatal(
+                    operation_name(&invocation),
+                    error_code(&e),
+                ));
             } else {
-                eprintln!("cargo-cleanme: {e}");
+                stderr_line(&fatal_human_message(&e));
             }
             std::process::exit(2)
         }
     }
+}
+
+/// One-line human rendering of a fatal error.
+///
+/// Error text can embed paths, borrowed config excerpts, or multiline parser
+/// diagnostics. Escaping control characters keeps the fatal line single-line
+/// and prevents a hostile path from rewriting the operator's terminal.
+fn fatal_human_message(error: &AppError) -> String {
+    format!(
+        "cargo-cleanme: {}",
+        cargo_cleanme::report::escape_path_text(&error.to_string())
+    )
 }
 
 /// Stable `op=` value for an invocation, for the one line log mode writes when
@@ -45,7 +58,9 @@ fn operation_name(invocation: &Invocation) -> &'static str {
         Invocation::Scan(_) => "scan",
         Invocation::Config(_) => "config",
         Invocation::Update { .. } => "update",
-        // Unreachable through `clap`, so no consumer can observe this value.
+        // Reachable through a resolver-level conflict clap cannot see at
+        // parse time (a root flag and a `clean` flag that disagree, such as
+        // `--full clean --known`). Log mode keeps the bounded `usage` token.
         Invocation::UsageError(_) => "usage",
     }
 }
@@ -98,8 +113,9 @@ fn run(cli: Cli) -> Result<i32, AppError> {
             options,
             &cargo_cleanme::cleanup::SystemCleanupRunner,
         ),
-        // Unreachable through `clap` (see `Invocation::UsageError`). Reported as
-        // a usage error (exit 2) rather than guessing an operation.
+        // Resolver-level usage errors (for example a root `--full` combined
+        // with `clean --known`) arrive here. Reported as a config-coded usage
+        // error (exit 2) rather than guessing an operation.
         Invocation::UsageError(message) => Err(AppError::Config(message)),
     }
 }
@@ -162,32 +178,30 @@ fn run_update(dry_run: bool, format: OutputFormat) -> Result<i32, AppError> {
         Err(cargo_cleanme::update::UpdateError::AlreadyCurrent { current, published }) => {
             if format == OutputFormat::Json {
                 let document = update_nothing_to_do_json(&current, &published, dry_run);
-                println!("{document}");
+                stdout_line(&document.to_string())?;
             } else if format == OutputFormat::Log {
-                println!(
-                    "{}",
-                    update_nothing_to_do_log_line(&current, &published, dry_run)
-                );
+                stdout_line(&update_nothing_to_do_log_line(
+                    &current, &published, dry_run,
+                ))?;
             } else {
-                println!(
+                stdout_line(&format!(
                     "cargo-cleanme: already at the latest stable version ({current}; published is {published})"
-                );
+                ))?;
             }
             return Ok(0);
         }
         Err(cargo_cleanme::update::UpdateError::NewerThanPublished { current, published }) => {
             if format == OutputFormat::Json {
                 let document = update_nothing_to_do_json(&current, &published, dry_run);
-                println!("{document}");
+                stdout_line(&document.to_string())?;
             } else if format == OutputFormat::Log {
-                println!(
-                    "{}",
-                    update_nothing_to_do_log_line(&current, &published, dry_run)
-                );
+                stdout_line(&update_nothing_to_do_log_line(
+                    &current, &published, dry_run,
+                ))?;
             } else {
-                println!(
+                stdout_line(&format!(
                     "cargo-cleanme: this build ({current}) is newer than the published release ({published}); refusing to downgrade it"
-                );
+                ))?;
             }
             return Ok(0);
         }
@@ -197,33 +211,27 @@ fn run_update(dry_run: bool, format: OutputFormat) -> Result<i32, AppError> {
         // The stream, trailing newline included, comes from the library seam the
         // contract tests drive, so "one JSON document on stdout" is a property
         // this function holds rather than a convention it happens to follow.
-        print!(
-            "{}",
-            cargo_cleanme::output::update_json_stream(&plan, dry_run)
-        );
+        write_stdout(&cargo_cleanme::output::update_json_stream(&plan, dry_run))?;
     } else if format == OutputFormat::Log {
         // One bounded line, never the human paragraphs below: a scheduler
         // tailing this stream gets `key=value` for every `op` the log format
         // documents, not prose.
-        println!(
-            "{}",
-            cargo_cleanme::output::log::update(
-                &plan.from_version,
-                &plan.to_version,
-                &plan.target,
-                dry_run,
-            )
-        );
+        stdout_line(&cargo_cleanme::output::log::update(
+            &plan.from_version,
+            &plan.to_version,
+            &plan.target,
+            dry_run,
+        ))?;
     } else if dry_run {
-        println!(
+        stdout_line(&format!(
             "cargo-cleanme: {} -> {} available for {}",
             plan.from_version, plan.to_version, plan.target
-        );
-        println!("  release: {}", plan.tag);
-        println!("  asset:   {}", plan.asset);
-        println!("  install: not changed (--dry-run)");
+        ))?;
+        stdout_line(&format!("  release: {}", plan.tag))?;
+        stdout_line(&format!("  asset:   {}", plan.asset))?;
+        stdout_line("  install: not changed (--dry-run)")?;
     } else {
-        println!("cargo-cleanme: updated to {}", plan.to_version);
+        stdout_line(&format!("cargo-cleanme: updated to {}", plan.to_version))?;
     }
     Ok(0)
 }
@@ -250,17 +258,17 @@ fn run_config(
     match command {
         ConfigCommand::Path => {
             if log {
-                println!("{}", cargo_cleanme::output::log::config("path"));
+                stdout_line(&cargo_cleanme::output::log::config("path"))?;
             } else {
-                println!("{}", sanitize_path(path));
+                stdout_line(&sanitize_path(path))?;
             }
         }
         ConfigCommand::Show => {
             let shown = config::show(&config::load_or_create(path)?)?;
             if log {
-                println!("{}", cargo_cleanme::output::log::config("show"));
+                stdout_line(&cargo_cleanme::output::log::config("show"))?;
             } else {
-                println!("{shown}");
+                stdout_line(&shown)?;
             }
         }
         ConfigCommand::Edit => {
@@ -284,12 +292,12 @@ fn run_config(
                     // `key=value` is not machine-readable. The failure is
                     // reported the way every other failure is — a typed code
                     // and nothing else.
-                    eprintln!("{}", cargo_cleanme::output::log::fatal("config", "config"));
+                    stderr_line(&cargo_cleanme::output::log::fatal("config", "config"));
                 } else {
-                    eprintln!(
+                    stderr_line(&format!(
                         "cargo-cleanme: editor exited with {status}; config was not reverted: {}",
                         sanitize_path(path)
-                    );
+                    ));
                 }
                 // The exit contract is 0/1/2: an editor's arbitrary status
                 // is reported in prose above, never propagated as our code.
@@ -310,9 +318,9 @@ fn run_config(
                 ))
             })?;
             if log {
-                println!("{}", cargo_cleanme::output::log::config("edit"));
+                stdout_line(&cargo_cleanme::output::log::config("edit"))?;
             } else {
-                println!("edited {}", sanitize_path(path));
+                stdout_line(&format!("edited {}", sanitize_path(path)))?;
             }
         }
     }
@@ -481,8 +489,8 @@ fn run_cleanup(
         SelectionOutcome::Cancelled => {
             // A deliberate operator decision, not a failure and not a silent
             // no-op: say plainly that nothing ran.
-            eprintln!(
-                "cargo-cleanme: interactive selection cancelled; no cleanup commands were run"
+            stderr_line(
+                "cargo-cleanme: interactive selection cancelled; no cleanup commands were run",
             );
             return Ok(0);
         }
@@ -492,7 +500,7 @@ fn run_cleanup(
             // `-i` completes normally and exits 0, so the two spellings of
             // one scope must agree. The verdict is one line, on stdout,
             // because it is the run's result rather than a diagnostic.
-            println!("Nothing to clean.");
+            stdout_line("Nothing to clean.")?;
             return Ok(0);
         }
     };
@@ -592,7 +600,7 @@ fn emit_omitted_and_unproven_notes(resolved: &ResolvedCleanup, options: RunOptio
     // line, so paths never reach a retained history pane.
     if !resolved.omitted_diagnostics.is_empty() && options.format != OutputFormat::Log {
         for diagnostic in &resolved.omitted_diagnostics {
-            eprintln!("cargo-cleanme: {diagnostic}");
+            stderr_line(&format!("cargo-cleanme: {diagnostic}"));
         }
     }
     // The roots whose coverage could not be proven are disclosed, not
@@ -601,11 +609,11 @@ fn emit_omitted_and_unproven_notes(resolved: &ResolvedCleanup, options: RunOptio
     // no row, and its exclusion is still a fact the operator needs.
     if !resolved.unproven_roots.is_empty() && options.format != OutputFormat::Log {
         for unproven in &resolved.unproven_roots {
-            eprintln!(
+            stderr_line(&format!(
                 "cargo-cleanme: learned root {} was skipped: {}",
                 sanitize_path(&unproven.root),
                 unproven.detail
-            );
+            ));
         }
     }
 }
@@ -669,7 +677,7 @@ fn emit_blocked_or_empty(
         if resolved.needs_scan_nudge && options.format != OutputFormat::Human {
             // JSON/log keep a machine document on stdout; the nudge is human
             // guidance and belongs on stderr.
-            eprintln!("cargo-cleanme: {FULL_COLD_START_NOTE}");
+            stderr_line(&format!("cargo-cleanme: {FULL_COLD_START_NOTE}"));
         }
         emit_cleanup(&mut empty, resolved, &[], options, empty_note)?;
         return Ok(BlockedOrEmptyDecision::Exit(0));
@@ -690,14 +698,16 @@ fn emit_cleanup_result(
     {
         // Which state generation the cleanup used is debugging information, not
         // a result. It belongs to the verbose surface.
-        println!("state generation last_full_at={generation} (Unix seconds)");
+        stdout_line(&format!(
+            "state generation last_full_at={generation} (Unix seconds)"
+        ))?;
     }
     emit_cleanup(report, resolved, &resolved.roots, options, "")?;
     if options.stats {
         let elapsed = wall_start.elapsed();
         // Cleanup --stats must account for the final
         // ownership-universe proof work, not only the initial scan.
-        eprintln!(
+        stderr_line(&format!(
             "cleanup stats: mode={:?} {} {} {} {} verification={} elapsed={:.2}s",
             mode,
             report.counters.stats_line(),
@@ -712,7 +722,7 @@ fn emit_cleanup_result(
                 None => "skipped".to_string(),
             },
             elapsed.as_secs_f64(),
-        );
+        ));
     }
     // An unproven learned root means the requested boundary was not
     // fully cleaned, even when every root that *could* be proven was cleaned
@@ -1027,7 +1037,9 @@ fn resolve_full_from_learned(
     let Some((prior, _)) = cargo_cleanme::discovery_state::full_reconciliation_prior(&loaded)
     else {
         if let Some(message) = loaded.diagnostic() {
-            eprintln!("cargo-cleanme: {message}; Full cleanup has no learned roots to use");
+            stderr_line(&format!(
+                "cargo-cleanme: {message}; Full cleanup has no learned roots to use"
+            ));
         }
         return Ok(ResolvedCleanup {
             roots: Vec::new(),
@@ -1045,15 +1057,15 @@ fn resolve_full_from_learned(
     let mut notices = Vec::new();
     let gone = cargo_cleanme::discovery_state::absent_learned_roots(&prior);
     if !remember_only_existing_learned_roots(&prior, &mut notices) {
-        eprintln!(
-            "cargo-cleanme: discovery state was not saved; cleaning the in-memory learned roots only"
+        stderr_line(
+            "cargo-cleanme: discovery state was not saved; cleaning the in-memory learned roots only",
         );
     }
     if options.verbose {
         note_absent_learned_roots(&gone, &mut notices);
     }
     for notice in &notices {
-        eprintln!("cargo-cleanme: {notice}");
+        stderr_line(&format!("cargo-cleanme: {notice}"));
     }
     let state = cargo_cleanme::discovery_state::without_learned_roots(&prior, &gone);
     if state.learned_roots.is_empty() {
@@ -1192,7 +1204,9 @@ fn resolve_cleanup_roots(
                         cargo_cleanme::discovery_state::load_default(),
                     );
                     if let Some(warning) = warning {
-                        eprintln!("cargo-cleanme: {warning}; using seed/configured Routine roots");
+                        stderr_line(&format!(
+                            "cargo-cleanme: {warning}; using seed/configured Routine roots"
+                        ));
                     }
                     let generation = match cargo_cleanme::discovery_state::load_default() {
                         cargo_cleanme::discovery_state::StateLoad::Loaded(state) => {
@@ -1441,26 +1455,26 @@ fn emit_cleanup(
             resolved.state_generation,
         ))
         .map_err(|e| AppError::Config(format!("cannot serialize JSON report: {e}")))?;
-        println!("{document}");
+        stdout_line(&document)?;
     } else if options.format == OutputFormat::Log {
-        println!(
-            "{}",
-            cargo_cleanme::output::log::cleanup(report, resolved.scope_label)
-        );
+        stdout_line(&cargo_cleanme::output::log::cleanup(
+            report,
+            resolved.scope_label,
+        ))?;
     } else if !empty_note.is_empty() {
-        println!("{empty_note}");
+        stdout_line(empty_note)?;
     } else if report_has_nothing_to_report(report) {
         // A run that cleaned nothing, skipped nothing, proved no
         // unresolvable ownership and was not blocked has said everything
         // there is to say. The operator gets one plain line instead of a
         // scope census and a summary of zeroes.
-        println!("Nothing to clean.");
+        stdout_line("Nothing to clean.")?;
     } else {
         let human = human_options(options, human_cleanup_roots(resolved));
         if options.verbose {
             // The verbose surface is the debugging surface: it keeps the
             // preamble that names the roots the run walked.
-            println!(
+            stdout_line(&format!(
                 "combined roots {}\n{}",
                 roots
                     .iter()
@@ -1468,9 +1482,9 @@ fn emit_cleanup(
                     .collect::<Vec<_>>()
                     .join(", "),
                 report.render(&human)
-            );
+            ))?;
         } else {
-            println!("{}", report.render(&human));
+            stdout_line(&report.render(&human))?;
         }
     }
     Ok(())
@@ -1986,7 +2000,7 @@ fn run_scan(
     // Deferred state notices: same stderr lines as before, but emitted only
     // once the coordinated frame is down, so they cannot orphan bar rows.
     for notice in &pending_notices {
-        eprintln!("cargo-cleanme: {notice}");
+        stderr_line(&format!("cargo-cleanme: {notice}"));
     }
 
     // Total is an inventory estimate, never recovered bytes.
@@ -1994,31 +2008,30 @@ fn run_scan(
         // Suppressed: the report still existed and still drove every decision
         // below; only its rendering is withheld.
     } else if options.format == OutputFormat::Json {
-        println!(
-            "{}",
-            serde_json::to_string(&cargo_cleanme::output::scan(
-                &report,
-                scope_label(&policy.scope),
-            ))
-            .map_err(|e| AppError::Config(format!("cannot serialize JSON report: {e}")))?
-        );
+        let document = serde_json::to_string(&cargo_cleanme::output::scan(
+            &report,
+            scope_label(&policy.scope),
+        ))
+        .map_err(|e| AppError::Config(format!("cannot serialize JSON report: {e}")))?;
+        stdout_line(&document)?;
     } else if options.format == OutputFormat::Log {
-        println!(
-            "{}",
-            cargo_cleanme::output::log::scan(&report, scope_label(&policy.scope), full_incomplete)
-        );
+        stdout_line(&cargo_cleanme::output::log::scan(
+            &report,
+            scope_label(&policy.scope),
+            full_incomplete,
+        ))?;
     } else {
         let human = human_options(options, human_scan_roots(&policy.scope));
-        println!("{}", cargo_cleanme::report::render(&mut report, &human));
+        stdout_line(&cargo_cleanme::report::render(&mut report, &human))?;
     }
     // Normal diagnostic fan-out is human-readable detail on stderr. Log mode
     // carries `diagnostics=N` in its one line instead, so a retained history
     // tail is not ten paragraphs long.
     if !report.diagnostics.is_empty() && options.format != OutputFormat::Log {
-        eprintln!(
+        stderr_line(&format!(
             "{} filesystem diagnostics; rerun with a bounded root if needed",
             report.diagnostics.len()
-        );
+        ));
         // The detail behind the count is debugging information: it belongs to
         // the verbose surface, not to every run. The count itself
         // stays on the default surface — one line, always.
@@ -2060,17 +2073,19 @@ fn run_scan(
             }
             for (cause, (count, paths)) in cargo_groups.iter().take(8) {
                 if let Some((stage, reason)) = cause.split_once(": ") {
-                    eprintln!("  {count} Cargo {stage} failure(s): {reason}");
+                    stderr_line(&format!("  {count} Cargo {stage} failure(s): {reason}"));
                 } else {
-                    eprintln!("  {count} Cargo resolution failure(s): {cause}");
+                    stderr_line(&format!("  {count} Cargo resolution failure(s): {cause}"));
                 }
                 if !paths.is_empty() {
-                    eprintln!("    examples: {}", paths.join(", "));
+                    stderr_line(&format!("    examples: {}", paths.join(", ")));
                 }
             }
             let hidden_cargo_groups = cargo_groups.len().saturating_sub(8);
             if hidden_cargo_groups > 0 {
-                eprintln!("  … {hidden_cargo_groups} additional Cargo failure cause(s)");
+                stderr_line(&format!(
+                    "  … {hidden_cargo_groups} additional Cargo failure cause(s)"
+                ));
             }
             // Preserve other diagnostic detail, capped independently of Cargo's
             // repetition so the normal stderr path remains bounded.
@@ -2080,7 +2095,7 @@ fn run_scan(
                 // escape byte into the operator's terminal. The message keeps
                 // its full length — truncating prose mid-sentence would hide
                 // the reason — while the path field stays bounded.
-                eprintln!(
+                stderr_line(&format!(
                     "  {}: {}{}",
                     diagnostic.severity.as_str(),
                     cargo_cleanme::report::escape_path_text(&diagnostic.message),
@@ -2089,13 +2104,13 @@ fn run_scan(
                         .as_ref()
                         .map(|p| format!(" ({})", sanitize_path(p)))
                         .unwrap_or_default()
-                );
+                ));
             }
             if other_diagnostics.len() > 10 {
-                eprintln!(
+                stderr_line(&format!(
                     "  … {} more non-Cargo diagnostic(s)",
                     other_diagnostics.len() - 10
-                );
+                ));
             }
         }
     }
@@ -2104,12 +2119,12 @@ fn run_scan(
     // `--no-progress --stats` is the canonical benchmark/debug combination.
     if options.stats {
         let elapsed = wall_start.elapsed();
-        eprintln!(
+        stderr_line(&format!(
             "scan stats: {} {} elapsed={:.2}s",
             report.counters.stats_line(),
             report.counters.timings_line(),
             elapsed.as_secs_f64(),
-        );
+        ));
         if !discovered.top_level_entries.is_empty() {
             let attribution = discovered
                 .top_level_entries
@@ -2117,7 +2132,7 @@ fn run_scan(
                 .map(|(path, count)| format!("{:?}={count}", path))
                 .collect::<Vec<_>>()
                 .join(" ");
-            eprintln!("scan top-level entries: {attribution}");
+            stderr_line(&format!("scan top-level entries: {attribution}"));
         }
     }
     // Exit 1 means "the requested scan did not fully complete": either a Full
@@ -2634,6 +2649,30 @@ mod tests {
         assert!(
             !report_has_nothing_to_report(&blocked),
             "a blocked scope is not the empty case"
+        );
+    }
+
+    #[test]
+    fn fatal_human_message_keeps_multiline_and_hostile_text_on_one_line() {
+        let error = AppError::Config("bad\n[scan]\nroot = \"/tmp/\u{202e}evil\"".to_string());
+        let message = fatal_human_message(&error);
+        assert!(message.starts_with("cargo-cleanme: "));
+        assert!(
+            !message.contains('\n'),
+            "the fatal line must stay one line: {message:?}"
+        );
+        assert!(
+            message.contains("\\u{a}"),
+            "newlines are escaped, not dropped: {message:?}"
+        );
+        assert!(
+            !message.contains('\u{202e}'),
+            "bidi controls are escaped: {message:?}"
+        );
+        assert_eq!(
+            message.lines().count(),
+            1,
+            "the fatal line is single-line: {message:?}"
         );
     }
 }

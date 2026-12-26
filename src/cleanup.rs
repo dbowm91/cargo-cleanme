@@ -4708,6 +4708,8 @@ fn revalidate_output_measurement(
     unit: &workspace::CleanupUnit,
     cutoff: SystemTime,
     mut newest_activity: Option<SystemTime>,
+    shared_target: &Path,
+    shared_build: Option<&Path>,
     counters: &mut ScanCounters,
 ) -> Result<(Vec<PathBuf>, u64, Option<SystemTime>), ProofFailure> {
     let sizing_start = std::time::Instant::now();
@@ -4720,9 +4722,18 @@ fn revalidate_output_measurement(
     // `CARGO_TARGET_DIR` and the flag is omitted. When nothing remains, the
     // unit skips for the same reason a single-root proof used to: activity
     // first, then an invalid marker.
+    //
+    // The workspace target and a distinct build directory are different: one
+    // `cargo clean` invocation removes both (the frozen environment pins both
+    // variables), so excluding either one while the other survives would still
+    // delete the excluded directory. Any refusal of a shared root therefore
+    // fails the whole unit with that specific failure, preferring activity.
     let mut cleanable: Vec<PathBuf> = Vec::new();
     let mut saw_active: Option<ProofFailure> = None;
     let mut saw_marker: Option<ProofFailure> = None;
+    let mut shared_active: Option<ProofFailure> = None;
+    let mut shared_marker: Option<ProofFailure> = None;
+    let is_shared = |path: &Path| path == shared_target || shared_build == Some(path);
     for covering in &unit.covering {
         let stats = traverse::measure_single_target(covering);
         if stats.uncertain {
@@ -4757,9 +4768,18 @@ fn revalidate_output_measurement(
                     "workspace changed before cleanup; skipped: output became active",
                 ));
             }
+            if is_shared(covering) && shared_active.is_none() {
+                shared_active = Some(ProofFailure::new(
+                    CleanupReasonCode::SkippedActive,
+                    "workspace changed before cleanup; skipped: output became active",
+                ));
+            }
             continue;
         }
         if let Err(failure) = require_cargo_markers(std::slice::from_ref(covering)) {
+            if is_shared(covering) && shared_marker.is_none() {
+                shared_marker = Some(failure.clone());
+            }
             if saw_marker.is_none() {
                 saw_marker = Some(failure);
             }
@@ -4770,6 +4790,9 @@ fn revalidate_output_measurement(
         if let Some(t) = stats.newest {
             newest_activity = Some(newest_activity.map_or(t, |old| old.max(t)));
         }
+    }
+    if let Some(failure) = shared_active.or(shared_marker) {
+        return Err(failure);
     }
     if cleanable.is_empty() && !unit.covering.is_empty() {
         return Err(saw_active.or(saw_marker).unwrap_or_else(|| {
@@ -5014,9 +5037,9 @@ fn final_cleanup_proof_roots(
     counters.proof_source_activity_nanos = counters
         .proof_source_activity_nanos
         .saturating_add(crate::domain::elapsed_nanos(activity_start.elapsed()));
-    let (cleanable, fresh_bytes, newest_activity) =
-        revalidate_output_measurement(unit, cutoff, newest_activity, counters)?;
-    // 13. Frozen-environment capability validation from the fresh OutputSet.
+    // 12. Fresh output measurement. The shared target/build roots must be
+    // computed first so a per-root exclusion of either fails the whole unit:
+    // one invocation removes both directories.
     let target = fresh_ws
         .output
         .target
@@ -5035,6 +5058,15 @@ fn final_cleanup_proof_roots(
     } else {
         build
     };
+    let (cleanable, fresh_bytes, newest_activity) = revalidate_output_measurement(
+        unit,
+        cutoff,
+        newest_activity,
+        &target,
+        build.as_deref(),
+        counters,
+    )?;
+    // 13. Frozen-environment capability validation from the fresh OutputSet.
     let provisional = ExecutionProof {
         workspace_roots: vec![unit.root.clone()],
         workspace_root: fresh_ws.root.clone(),
@@ -10154,6 +10186,7 @@ mod tests {
     struct RaceRunner {
         base_root: PathBuf,
         base_target: PathBuf,
+        base_build: Option<PathBuf>,
         calls: std::sync::atomic::AtomicU64,
         clean_calls: std::sync::atomic::AtomicU64,
         mutate: Box<dyn Fn() + Send + Sync>,
@@ -10166,6 +10199,25 @@ mod tests {
             Self {
                 base_root: root.to_path_buf(),
                 base_target: target.to_path_buf(),
+                base_build: None,
+                calls: std::sync::atomic::AtomicU64::new(0),
+                clean_calls: std::sync::atomic::AtomicU64::new(0),
+                mutate: Box::new(mutate),
+                second_target: None,
+                second_build: None,
+            }
+        }
+
+        fn with_build(
+            root: &Path,
+            target: &Path,
+            build: &Path,
+            mutate: impl Fn() + Send + Sync + 'static,
+        ) -> Self {
+            Self {
+                base_root: root.to_path_buf(),
+                base_target: target.to_path_buf(),
+                base_build: Some(build.to_path_buf()),
                 calls: std::sync::atomic::AtomicU64::new(0),
                 clean_calls: std::sync::atomic::AtomicU64::new(0),
                 mutate: Box::new(mutate),
@@ -10178,6 +10230,7 @@ mod tests {
             Self {
                 base_root: root.to_path_buf(),
                 base_target: target.to_path_buf(),
+                base_build: None,
                 calls: std::sync::atomic::AtomicU64::new(0),
                 clean_calls: std::sync::atomic::AtomicU64::new(0),
                 mutate: Box::new(|| {}),
@@ -10229,6 +10282,9 @@ mod tests {
                     "workspace_root": self.base_root,
                     "target_directory": self.base_target,
                 });
+                if let Some(b) = &self.base_build {
+                    json["build_directory"] = serde_json::json!(b);
+                }
                 if let Some(b) = &self.second_build
                     && n >= 1
                 {
@@ -10504,6 +10560,65 @@ mod tests {
         // distinct build → Err, never clean) without touching global env.
         // Global `CARGO_BUILD_BUILD_DIR` is never set in tests because it
         // races with parallel real-Cargo tests.
+    }
+
+    #[test]
+    fn race_active_build_or_target_fails_the_whole_shared_invocation() {
+        // The workspace target and a distinct build directory are removed by
+        // one `cargo clean` invocation with both variables pinned. Excluding
+        // either root must therefore skip the whole unit — not clean the other
+        // and take the excluded directory with it.
+        for active in ["target", "build"] {
+            for mode in [
+                CleanMode::CargoPreview,
+                CleanMode::Simulate,
+                CleanMode::Execute,
+            ] {
+                let (_d, root, target, build) = sibling_ws_fixture("race-shared-active");
+                let touched = if active == "target" {
+                    target.join("artifact.bin")
+                } else {
+                    build.join("artifact.bin")
+                };
+                let runner = RaceRunner::with_build(&root, &target, &build, move || {
+                    touch_future(&touched);
+                });
+                let report = clean_with(&root, 0, &[], mode, &runner, &NoopObserver).unwrap();
+                assert_eq!(
+                    report.results.len(),
+                    1,
+                    "{active} {mode:?}: {:?}",
+                    report.results
+                );
+                assert_eq!(
+                    report.results[0].outcome,
+                    CleanOutcome::Skipped,
+                    "{active} {mode:?}: {}",
+                    report.results[0].detail
+                );
+                assert_eq!(
+                    report.results[0].reason_code,
+                    CleanupReasonCode::SkippedActive,
+                    "{active} {mode:?}: {}",
+                    report.results[0].detail
+                );
+                assert_eq!(
+                    runner
+                        .clean_calls
+                        .load(std::sync::atomic::Ordering::Relaxed),
+                    0,
+                    "{active} {mode:?}: no cargo clean may run"
+                );
+                assert!(
+                    target.join("artifact.bin").exists(),
+                    "{active} {mode:?}: the target must survive"
+                );
+                assert!(
+                    build.join("artifact.bin").exists(),
+                    "{active} {mode:?}: the excluded build must survive"
+                );
+            }
+        }
     }
 
     #[test]

@@ -321,6 +321,96 @@ mod path_tests {
     }
 }
 
+/// Write `text` to stdout without panicking when the consumer stops reading.
+///
+/// A closed pipe is the normal end of a pipeline such as `... | head`: it is a
+/// quiet success so the run's own exit code (0 or 1) still reports its result.
+/// Any other stdout I/O failure is fatal and maps to exit 2 through
+/// `AppError::Io`.
+pub fn write_stdout(text: &str) -> Result<(), crate::error::AppError> {
+    let mut stdout = std::io::stdout().lock();
+    write_stdout_stream(&mut stdout, text)
+}
+
+/// Write `text` followed by one newline to stdout.
+pub fn stdout_line(text: &str) -> Result<(), crate::error::AppError> {
+    let mut line = String::with_capacity(text.len() + 1);
+    line.push_str(text);
+    line.push('\n');
+    write_stdout(&line)
+}
+
+fn write_stdout_stream(
+    writer: &mut impl std::io::Write,
+    text: &str,
+) -> Result<(), crate::error::AppError> {
+    match writer
+        .write_all(text.as_bytes())
+        .and_then(|()| writer.flush())
+    {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        Err(error) => Err(crate::error::AppError::Io(error)),
+    }
+}
+
+/// Write one diagnostic line to stderr, best-effort.
+///
+/// Stderr is a diagnostic channel: a failed or closed stderr write must never
+/// panic or replace the run's own exit code.
+pub fn stderr_line(text: &str) {
+    let mut stderr = std::io::stderr().lock();
+    let _ = write_stderr_line(&mut stderr, text);
+}
+
+fn write_stderr_line(writer: &mut impl std::io::Write, text: &str) -> std::io::Result<()> {
+    writer
+        .write_all(text.as_bytes())
+        .and_then(|()| writer.write_all(b"\n"))
+        .and_then(|()| writer.flush())
+}
+
+#[cfg(test)]
+mod writer_tests {
+    use super::{write_stderr_line, write_stdout_stream};
+    use crate::error::AppError;
+    use std::io::{self, Write};
+
+    struct FailingFlush(io::ErrorKind);
+
+    impl Write for FailingFlush {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::Error::new(self.0, "synthetic flush failure"))
+        }
+    }
+
+    #[test]
+    fn a_broken_stdout_pipe_is_quiet_success() {
+        assert!(
+            write_stdout_stream(&mut FailingFlush(io::ErrorKind::BrokenPipe), "x").is_ok(),
+            "a consumer closing its pipe is not a failed run"
+        );
+    }
+
+    #[test]
+    fn other_stdout_io_errors_are_fatal() {
+        let error = write_stdout_stream(&mut FailingFlush(io::ErrorKind::Other), "x")
+            .expect_err("a real stdout failure must not be swallowed");
+        assert!(matches!(error, AppError::Io(ref io) if io.kind() == io::ErrorKind::Other));
+    }
+
+    #[test]
+    fn stderr_line_is_one_line_and_reports_write_failures() {
+        let mut good = Vec::new();
+        write_stderr_line(&mut good, "diagnostic").unwrap();
+        assert_eq!(good, b"diagnostic\n");
+        assert!(write_stderr_line(&mut FailingFlush(io::ErrorKind::BrokenPipe), "x").is_err());
+    }
+}
+
 /// Bounded single-line summaries for unattended schedulers.
 ///
 /// Not a third machine contract: JSON remains the complete, versioned
@@ -510,7 +600,7 @@ pub mod log {
         // head (a `pub` caller passing an unbounded `scope`) is truncated
         // rather than emitted unbounded into a retained history tail.
         if out.len() > MAX_BYTES {
-            out.truncate(MAX_BYTES);
+            truncate_on_char_boundary(&mut out, MAX_BYTES);
             return out;
         }
         for (key, value) in optional {
@@ -522,10 +612,19 @@ pub mod log {
             push(&mut out, key, value);
         }
         if out.len() > MAX_BYTES {
-            out.truncate(MAX_BYTES);
+            truncate_on_char_boundary(&mut out, MAX_BYTES);
         }
         debug_assert!(out.len() <= MAX_BYTES, "log line exceeded its bound");
         out
+    }
+
+    /// Truncate to at most `max` bytes on a UTF-8 character boundary.
+    fn truncate_on_char_boundary(out: &mut String, max: usize) {
+        let mut index = max.min(out.len());
+        while index > 0 && !out.is_char_boundary(index) {
+            index -= 1;
+        }
+        out.truncate(index);
     }
 
     #[cfg(test)]
@@ -921,6 +1020,27 @@ pub mod log {
                 &[("cleaned", u64::MAX.to_string())],
             );
             assert_ascii_and_bounded(&line);
+        }
+
+        #[test]
+        fn multibyte_structural_head_truncates_on_a_char_boundary() {
+            let scope = "\u{00e9}".repeat(300);
+            let line = super::line(
+                &[
+                    ("op", "scan".to_owned()),
+                    ("status", "ok".to_owned()),
+                    ("scope", scope),
+                ],
+                &[],
+            );
+            assert!(line.is_char_boundary(line.len()));
+            assert!(line.len() <= MAX_BYTES, "{} bytes", line.len());
+            assert!(
+                line.len() >= MAX_BYTES - 4,
+                "must fill the bound: {}",
+                line.len()
+            );
+            assert!(std::str::from_utf8(line.as_bytes()).is_ok());
         }
 
         #[test]

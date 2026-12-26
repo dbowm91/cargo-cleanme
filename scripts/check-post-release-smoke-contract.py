@@ -287,12 +287,47 @@ def check(release: str, smoke: str) -> list[str]:
     return problems
 
 
+def check_rehearsal(rehearsal: str) -> list[str]:
+    """The rehearsal's residue checks must fail closed when find cannot run.
+
+    A find failure redirected through "|| true" yields empty output, which
+    the require asserts as "no residue". Both residue probes must capture the
+    failure explicitly and fail with a named message.
+    """
+    problems: list[str] = []
+    for line_number, line in enumerate(rehearsal.splitlines(), 1):
+        if line.lstrip().startswith("#"):
+            continue
+        if "find " in line and "|| true" in line:
+            problems.append(
+                f"post-release-smoke.sh line {line_number} hides a find failure with || true"
+            )
+    if "if ! unexpected=$(find" not in rehearsal or "if ! staging_residue=$(find" not in rehearsal:
+        problems.append(
+            "post-release-smoke.sh does not capture both residue find failures explicitly"
+        )
+    for marker in (
+        "could not inspect $SELF_DIR for residue",
+        "could not inspect $WORK/tmp for updater staging residue",
+    ):
+        if marker not in rehearsal:
+            problems.append(
+                "post-release-smoke.sh does not fail explicitly when the residue "
+                f"check cannot run ({marker})"
+            )
+    return problems
+
+
 def self_test() -> int:
     """Prove the check rejects a drifted matrix rather than trusting the tree."""
     release = RELEASE_WORKFLOW.read_text(encoding="utf-8") if RELEASE_WORKFLOW.is_file() else ""
     smoke = SMOKE_WORKFLOW.read_text(encoding="utf-8") if SMOKE_WORKFLOW.is_file() else ""
-    if not release or not smoke:
-        print("check-post-release-smoke-contract: self test needs both workflows", file=sys.stderr)
+    rehearsal = REHEARSAL.read_text(encoding="utf-8") if REHEARSAL.is_file() else ""
+    if not release or not smoke or not rehearsal:
+        print(
+            "check-post-release-smoke-contract: self test needs both workflows and the rehearsal",
+            file=sys.stderr,
+        )
         return 1
 
     failures: list[str] = []
@@ -320,6 +355,23 @@ def self_test() -> int:
         )
 
     expect("the real pair is accepted", check(release, smoke), False)
+    expect("the real rehearsal is accepted", check_rehearsal(rehearsal), False)
+    expect(
+        "a residue check that hides find failure is rejected",
+        check_rehearsal(rehearsal + "\nprobe=$(find /tmp -name x 2>/dev/null || true)\n"),
+        True,
+    )
+    expect(
+        "a residue check without an explicit find-failure message is rejected",
+        check_rehearsal(
+            rehearsal.replace(
+                'fail "could not inspect $SELF_DIR for residue (find failed)"',
+                'fail "residue check failed"',
+                1,
+            )
+        ),
+        True,
+    )
     expect(
         "a dropped target is rejected",
         check(release, drop_first_target(smoke)),
@@ -503,7 +555,7 @@ def main() -> int:
     problems = check(
         RELEASE_WORKFLOW.read_text(encoding="utf-8"),
         SMOKE_WORKFLOW.read_text(encoding="utf-8"),
-    )
+    ) + check_rehearsal(REHEARSAL.read_text(encoding="utf-8"))
     if problems:
         print("check-post-release-smoke-contract: FAILED", file=sys.stderr)
         for problem in problems:

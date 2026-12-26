@@ -7,7 +7,7 @@ the one architecture deep dive your change touches.
 
 A single Rust crate that finds Cargo build output and cleans it **through
 Cargo**, never by deleting directories. One binary over one library of 16
-modules, 18 source files, 46,012 lines in `src/`. No async runtime of its own.
+modules, 18 source files, 47,124 lines in `src/`. No async runtime of its own.
 `cargo metadata` is the only binary dependency that matters for safety.
 
 The working tree is **0.2.18**, and `v0.2.18` is tagged and published; the work
@@ -258,17 +258,18 @@ source of truth for module line counts and the inline-test total; verify each
 against `src/`, fix the overview first, then align the deep dives.
 
 The same rule applies to **per-platform test counts**, which have disagreed
-across three documents: they are 645 declared, 643 on Linux, 589 on Windows,
-639 on macOS. Those three figures count `src/` — the **lib target and the bin
-target together** — while a CI lane prints one number per target, so the Linux
-lane's library line reads 631 and the Windows lane's 578. Derive them with a
+across three documents: they are 665 declared, 663 on Linux x86_64, 662 on the
+aarch64 Linux host, 607 on Windows, and 659 on macOS x86_64. Those figures count
+`src/` — the **lib target and the bin target together** — while a CI lane prints
+one number per target, so the Linux x86_64 lane's library line reads 650 and the
+Windows lane's 595. Derive them with a
 brace-tracking parser that evaluates each
 test's *effective* gate set against `rustc --print cfg --target <triple>`, and
 cross-check against `cargo test --lib --bins -- --list`. **Count the tests a gate
 excludes, not the gates.** A naive "the `#[cfg(unix)]` immediately above a
-`#[test]`" grep finds 39 of the **51** tests a `#[cfg(unix)]` gate actually
-excludes, because Rust allows `#[test]` to precede the gate — twelve of the
-51 have it that way. The remaining gates in test scope sit on helpers and on
+`#[test]`" grep finds 39 of the **53** tests a `#[cfg(unix)]` gate actually
+excludes, because Rust allows `#[test]` to precede the gate — fourteen of the
+53 have it that way. The remaining gates in test scope sit on helpers and on
 blocks *inside* a test function, which exclude no test at all: a block inside
 a test is removed on Windows, and the test still compiles and still runs. A
 derivation that subtracts gate counts instead of test counts lands 16 high on
@@ -287,13 +288,13 @@ carrying it: run `48172184015` reported 564 library and 11 binary tests, the
 575 this section then claimed.
 
 That evidence describes the **2026-12-08** tree and has **not** been re-run
-since. The current tree derives 578 library and 11 binary tests on Windows —
-589 in total, with the same 56 gates — so the Windows figure is now *derived*
-rather than executed; the cross-compile has to be repeated before that number
-is executed again. The macOS figure was re-checked by execution on 2026-12-09:
-the host's own `cargo test --lib --bins -- --list` carried the derived 636
-names; this tree adds three ungated tests to that set and derives 639, which
-has not been re-run.
+since. The current tree derives **595** library and **12** binary tests on
+Windows — **607** in total, with **58** excluded tests — so the Windows figure
+is now *derived* rather than executed; the cross-compile has to be repeated
+before that number is executed again. The macOS figure was re-checked by
+execution on 2026-12-09: the host's own `cargo test --lib --bins -- --list`
+carried the derived 636 names; this tree derives 646 library and 13 binary
+names (659), which has not been re-run.
 
 ## 7. Planning and decision records
 
@@ -409,7 +410,7 @@ closure records.
 | Path | Contents |
 |---|---|
 | `src/` | the crate — 18 files; `main.rs` is the binary, `lib.rs` declares the 16 library modules |
-| `tests/` | `cli_contract.rs` (81 tests), `end_to_end.rs` (4), `git_worktrees.rs` (1), `common/` |
+| `tests/` | `cli_contract.rs` (87 tests), `end_to_end.rs` (4), `git_worktrees.rs` (1), `common/` |
 | `architecture/` | `overview.md` + 16 deep dives |
 | `docs/` | `USAGE.md`, `AUTOMATION.md`, `INSTALLING.md`, `RELEASING.md`, `TROUBLESHOOTING.md`, `UPDATE.md` |
 | `plans/` | decision records — see §7 |

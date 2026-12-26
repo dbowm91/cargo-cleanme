@@ -280,7 +280,13 @@ try {
             Stop-Install "Cargo reported success but $source was not produced"
         }
         $identity = Get-CandidateVersion -Path $source
-        if (-not $identity -or -not $identity.Release) {
+        if (-not $identity) {
+            Stop-Install 'the Cargo-built candidate reported an unusable version'
+        }
+        if ($identity.Product -ne $Product) {
+            Stop-Install "the Cargo-built candidate reports product $($identity.Product), expected $Product"
+        }
+        if (-not $identity.Release) {
             Stop-Install 'the Cargo-built candidate reported an unusable version'
         }
         if ($Version -and $identity.Version -ne $Version) {
@@ -296,14 +302,35 @@ try {
         Stop-Install "install directory could not be created: $Directory"
     }
 
-    # Copy, verify the placed bytes, then report. A partial write cannot
-    # masquerade as a successful install.
-    Copy-Item -LiteralPath $source -Destination $destination -Force
-    $placed = Get-Sha256 -Path $destination
-    $sourceHash = Get-Sha256 -Path $source
-    if ($placed -ne $sourceHash) {
-        Remove-Item -LiteralPath $destination -Force -ErrorAction SilentlyContinue
-        Stop-Install 'installed bytes do not match the verified candidate'
+    # Stage a copy beside the destination so the final move is a same-volume
+    # rename. Digest verification happens while an existing destination is
+    # still untouched, and the staging file is removed on every path.
+    $stagePath = Join-Path $Directory ("." + $binaryName + "." + [System.Guid]::NewGuid().ToString('N') + ".tmp")
+    $stageFailure = $null
+    try {
+        Copy-Item -LiteralPath $source -Destination $stagePath -Force
+        $sourceHash = Get-Sha256 -Path $source
+        $stagedHash = Get-Sha256 -Path $stagePath
+        if ($stagedHash -ne $sourceHash) {
+            throw 'staged bytes do not match the verified candidate'
+        }
+        if (Test-Path -LiteralPath $destination) {
+            [System.IO.File]::Replace($stagePath, $destination, $null)
+        }
+        else {
+            [System.IO.File]::Move($stagePath, $destination)
+        }
+    }
+    catch {
+        $stageFailure = $_.Exception.Message
+    }
+    finally {
+        if (Test-Path -LiteralPath $stagePath) {
+            Remove-Item -LiteralPath $stagePath -Force -ErrorAction SilentlyContinue
+        }
+    }
+    if ($stageFailure) {
+        Stop-Install $stageFailure
     }
 
     Write-Host ''

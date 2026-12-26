@@ -37,9 +37,9 @@ The listing itself is read-only by contract: it spawns `cargo metadata` and
 never `cargo clean` (`src/cleanup.rs:3414-3423`).
 
 Quitting is a decision, not a failure. A cancelled session prints one line on
-stderr and exits 0 (`src/main.rs:467-470`). An empty candidate set is not a
+stderr and exits 0 (`src/main.rs:475-478`). An empty candidate set is not a
 decision at all: it prints `Nothing to clean.` on stdout and exits 0
-(`src/main.rs:467-475`).
+(`src/main.rs:475-483`).
 
 ## 2. The shape: one pure machine, one thin terminal
 
@@ -52,8 +52,10 @@ Two vocabularies sit on top of it. `Mode` (`src/interactive.rs:28-31`) is
 `Normal` or `Insert`, labelled `NOR` and `INS` in the status line. `Key`
 (`src/interactive.rs:50-69`) is the normalization point: the state machine
 consumes it rather than `crossterm::event::KeyEvent`, and `normalize`
-(`src/interactive.rs:1513-1536`) maps onto it as a *total* function: a key with
-no binding becomes `Key::Ignored`, never an error. An unknown escape sequence
+(`src/interactive.rs:1520-1548`) maps onto it as a *total* function: a key with
+no binding becomes `Key::Ignored`, never an error. A Windows terminal's
+`KeyEventKind::Release` is ignored before any matching (`src/interactive.rs:1522-1527`)
+so a physical key produces one press, not two. An unknown escape sequence
 is a normal terminal event, not a failure. `Ctrl-C` is recognised before any
 other examination, so it quits from either mode; every other control
 combination is `Ignored` (`src/interactive.rs:68-74`).
@@ -73,13 +75,16 @@ session that exits without restoring the terminal.
 `Session` owns the geometry as well as the state, and clamps it: width is never
 below `MIN_WIDTH` (40) and height never below the five chrome lines plus one
 candidate row (`src/interactive.rs:125-174`, `src/interactive.rs:255-266`). The
-driver re-measures before every frame (`src/interactive.rs:1018`), so a resize
-mid-session re-lays-out instead of painting over itself, and the non-key
-events crossterm delivers (resize, focus, mouse, paste) need no handling of
-their own — they normalize to `Key::Ignored`, and the next frame is already
-measured again (`src/interactive.rs:1498-1505`).
+driver re-measures before every frame (`src/interactive.rs:1399-1406`); if the
+measured geometry falls below the frame floor (`MIN_FRAME_WIDTH` or a zero
+height), `paint_frames` returns `SessionResult::Cancelled` before painting, so a
+mid-session shrink cannot wrap rows or paint past the edge. Otherwise a resize
+re-lays-out instead of painting over itself, and the non-key events crossterm
+delivers (resize, focus, mouse, paste) need no handling of their own — they
+normalize to `Key::Ignored`, and the next frame is already measured again
+(`src/interactive.rs:1504-1511`).
 
-`render_to_string` (`src/interactive.rs:1568-1579`) flattens a frame for tests
+`render_to_string` (`src/interactive.rs:1580-1591`) flattens a frame for tests
 and diagnostics; the driver uses `Session::frame` line by line.
 
 ## 3. Why the listing is not a second proof
@@ -97,8 +102,8 @@ exists for no other reason: it is what makes "the list is the engine's unit set"
 a structural property rather than a promise.
 
 The contract test `the_candidate_listing_is_the_engines_own_unit_set`
-(`src/cleanup.rs:6266`) pins it, over a fixture with deliberately mixed
-ownership (`src/cleanup.rs:6214-6263`): `alpha` and `beta` own private targets
+(`src/cleanup.rs:6298`) pins it, over a fixture with deliberately mixed
+ownership (`src/cleanup.rs:6246-6295`): `alpha` and `beta` own private targets
 while `gamma` redirects its output into `alpha`'s, so the comparison is between
 two units the engine would clean and one it would only inventory. Against a
 single-workspace fixture a listing that quietly filtered candidates would still
@@ -114,51 +119,51 @@ depends on — what the operator sees is what the engine treats as candidates.
 ## 4. The safety boundary
 
 The listing resolves candidates with the invocation's resolved selection
-(`src/main.rs:775-798`): maintenance scopes offer only anchor-matching units,
+(`src/main.rs:785-808`): maintenance scopes offer only anchor-matching units,
 so `-i` is bounded by the working directory it runs in; `cargo cleanme ROOT` and
 `cargo cleanme --full` resolve to `CleanupSelection::All` and stay unfiltered
 because their roots already bound them. The proof universe stays wide in every
 case — `resolved.roots` still carry the full Routine set — so shared output
-stays `Shared` (`src/main.rs:785-790`). What the operator *gets* is always narrower
+stays `Shared` (`src/main.rs:795-800`). What the operator *gets* is always narrower
 than what they *saw* — `Roots` can only remove, and for maintenance it can only
 remove within the anchor.
 
 **M018's coverage exclusion applies to the interactive path too.** The anchor
 is built with `.excluding(resolved.unproven_roots.clone())`
-(`src/main.rs:775-778`), so a workspace under a learned root whose coverage
+(`src/main.rs:785-788`), so a workspace under a learned root whose coverage
 could not be proven is not offered — and the non-interactive path gets the same
-narrowing (`src/main.rs:775-781`). The exclusion is applied to the *declared
+narrowing (`src/main.rs:785-791`). The exclusion is applied to the *declared
 selection*, after ownership classification, so it can only ever remove
 candidates: a shared output between a proven root and an unproven one stays
 `Shared`. An idle shared artifact directory is still cleanable.
 
 Two refusals happen before any Cargo process is spawned, in this order:
 
-1. **Machine output formats** (`src/main.rs:404-410`). JSON and log are
+1. **Machine output formats** (`src/main.rs:412-418`). JSON and log are
    automation contracts. Carrying a terminal session in either would require
    inventing a document shape for "the operator stopped here", which is a new
    schema nobody asked for. This is checked first because it is a static property
    of the invocation — knowable without touching a stream, the same call clap
    makes by rejecting conflicting argv before anything runs.
-2. **Terminal presence** (`src/main.rs:416-425`). Checked before the listing
+2. **Terminal presence** (`src/main.rs:424-433`). Checked before the listing
    rather than after, because the listing is a full read-only resolution that
    spawns `cargo metadata` across every resolved root. Spending the operator's
    time and spawning processes for a run that was never going to happen would be
    a bad trade for a better error message.
 
 The same terminal precondition is enforced twice: once by the orchestrator
-(`src/main.rs:416-425`) and once inside the module's own entry point
-(`src/interactive.rs:1552-1555`), so the module cannot be driven headless by a
+(`src/main.rs:424-433`) and once inside the module's own entry point
+(`src/interactive.rs:1564-1567`), so the module cannot be driven headless by a
 caller that forgets to check.
 
 Inside the module the order is the other way round, and deliberately so. An
 empty candidate list is settled *before* the terminal precondition
-(`src/interactive.rs:1549-1551`): there is no session to drive, so there is
+(`src/interactive.rs:1561-1563`): there is no session to drive, so there is
 nothing a terminal could be needed for, and the result is a plain negative
 result rather than a refusal. That ordering is also what makes the case
 testable without a pty — a precondition that can only be satisfied by a real
 terminal cannot be exercised by a test process. The orchestrator's own check
-still comes first (`src/main.rs:416-425`), so a redirected `-i` still refuses
+still comes first (`src/main.rs:424-433`), so a redirected `-i` still refuses
 before the expensive listing; what the module's ordering buys is the verdict,
 not the ordering of the run.
 
@@ -167,7 +172,7 @@ This is the ADR 007 rule, and it is the one place where the interactive path
 changed after M014 shipped. The listing applies the identical boundary gates as
 the engine (`src/cleanup.rs:2198-2244`): an in-boundary discovery diagnostic or
 an in-boundary byte-capable unknown raises a block, and the orchestrator then
-refuses to present a session at all (`src/main.rs:800-808`). Offering rows from
+refuses to present a session at all (`src/main.rs:810-818`). Offering rows from
 an unproven universe would be ADR 006 in a new costume: the operator would be
 choosing from a list whose classification is exactly what failed. An unresolved
 manifest *outside* the selected scope is reported and never blocks
@@ -181,7 +186,7 @@ which healthy workspace to clean explicitly with `cargo cleanme ROOT` instead.
 
 The zero-unit edge still refuses: a scope that proves no units at all while a
 participant is unproven is an unproven universe, and an empty offer would read
-as success (`src/cleanup.rs:2223-2241`, `src/cleanup.rs:4976-5010`).
+as success (`src/cleanup.rs:2223-2241`, `src/cleanup.rs:4999-5033`).
 
 ## 5. Raw mode, and why rendering is inline
 
@@ -196,16 +201,16 @@ The restore is issued at most once. `RawModeGuard::restore` sets its `restored`
 flag *before* calling through (`src/interactive.rs:944-955`), so a failing
 restore is not retried from `Drop` — a second `disable_raw_mode` on a handle
 that has already reported itself broken is not obviously safe
-(`src/interactive.rs:1826-1848`).
+(`src/interactive.rs:1838-1860`).
 
 A tool that can leave a terminal in raw mode is not shippable: the operator
 loses echo and `Ctrl-C` and gets a shell they must reset by hand. The test
-`the_guard_restores_when_dropped_during_unwind` (`src/interactive.rs:2552-2578`)
+`the_guard_restores_when_dropped_during_unwind` (`src/interactive.rs:2630-2656`)
 pins the panic path, and asserts the session was *genuinely* in raw mode when it
 panicked — otherwise it would pass against a restore that never had an enter to
 undo. The commit and quit paths are pinned separately
-(`src/interactive.rs:2409-2440`), as is the read-failure path
-(`src/interactive.rs:2510-2548`).
+(`src/interactive.rs:2421-2452`), as is the read-failure path
+(`src/interactive.rs:2588-2626`).
 
 Rendering is **inline**. No alternate screen: the list repaints in place and the
 region is erased on exit (`src/interactive.rs:1386-1389`). ADR 001 rejects raw
@@ -257,12 +262,12 @@ that failed first:
 - **`q` quits from NOR and types in INS** (`src/interactive.rs:1316-1332`).
   INS is a text field; every printable key inserts. `Ctrl-C` is the only key that
   quits from inside it.
-- **Space is a filter character in INS** (`src/interactive.rs:1514-1535`).
+- **Space is a filter character in INS** (`src/interactive.rs:1520-1548`).
   `normalize` maps `Char(' ')` onto `Key::Space` in every mode, so treating it as
   a no-op would make any workspace path containing a space impossible to filter
   for. `a_filter_can_contain_a_space_because_paths_can`
-  (`src/interactive.rs:1742-1755`) pins it against a path that contains one.
-- **Enter on an empty selection does not commit** (`src/interactive.rs:1817-1824`).
+  (`src/interactive.rs:1754-1767`) pins it against a path that contains one.
+- **Enter on an empty selection does not commit** (`src/interactive.rs:1829-1836`).
   Closing the session there would look exactly like one that cleaned nothing —
   the M012A shape, a run that reports a success it never performed.
 - **The filter matches the full path, not the displayed name**
@@ -270,7 +275,7 @@ that failed first:
   identifies it (§7), but the filter still matches the whole path, because a
   filter that only matched the displayed name would silently stop finding
   workspaces. `filtering_is_case_insensitive_and_matches_the_full_path`
-  (`src/interactive.rs:1852-1871`) pins both halves.
+  (`src/interactive.rs:1864-1883`) pins both halves.
 
 Two more are deliberate defaults: **nothing is checked initially**, because a
 selection UI whose default is "delete all of it" is a trap wearing a checkbox
@@ -326,11 +331,11 @@ because the tail of a path is the part that distinguishes one project from
 another (`src/interactive.rs:1180-1204`). Every line is exactly the frame's
 visible width (`src/interactive.rs:1230-1278`). The test
 `the_frame_fits_the_terminal_in_both_axes`
-(`src/interactive.rs:2063-2096`) pins the geometry across ten sizes,
+(`src/interactive.rs:2075-2108`) pins the geometry across ten sizes,
 `the_frame_does_not_grow_with_the_candidate_count`
-(`src/interactive.rs:2202-2242`) pins the boundedness, and
+(`src/interactive.rs:2214-2254`) pins the boundedness, and
 `a_long_display_name_is_truncated_from_the_left_not_the_right`
-(`src/interactive.rs:2244-2256`) pins the truncation.
+(`src/interactive.rs:2256-2268`) pins the truncation.
 
 ### A row is named, not spelled out
 
@@ -382,7 +387,7 @@ ownership annotation yellow (`src/interactive.rs:168-174`,
 `src/interactive.rs:640-687`). The escape sequences are emitted by the renderer
 as part of the line, so the `Terminal` trait and its `draw(&[String])` seam are
 unchanged, and a frame with colour off is byte-identical to one with it on
-minus the escapes (`src/interactive.rs:2084-2096`).
+minus the escapes (`src/interactive.rs:2096-2108`).
 
 ## 8. Known gaps
 
@@ -402,7 +407,7 @@ minus the escapes (`src/interactive.rs:2084-2096`).
   (`src/interactive.rs:1383`), and the guard shows it again on every exit path,
   including a panic (`src/interactive.rs:1298`). The test
   `the_cursor_is_visible_again_when_the_session_ends`
-  (`src/interactive.rs:2445-2460`) asserts the cursor is visible at the end on
+  (`src/interactive.rs:2457-2472`) asserts the cursor is visible at the end on
   the quit, the commit, and the insert-then-quit paths. The test that used to
   pin the defect was rewritten before the fix, so a regression cannot leave a
   green test asserting the bug.
@@ -411,9 +416,9 @@ minus the escapes (`src/interactive.rs:2084-2096`).
   (CJK) characters can paint past the right edge even though the frame-length
   assertion still holds.
 - **An empty candidate list is a plain negative result.** `run_interactive` settles
-  an empty list before the terminal precondition (`src/interactive.rs:1549-1551`)
+  an empty list before the terminal precondition (`src/interactive.rs:1561-1563`)
   and returns `SessionResult::NothingToClean`; the orchestrator maps that to
-  `SelectionOutcome::NothingToClean` (`src/main.rs:827-829`) and prints one line,
+  `SelectionOutcome::NothingToClean` (`src/main.rs:837-839`) and prints one line,
   `Nothing to clean.`, on stdout, exiting 0. The same scope without `-i` reports
   zero units and exits 0, so the two spellings of one scope agree. It was a
   usage error before C038: the refusal became `AppError::Config`, which
@@ -443,7 +448,7 @@ The dependency is used in this module and nowhere else in the crate
 (`src/interactive.rs:1040-1121`). The module's own production dependencies are
 two: `cleanup` for the candidate type (`src/interactive.rs:20`) and `report` for
 byte formatting (`src/interactive.rs:21`). Its `domain` reference is test-only
-(`src/interactive.rs:1583`).
+(`src/interactive.rs:1595`).
 
 C039 added **no** dependency. The reference surface it was modelled on uses
 `ratatui` and `inquire`; neither was adopted, because the layout is a fixed set

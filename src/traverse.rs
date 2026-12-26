@@ -135,8 +135,12 @@ pub fn resolve_as_far_as_possible(path: &Path) -> PathBuf {
 }
 
 /// The walk-up half of [`resolve_as_far_as_possible`], for a caller that has
-/// already established that the path does not resolve.
+/// already established that the path does not resolve. A relative path is
+/// joined to the working directory first, so an unresolved relative root still
+/// compares by an absolute identity.
 fn resolve_beneath_existing_ancestor(path: &Path) -> PathBuf {
+    let absolute = absolute_or_raw(path);
+    let path = absolute.as_path();
     let mut current = path;
     let mut tail: Vec<std::ffi::OsString> = Vec::new();
     while let Some(name) = current.file_name() {
@@ -354,7 +358,7 @@ fn is_cargo_staging_dir(dir: &Path, manifest_path: &Path) -> bool {
                     && child
                         .file_name()
                         .to_str()
-                        .is_some_and(|name| name.eq_ignore_ascii_case(&original))
+                        .is_some_and(|name| name == original)
             })
         })
     })
@@ -1309,6 +1313,54 @@ mod tests {
             Some(staging.as_path()),
             "a manifest without the original manifest beside it is not provably staging"
         );
+    }
+
+    #[test]
+    fn a_staging_area_requires_the_exact_original_manifest_case() {
+        // Cargo writes `Cargo.toml` and `Cargo.toml.orig` with the exact case.
+        // A case-variant sibling is not Cargo's staging shape, and accepting it
+        // on a case-sensitive filesystem could exempt a real checked-in package
+        // directory from the refusal.
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target");
+        let package = target.join("package/probe-0.1.0");
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(package.join("Cargo.toml"), b"[package]\nname = \"probe\"\n").unwrap();
+        fs::write(package.join("CARGO.TOML.ORIG"), b"original\n").unwrap();
+        fs::write(package.join("src/lib.rs"), b"pub fn f() {}\n").unwrap();
+        fs::write(target.join("artifact.bin"), vec![9u8; 4096]).unwrap();
+        let stats = measure_single_target(&target);
+        assert_eq!(
+            stats.package_dir.as_deref(),
+            Some(package.as_path()),
+            "a case-variant .orig sibling is not Cargo's staging shape"
+        );
+    }
+
+    #[test]
+    fn an_unresolved_relative_path_resolves_to_an_absolute_identity() {
+        let cwd = std::env::current_dir().unwrap();
+        let missing = PathBuf::from("cargo-cleanme-definitely-missing-relative-root");
+        let resolved = resolve_as_far_as_possible(&missing);
+        assert!(
+            resolved.is_absolute(),
+            "an unresolved relative path must still compare by an absolute identity: {}",
+            resolved.display()
+        );
+        assert!(
+            resolved.ends_with(&missing),
+            "the unresolved tail is preserved: {}",
+            resolved.display()
+        );
+        let canonical_cwd = fs::canonicalize(&cwd).unwrap_or(cwd);
+        assert!(
+            resolved.starts_with(&canonical_cwd)
+                || resolved.starts_with(std::env::current_dir().unwrap()),
+            "the resolved path sits under the working directory: {}",
+            resolved.display()
+        );
+        let resolved_root = resolve_root(&missing);
+        assert!(resolved_root.identity.is_absolute());
     }
 
     #[test]

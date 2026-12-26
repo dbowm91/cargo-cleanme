@@ -200,13 +200,17 @@ note "updated in place, digest equals the published v$TO_VERSION asset"
 # Residue: the only things that may remain beside the installation are the
 # installation itself and its config. Anything else would be a backup or a
 # partial replacement the updater failed to clean up.
-unexpected=$(find "$SELF_DIR" -mindepth 1 -maxdepth 1 ! -name bin ! -name config.toml 2>/dev/null || true)
+if ! unexpected=$(find "$SELF_DIR" -mindepth 1 -maxdepth 1 ! -name bin ! -name config.toml 2>/dev/null); then
+  fail "could not inspect $SELF_DIR for residue (find failed)"
+fi
 require "$([[ -z "$unexpected" ]] && echo true || echo false)" \
   "unexpected residue beside the installation: $unexpected"
 
 # The updater's own staging directory must be gone. TMPDIR is this
 # invocation's tree, so anything here is residue from the update just performed.
-staging_residue=$(find "$WORK/tmp" -mindepth 1 -maxdepth 1 -name "$PRODUCT-update-*" 2>/dev/null || true)
+if ! staging_residue=$(find "$WORK/tmp" -mindepth 1 -maxdepth 1 -name "$PRODUCT-update-*" 2>/dev/null); then
+  fail "could not inspect $WORK/tmp for updater staging residue (find failed)"
+fi
 require "$([[ -z "$staging_residue" ]] && echo true || echo false)" \
   "the updater left staging behind: $staging_residue"
 

@@ -442,10 +442,10 @@ fn create_initial(path: &Path) -> Result<(), AppError> {
             // Staging cleanup failure must not become a masked success: the
             // publish above already succeeded, so warn loudly and keep Ok.
             if let Err(e) = fs::remove_file(&temp) {
-                eprintln!(
+                crate::output::stderr_line(&format!(
                     "cargo-cleanme: could not remove staging file {}: {e}",
                     temp.display()
-                );
+                ));
             }
             Ok(())
         })();

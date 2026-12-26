@@ -70,15 +70,37 @@ fn path_text(p: &Path) -> String {
     escape_path_text(&text).into_owned()
 }
 
-/// Escape control characters for human output, keeping paths single-line and
-/// printable for terminal frame geometry.
+/// True for a character that is not printable in a single-line human field:
+/// C0/C1 controls and DEL, plus the Unicode format characters that can spoof
+/// visual order (bidi controls, zero-width and tag characters).
+fn is_unsafe_human_char(c: char) -> bool {
+    if c.is_control() {
+        return true;
+    }
+    matches!(
+        c as u32,
+        0x00AD
+            | 0x061C
+            | 0x180E
+            | 0x200B..=0x200F
+            | 0x202A..=0x202E
+            | 0x2060..=0x206F
+            | 0xFEFF
+            | 0xFFF9..=0xFFFB
+            | 0xE0001
+            | 0xE0020..=0xE007F
+    )
+}
+
+/// Escape control and format characters for human output, keeping paths
+/// single-line and printable for terminal frame geometry.
 pub fn escape_path_text(text: &str) -> std::borrow::Cow<'_, str> {
-    if !text.chars().any(char::is_control) {
+    if !text.chars().any(is_unsafe_human_char) {
         return std::borrow::Cow::Borrowed(text);
     }
     let mut escaped = String::with_capacity(text.len() + 8);
     for c in text.chars() {
-        if c.is_control() {
+        if is_unsafe_human_char(c) {
             escaped.push_str(&format!("\\u{{{:x}}}", c as u32));
         } else {
             escaped.push(c);
@@ -175,6 +197,37 @@ mod tests {
         assert!(!text.contains('\u{1b}'));
         assert!(!text.contains('\u{7}'));
     }
+    #[test]
+    fn escape_path_text_escapes_format_and_bidi_controls() {
+        for control in [
+            '\u{00ad}',
+            '\u{061c}',
+            '\u{180e}',
+            '\u{200f}',
+            '\u{202e}',
+            '\u{2066}',
+            '\u{feff}',
+            '\u{e0001}',
+            '\u{7f}',
+        ] {
+            let input = format!("/tmp/a{control}b");
+            let escaped = escape_path_text(&input);
+            assert!(
+                escaped.contains(&format!("\\u{{{:x}}}", control as u32)),
+                "{control:?} must be escaped: {escaped:?}"
+            );
+            assert!(
+                !escaped.chars().any(|c| c == control),
+                "{control:?} must not survive raw"
+            );
+        }
+        let plain = "/tmp/plain-é";
+        assert!(matches!(
+            escape_path_text(plain),
+            std::borrow::Cow::Borrowed(_)
+        ));
+    }
+
     #[cfg(unix)]
     #[test]
     fn report_escapes_non_utf8_paths() {

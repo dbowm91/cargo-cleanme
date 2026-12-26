@@ -173,12 +173,30 @@ fn cargo_probe_output(
             stderr: collect(&mut stderr, MAX_STDERR)?,
         }),
         Err(error) => {
-            // If the child exits between try_wait and kill, try_wait reaps it.
-            // Avoid a blocking wait when the OS refuses a kill of a live child.
+            // The probe failure (deadline or capture limit) is the cause the
+            // caller needs; reaping is best-effort and must never mask it.
             if child.kill().is_ok() {
-                child.wait()?;
+                let _ = child.wait();
             } else {
-                let _ = child.try_wait();
+                // kill was refused: retry briefly so a child that is still
+                // exiting is reaped, then give up rather than block or report
+                // a reaping error in place of the probe failure.
+                let deadline = std::time::Instant::now() + Duration::from_millis(250);
+                loop {
+                    match child.try_wait() {
+                        Ok(Some(_)) | Err(_) => break,
+                        Ok(None) => {
+                            if std::time::Instant::now() >= deadline {
+                                break;
+                            }
+                            if child.kill().is_ok() {
+                                let _ = child.wait();
+                                break;
+                            }
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                    }
+                }
             }
             Err(error)
         }
@@ -764,9 +782,22 @@ fn metadata_one(root_manifest: &Path, runner: &dyn CargoRunner) -> MetadataSpawn
             nanos: elapsed(),
         },
         Err(e) => MetadataSpawn {
-            result: Err(e.to_string()),
+            result: Err(metadata_spawn_error(&e)),
             nanos: elapsed(),
         },
+    }
+}
+
+/// Label a metadata probe failure by its actual cause.
+///
+/// A deadline or capture-limit failure is a probe failure, not a failure to
+/// start Cargo; the diagnostic must not claim Cargo never launched when it did.
+fn metadata_spawn_error(error: &io::Error) -> String {
+    match error.kind() {
+        io::ErrorKind::TimedOut | io::ErrorKind::InvalidData => {
+            format!("cargo metadata probe failed: {error}")
+        }
+        _ => format!("cargo metadata could not start: {error}"),
     }
 }
 
@@ -883,7 +914,7 @@ fn spawn_metadata(groups: &[ResolutionGroup], runner: &dyn CargoRunner) -> Vec<M
     .into_iter()
     .map(|spawn| {
         spawn.unwrap_or(MetadataSpawn {
-            result: Err("parallel metadata worker failed".into()),
+            result: Err("cargo metadata could not start: parallel metadata worker failed".into()),
             nanos: 0,
         })
     })
@@ -1315,7 +1346,7 @@ fn complete_workspace_from_metadata(
     let meta_out = match result {
         Ok(output) => output,
         Err(error) => {
-            let message = format!("cargo metadata could not start: {error}");
+            let message = error.clone();
             counters.cargo_failures += 1;
             observer.cargo_failure();
             diagnostics.push(ScanDiagnostic {
@@ -1354,10 +1385,17 @@ fn complete_workspace_from_metadata(
             }),
         );
     }
-    let stdout_str = String::from_utf8_lossy(&meta_out.stdout);
-    // JSON field pattern, not a substring: a package name or path containing
-    // `build_directory` must not flip `Unavailable` to `Unknown`.
-    let had_build = stdout_str.contains("\"build_directory\":");
+    // Structural field presence, not a substring: a package name or path
+    // containing `build_directory` must not flip `Unavailable` to `Unknown`.
+    // A JSON object carrying the key (even as null) means cargo emitted it.
+    let had_build = serde_json::from_slice::<serde_json::Value>(&meta_out.stdout)
+        .ok()
+        .and_then(|value| {
+            value
+                .as_object()
+                .map(|object| object.contains_key("build_directory"))
+        })
+        .unwrap_or(false);
     let raw: RawMetadata = match serde_json::from_slice(&meta_out.stdout) {
         Ok(v) => v,
         Err(e) => {
@@ -2821,6 +2859,31 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+        assert!(
+            err.to_string().contains("exceeded its deadline"),
+            "the probe's own cause must survive reaping: {err}"
+        );
+    }
+
+    #[test]
+    fn metadata_spawn_error_labels_probe_failures_separately_from_start_failures() {
+        let limit = std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "Cargo probe exceeded its output capture limit",
+        );
+        let label = super::metadata_spawn_error(&limit);
+        assert!(label.contains("probe failed"), "{label}");
+        assert!(!label.contains("could not start"), "{label}");
+        let timeout = std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "Cargo probe exceeded its deadline",
+        );
+        let label = super::metadata_spawn_error(&timeout);
+        assert!(label.contains("probe failed"), "{label}");
+        assert!(!label.contains("could not start"), "{label}");
+        let start = std::io::Error::new(std::io::ErrorKind::NotFound, "cargo not found");
+        let label = super::metadata_spawn_error(&start);
+        assert!(label.contains("could not start"), "{label}");
     }
 
     use super::*;
@@ -3352,6 +3415,80 @@ mod tests {
         let m = dir.join("Cargo.toml");
         std::fs::write(&m, "[package]\nname='x'\nversion='0.1.0'\n").unwrap();
         m
+    }
+
+    #[test]
+    fn metadata_build_directory_presence_is_structural_not_substring() {
+        struct JsonRunner {
+            root_manifest: PathBuf,
+            metadata: String,
+        }
+        impl CargoRunner for JsonRunner {
+            fn run(&self, _cwd: &Path, args: &[std::ffi::OsString]) -> io::Result<ProcessOutput> {
+                if args.first().is_some_and(|a| a == "locate-project") {
+                    return Ok(ProcessOutput {
+                        success: true,
+                        code: Some(0),
+                        stdout: serde_json::to_vec(
+                            &serde_json::json!({"root": self.root_manifest}),
+                        )
+                        .unwrap(),
+                        stderr: Vec::new(),
+                    });
+                }
+                Ok(ProcessOutput {
+                    success: true,
+                    code: Some(0),
+                    stdout: self.metadata.as_bytes().to_vec(),
+                    stderr: Vec::new(),
+                })
+            }
+        }
+        let d = tempfile::tempdir().unwrap();
+        let root_manifest = d.path().join("ws/Cargo.toml");
+        let member_manifest = d.path().join("ws/Cargo.toml");
+        std::fs::create_dir_all(root_manifest.parent().unwrap()).unwrap();
+        std::fs::write(&root_manifest, "").unwrap();
+        let workspace_root = root_manifest.parent().unwrap();
+        let target = d.path().join("ws/target");
+        let base = serde_json::json!({
+            "packages": [{"id": "m0", "name": "m0", "manifest_path": member_manifest}],
+            "workspace_members": ["m0"],
+            "workspace_root": workspace_root,
+            "target_directory": target,
+        });
+
+        let mut with_string_token = base.clone();
+        with_string_token["packages"][0]["name"] =
+            serde_json::json!("pkg \"build_directory\": \"/somewhere\"");
+        let mut with_null = base.clone();
+        with_null["build_directory"] = serde_json::Value::Null;
+
+        for (metadata, expected) in [
+            (with_string_token.to_string(), false),
+            (with_null.to_string(), true),
+        ] {
+            let runner = JsonRunner {
+                root_manifest: root_manifest.clone(),
+                metadata,
+            };
+            let mut counters = ScanCounters::default();
+            let mut diagnostics = vec![];
+            let coverage = resolve_workspaces_with_coverage(
+                std::slice::from_ref(&root_manifest),
+                &runner,
+                &mut counters,
+                &mut diagnostics,
+                &NoopObserver,
+            );
+            assert_eq!(coverage.workspaces.len(), 1, "{diagnostics:?}");
+            assert_eq!(
+                coverage.workspaces[0]
+                    .capability
+                    .metadata_had_build_directory,
+                expected
+            );
+        }
     }
 
     /// A filesystem root target must be refused before sizing: Cargo metadata can report `/`,

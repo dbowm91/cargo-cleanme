@@ -7,7 +7,7 @@
 > `source_activity` noted in §6 was reviewed and **kept** (see
 > [overview §10.1](overview.md)).
 
-`src/traverse.rs` — 1582 lines, 581 of them inline tests (`traverse.rs:1065-1536`).
+`src/traverse.rs` — 1588 lines, 519 of them inline tests (`traverse.rs:1069-1588`).
 
 ## 1. Responsibility
 
@@ -29,14 +29,14 @@
 - **Verdicts.** It emits `SourceActivity`, never an activity *state*. The
    domain's `ActivityState` (`domain.rs:40-44`) has **no construction site anywhere in `src/`** — a
     grep returns the definition and nothing else. Classification of evidence into a decision
-    happens in `workspace.rs:2770-2774` and `cleanup.rs:4994-5012`.
-- **Sizing policy.** It reports bytes and an mtime; `workspace.rs:1852` applies
+    happens in `workspace.rs:2808-2812` and `cleanup.rs:5017-5035`.
+- **Sizing policy.** It reports bytes and an mtime; `workspace.rs:1890` applies
    the recency window, `:1675` the emptiness gate, `:1692-1701` the metric label. The window is
-    supplied by the caller (`main.rs:859`, `cleanup.rs:4968-4975`).
+    supplied by the caller (`main.rs:869`, `cleanup.rs:4991-4998`).
 - **Workspaces, manifests, ownership, authorization.** No knowledge of Cargo,
    `Cargo.toml`, or who owns what.
 - **Progress reporting.** It holds no observer. The `observer.group_measured` /
-   `unit_completed` calls bracketing a measurement live in the caller (`workspace.rs:2103-2104`,
+   `unit_completed` calls bracketing a measurement live in the caller (`workspace.rs:2141-2142`,
     `:1631`, `:1667`, `:1678`, `:1681-1686`) — which is what lets this stay a leaf.
 - **Cleanup.** The post-clean measurement referenced in the module doc
    (`:20`) is a re-measurement *supplied to* `cleanup.rs`; nothing here deletes.
@@ -48,7 +48,7 @@
   in [the overview](overview.md)).
 
 **Leaf property: verified.** A grep for `crate::` and `use super` in `traverse.rs` yields exactly
-one hit, inside the test module: `use super::*;` at `traverse.rs:535`. There is **no
+one hit, inside the test module: `use super::*;` at `traverse.rs:539`. There is **no
 `crate::progress` import** in this file at any point, test or otherwise; the only imports are
 `std::collections::HashSet`, `std::fs`, `std::path`, `std::sync::{Arc, Mutex}`, and
 `std::time::SystemTime` (`traverse.rs:20-27`). This matches the leaf claim in
@@ -57,7 +57,7 @@ one hit, inside the test module: `use super::*;` at `traverse.rs:535`. There is 
 > **History, retained because the doc table got this wrong twice.** The first
 > `overview.md` module index listed `traverse.rs` as "544" with no inline-test
 > annotation, while every other tested module in that table carried one. It
-> *does* have an inline `#[cfg(test)]` module (`traverse.rs:533`). The 544 total
+> *does* have an inline `#[cfg(test)]` module (`traverse.rs:537`). The 544 total
 > was then correct; the implied "no inline tests" was not. It later went stale
 > in the other direction when the duplicate-index fix added 55 lines, and the
 > index now reads 624 / 494 / 6 ([the overview](overview.md) §3.1). See §9.
@@ -77,18 +77,18 @@ pub fn workspace_member_activity(member_root: &Path, output_roots: &[PathBuf],
     -> Result<SourceActivity, ()>;                                      // :762
 ```
 
-### `worker_threads()` — `traverse.rs:298-302`
+### `worker_threads()` — `traverse.rs:302-306`
 
 Derivation, in order: `std::thread::available_parallelism()`, `map_or(1, ..)` on error, then
   `.clamp(1, 8)` — **available parallelism, hard-capped at 8, floor 1**. There is **no environment
   override on this function**; the crate does have `CARGO_CLEANME_PROFILE_THREADS`
-  (`discovery.rs:529`) but that feeds discovery's profiling pool only. `discovery.rs:550-552` then
+  (`discovery.rs:572`) but that feeds discovery's profiling pool only. `discovery.rs:593-595` then
   applies `.min(GLOBAL_DISCOVERY_WORKER_CAP /* 8 */)` on top, redundant with the clamp already
   inside. Because this is a leaf, `discovery.rs` reaches it for its own walks (`:569`, `:1106`,
   `:1422`, `:1508`) — the single worker-count policy really is shared crate-wide, as
   `traverse.rs:91-95` claims.
 
-### `TargetStats` — `traverse.rs:310-322`
+### `TargetStats` — `traverse.rs:314-326`
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -99,7 +99,7 @@ Derivation, in order: `std::thread::available_parallelism()`, `map_or(1, ..)` on
 | `package_dir` | `Option<PathBuf>` | **The package directory found under the measured root, if any.** `None` means no manifest-shaped file was found under the root, *or* the one that was found belongs to Cargo's own `cargo package` staging area. A `Some` value disqualifies the root: `cargo clean --target-dir <root>` removes the whole root, so a package directory inside it means the root holds checked-in sources and not only build output (`:319-321`). |
 
 `Default` is derived, so an all-zero `TargetStats` is indistinguishable from a genuinely empty
-  directory. Callers must read `uncertain` to tell them apart — `workspace.rs:2000-2013` does
+  directory. Callers must read `uncertain` to tell them apart — `workspace.rs:2038-2051` does
   exactly that, treating a *missing* map entry as uncertain too.
 
 ### Cargo's own packaging staging area
@@ -127,22 +127,22 @@ not.
 records the first package directory it finds and ignores a staging area, but
 a genuine package directory *below* a staging area is still a package
 directory, so the root is still refused. Both measurement paths call it:
-`measure_single_target` at `traverse.rs:445`, and the batch path at `traverse.rs:546` inside
+`measure_single_target` at `traverse.rs:449`, and the batch path at `traverse.rs:550` inside
 `accumulate_inventory_entry` (`:533-556`).
 
 The consumer is `workspace.rs`: a root with a `package_dir` is refused
 rather than sized, and the refusal is re-proved at the moment of the spawn.
 
-### `SourceActivity` — `traverse.rs:651-660`
+### `SourceActivity` — `traverse.rs:655-664`
 
 | Variant | Payload | Caller should |
 |---|---|---|
-| `Recent(SystemTime)` | The **first** recent timestamp encountered, not the maximum (`:735`, `:811`) | Treat the candidate as active; do not size it. `workspace.rs:2771`, `cleanup.rs:4995`. |
-| `Quiet(Option<SystemTime>)` | Newest observed source timestamp, `None` if nothing could be stat'ed (`:739`, `:815`) | Not-active is *permitted*, not *required* — the timestamp is evidence for the caller's own bookkeeping. `cleanup.rs:5001-5005` folds it into `newest_activity`. |
+| `Recent(SystemTime)` | The **first** recent timestamp encountered, not the maximum (`:735`, `:811`) | Treat the candidate as active; do not size it. `workspace.rs:2809`, `cleanup.rs:5018`. |
+| `Quiet(Option<SystemTime>)` | Newest observed source timestamp, `None` if nothing could be stat'ed (`:739`, `:815`) | Not-active is *permitted*, not *required* — the timestamp is evidence for the caller's own bookkeeping. `cleanup.rs:5024-5028` folds it into `newest_activity`. |
 
 `Err(())` is a third, implicit outcome: any walk or metadata failure is conservative
-  (`traverse.rs:394`, `:494`). `cleanup.rs:5006-5011` turns it into a hard block;
-  `workspace.rs:1712-1721` into a workspace-level uncertainty that later becomes
+  (`traverse.rs:398`, `:494`). `cleanup.rs:5029-5034` turns it into a hard block;
+  `workspace.rs:1750-1759` into a workspace-level uncertainty that later becomes
   `GroupSkipReason::UncertainSource` (`:1590-1593`).
 
 ### Private helpers worth explaining
@@ -160,13 +160,13 @@ rather than sized, and the refusal is re-proved at the moment of the spawn.
 ## 3. Threading model
 
 **`measure_many_targets` does not use `std::thread::scope` and does not manage threads at all.**
-  It calls `dua_core::walk_roots(roots, worker_threads(), ..)` (`traverse.rs:231-237`). Thread
+  It calls `dua_core::walk_roots(roots, worker_threads(), ..)` (`traverse.rs:235-241`). Thread
   creation, work distribution, and joining are entirely the engine's (`dua-core` 4.1.0,
   `start_pool` at `lib.rs:784`).
 
 - **How many threads:** `worker_threads()`, i.e. ≤ 8, independent of candidate
-   count — one pool for the whole batch, the point of `traverse.rs:465-471` and the property
-    asserted by `traverse.rs:603-617` (32 roots, pool still ≤ 8).
+   count — one pool for the whole batch, the point of `traverse.rs:469-475` and the property
+    asserted by `traverse.rs:607-621` (32 roots, pool still ≤ 8).
 - **How work is distributed:** a **work-stealing pool**, not chunking.
    `PoolShared` (`dua-core lib.rs:283-301`) holds a crossbeam `Injector<Job>` plus per-worker
     `Stealer`s, an `idle` flag per worker, and a round-robin `next_wake` cursor with an atomic
@@ -175,27 +175,27 @@ rather than sized, and the refusal is re-proved at the moment of the spawn.
     `traverse.rs`.
 - **`Order::ParentFirst`** on all four walks (`:407`, `:607`, `:694`, `:780`),
    so a parent always precedes its descendants. The engine's `Order::Completion` is used by
-    `discovery.rs` in profiling mode (`discovery.rs:205-209`) and by the qualification example
+    `discovery.rs` in profiling mode (`discovery.rs:248-252`) and by the qualification example
     (`examples/traversal-qualification.rs:78`); no walk in this module uses it.
 - **Not chunked because roots are not partitioned:** every root enters one
    shared queue, so a 40 GB `target/` cannot starve nine 4 KB ones.
 
 ### Order preservation — definitive answer
 
-**The returned `Vec` is in ascending-`usize` order, not completion order.** `traverse.rs:292-293`
+**The returned `Vec` is in ascending-`usize` order, not completion order.** `traverse.rs:296-297`
   rebuilds the output by iterating `ordered` (stable-sorted by index at `:570-571`) and looking
   each index up in `stats_by_index`. The engine's arrival order is discarded entirely. This
-  satisfies the doc contract at `traverse.rs:199-201` ("Results are returned in input order") *only
+  satisfies the doc contract at `traverse.rs:203-205` ("Results are returned in input order") *only
   because* callers pass ascending indices.
 
-**Do callers depend on it? The production caller does not.** `workspace.rs:2326-2329` re-keys
+**Do callers depend on it? The production caller does not.** `workspace.rs:2364-2367` re-keys
   every result into a `HashMap<usize, TargetStats>` and looks up by explicit position at
-  `workspace.rs:2354`. Order is irrelevant there. The test at `traverse.rs:558-568` does depend
+  `workspace.rs:2392`. Order is irrelevant there. The test at `traverse.rs:562-572` does depend
   on it (`batched.iter().zip(singles.iter())`, positional) and is the only order-sensitive
   consumer.
 
 **The nuance:** the implementation guarantees *index-sorted* order; the doc promises *input*
-  order. Those differ for unsorted indices. `workspace.rs:1788` uses `.enumerate()`, so they
+  order. Those differ for unsorted indices. `workspace.rs:1826` uses `.enumerate()`, so they
   coincide today. Duplicated indices are a second, worse hazard — see §8.
 
 **Open directory handles.** There is **no explicit bound in this module**, and the module makes
@@ -209,14 +209,14 @@ rather than sized, and the refusal is re-proved at the moment of the spawn.
 
 ## 4. Measuring a target
 
-`measure_single_target(target: &Path) -> TargetStats` — `traverse.rs:394-463`.
+`measure_single_target(target: &Path) -> TargetStats` — `traverse.rs:398-467`.
 
 ### Algorithm
 
 Root guard → `dua_core::walk` with `Order::ParentFirst` and a constant `|_| true` descend
   predicate (`:312-320`) → linear fold over the yielded entries. The recursion lives in the engine's
   heap-allocated job queue, so **this module contains no recursion of its own** and no explicit
-  stack. Every entry is then re-`stat`ed from scratch (`fs::symlink_metadata` at `traverse.rs:423`),
+  stack. Every entry is then re-`stat`ed from scratch (`fs::symlink_metadata` at `traverse.rs:427`),
   deliberately — `traverse.rs:20` gives the reason as keeping platform behaviour, error
   conservatism, and the allocated-bytes metric from drifting with the engine change.
 
@@ -230,14 +230,14 @@ Root guard → `dua_core::walk` with `Order::ParentFirst` and a constant `|_| tr
 ### The cases that make a naive walk wrong
 
 **Symlinks — not followed, and no loop detection is needed.** Two independent guards.
-  `traverse.rs:394-400` rejects a root whose `symlink_metadata` says symlink, and the engine never
+  `traverse.rs:398-404` rejects a root whose `symlink_metadata` says symlink, and the engine never
   follows symlinks during descent (`dua-core lib.rs:432`, `:913`: *"Walk `root` without following
   symlinks"*). The mechanism is structural: descent is gated on `entry.file_type.is_dir()`
   (`dua-core lib.rs:1288`), and on Unix a symlink's `d_type` reports `is_symlink()`, not
   `is_dir()` — so a symlink-to-directory is never queued as a `ReadDir` job. Since a hard link to
   a directory cannot exist on Unix or Windows, **no cycle is constructible and no visited-set is
   required.** A symlink still counts in `entries` and contributes its own mtime; it contributes 0
-  bytes. (`discovery.rs:1034` carries the same note.)
+  bytes. (`discovery.rs:1106` carries the same note.)
 
 **Hard links — counted once per directory entry, no dedup.** `st_blocks` is a property of the
   inode, so N dirents pointing at one inode each report the same allocation and the walk sums them
@@ -248,7 +248,7 @@ Root guard → `dua_core::walk` with `Order::ParentFirst` and a constant `|_| tr
 **Sparse files — allocated size, not apparent size.** `bytes` comes from
   `filesize::file_real_size_fast` (`:447`), which on Unix is literally `metadata.blocks() * 512`
   (`filesize-0.2.0/src/lib.rs:68-73`). A 1 GiB file with one 4 KiB block reports ~4 KiB — the
-  correct number for a reclaimable-bytes estimate, and why `workspace.rs:2107-2115` labels the
+  correct number for a reclaimable-bytes estimate, and why `workspace.rs:2145-2153` labels the
   metric `SizeMetric::Allocated` on unix/windows.
 
 **Unreadable entries — the information is genuinely lost, and that is the architectural cost of
@@ -256,7 +256,7 @@ Root guard → `dua_core::walk` with `Order::ParentFirst` and a constant `|_| tr
   permission error, a vanished file, and a failed `modified()` all collapse to the same two-word
   outcome — `stats.uncertain = true; break` (`:325-330`, `:382-388`, `:390-393`, `:410-414`). The
   *cause* is discarded. The consequence is contained because `uncertain` is fail-closed:
-  `workspace.rs:1824-1839` drops the group and emits a generic `CandidateUncertain` error naming
+  `workspace.rs:1862-1877` drops the group and emits a generic `CandidateUncertain` error naming
   only the group display path. A user learns *that* a root could not be measured, never *why*.
   That is a deliberate trade — measurement must not be able to abort a scan — but it is the
   sharpest cost in the module.
@@ -283,7 +283,7 @@ Root guard → `dua_core::walk` with `Order::ParentFirst` and a constant `|_| tr
 ## 5. Measuring many targets
 
 `measure_many_targets(targets: &[(usize, PathBuf)]) -> Vec<(usize, TargetStats)>` —
-  `traverse.rs:569-649`.
+  `traverse.rs:573-653`.
 
 Sequence: copy + stable-sort by index (`:199-201`) → drop repeated indices, then classify each
   remaining path with `symlink_metadata`, pushing only real directories into `roots` and
@@ -295,7 +295,7 @@ Sequence: copy + stable-sort by index (`:199-201`) → drop repeated indices, th
   stream, and `PathBuf` is the wrong key: the same physical output root can be a `covering` entry
   of several groups, and `workspace.rs` emits one entry per *group position*, not per path. The
   `usize` lets the caller address results positionally while the engine addresses them by root id.
-  `workspace.rs:1959-1963` produces indices with `.enumerate()`, which is why index order equals
+  `workspace.rs:1997-2001` produces indices with `.enumerate()`, which is why index order equals
   input order there. **The index must be unique** — the engine asserts it — and this module now
   enforces that itself rather than inheriting the engine's panic; see §8.
 
@@ -322,7 +322,7 @@ Seven near-identical steps, differing in one respect: the single path `break`s o
   the other roots — and the `if stats.uncertain { continue; }` guard at `:620-622` restores the
   single path's semantics at root granularity. (The batch's two *sizing* arms do not `continue`
   at all: they set `uncertain` and fall through, and the same guard stops the root on the next
-  iteration.) So the two agree *behaviourally*, and `traverse.rs:1077-1118` asserts it on a
+  iteration.) So the two agree *behaviourally*, and `traverse.rs:1081-1122` asserts it on a
   three-root fixture. But nothing structural keeps them in agreement: the arithmetic is written
   out twice, so a change to the size metric in one place and not the other would still pass every
   test in the file. That is the divergence risk.
@@ -335,19 +335,19 @@ This is a conceptually different question from §4. `TargetStats` answers "is th
   delete, the second says no. The recency *window* is the same in both cases; the *evidence* is
   different.
 
-### `source_activity(project, target, start, cutoff)` — `traverse.rs:673-737`
+### `source_activity(project, target, start, cutoff)` — `traverse.rs:677-741`
 
 The recency rule is `time >= cutoff || time > start` (`:558-568`). Both clauses matter: `cutoff` is
   the inactivity window, and `time > start` catches **future-dated** timestamps (clock skew, a
   restored backup, a deliberately touched file). Production constructs `start` as
   `SystemTime::now()` (`cleanup.rs:3702`); the `+1s` future-clock that keeps the future
-  test live exists only in test (`cleanup.rs:13003`) alongside `traverse.rs:979-986`.
+  test live exists only in test (`cleanup.rs:13118`) alongside `traverse.rs:983-990`.
 
 Evidence is the **maximum** mtime over *non-excluded* entries, with early exit at the first recent
   one (`:684-687`). Excluded from evidence, including their own boundary mtime (`:399-411` and
   `is_excluded` at `:739-747`):
 
-1. `target` and everything under it (`traverse.rs:829-834`);
+1. `target` and everything under it (`traverse.rs:833-838`);
 2. any entry named `.git` / `.hg` / `.svn` (`:651-656`);
 3. any directory that *contains* a nested VCS marker, i.e. a nested checkout
    (`:657-658`).
@@ -360,7 +360,7 @@ Rule 3's exclusion of the boundary directory's own mtime is the subtle one, comm
   the loop body decides *what counts as evidence*. Both are needed, and both must agree.
 
 Timestamps come from `fs::metadata` (`:727`), which **follows** symlinks, in contrast to the size
-  path's `symlink_metadata`. `traverse.rs:314-315` states this preserves the previous
+  path's `symlink_metadata`. `traverse.rs:318-319` states this preserves the previous
   source-activity semantics for included entries. It is a genuine asymmetry between the two halves
   of the module, and a reviewer should confirm it is intentional rather than a leftover.
 
@@ -384,7 +384,7 @@ Consequence: **backdating a workspace's files is not sufficient to make it eligi
   fixture does this correctly (`tests/end_to_end.rs:50-70` backdates the project directory and
   `src/`, `target/`, and `target/debug/` alongside the files, with the comment "The workspace
   directory's own mtime is part of the recency verdict"), and the portable in-repo helper that
-  does it is `workspace.rs:6315-6337` (`set_path_modified` plus `backdate_tree`).
+  does it is `workspace.rs:6452-6474` (`set_path_modified` plus `backdate_tree`).
 
 > **Known defect (C036 D4, ready since 2026-12-08 — not fixed).** `README.md:138-140` tells a user whose scan
 > reports zero groups to "backdate the sources", which is incomplete advice: the guard also keys
@@ -392,7 +392,7 @@ Consequence: **backdating a workspace's files is not sufficient to make it eligi
 > ([C036](../plans/implementation/artifact-discovery-cleanup/c036-cli-surface-truthfulness-and-documentation-drift-corrective.md)
 > D4) records it as open; this deep dive states the behaviour the README omits.
 
-### `workspace_member_activity(member_root, output_roots, start, cutoff)` — `traverse.rs:749-813`
+### `workspace_member_activity(member_root, output_roots, start, cutoff)` — `traverse.rs:753-817`
 
 Structurally identical; the only differences are (a) one output root becomes N (`:685-705`,
   `is_excluded_multi` at `:815-839`) and (b) it excludes *all* of them, including any outside the
@@ -401,16 +401,16 @@ Structurally identical; the only differences are (a) one output root becomes N (
 **Why a member-aware version is required.** In a Cargo workspace the source activity of the
   *virtual* root is meaningless — the root typically has only `Cargo.toml` and member directories.
   Worse, all members may share one `target/`, so excluding only "the" output root is not
-  expressible. `workspace.rs:2150-2154` therefore loops over `workspace_member_roots(ws)` and ORs
-  the members: any one recent member protects the whole workspace. `cleanup.rs:4992-5013` repeats
+  expressible. `workspace.rs:2188-2192` therefore loops over `workspace_member_roots(ws)` and ORs
+  the members: any one recent member protects the whole workspace. `cleanup.rs:5015-5036` repeats
   the loop during revalidation. The single-output `source_activity` is the one-project shape.
 
 ### Which function is actually live
 
 **`source_activity` has no production caller.** A repo-wide grep returns the definition
-  (`traverse.rs:673`) and exactly one call site: the inline test at `:1487-1494`. Production reaches
-   source activity only through `workspace_member_activity`, via `workspace.rs:2148-2149` and
-   `cleanup.rs:4994`. `measure_single_target` *is* live in production (`cleanup.rs:4727`,
+  (`traverse.rs:677`) and exactly one call site: the inline test at `:1487-1494`. Production reaches
+   source activity only through `workspace_member_activity`, via `workspace.rs:2186-2187` and
+   `cleanup.rs:5017`. `measure_single_target` *is* live in production (`cleanup.rs:4738`,
    `:5461`). `source_activity` is `pub`, so nothing warns about it; it is recorded as
    deliberately-kept dead public API in [overview §10.1](overview.md).
 
@@ -420,18 +420,18 @@ The cutoff never enters this module's arithmetic; it arrives as a parameter (`:5
   applied per entry (`:628-631`). Composition lives upstream:
 
 ```text
-main.rs:1570-1578        clock_cutoff = scan_start.checked_sub(recency)
-workspace.rs:1697-1701   workspace_source_activity(ws, &all_outputs, clock_start, clock_cutoff)
-workspace.rs:1742   any owner source-recent -> GroupSkipReason::ActiveSource
-workspace.rs:1750   any owner uncertain     -> GroupSkipReason::UncertainSource
-workspace.rs:1776   traverse::measure_many_targets(&measure_targets)
-workspace.rs:1852   output gate: newest >= clock_cutoff || newest > clock_start
+main.rs:1584-1592        clock_cutoff = scan_start.checked_sub(recency)
+workspace.rs:1735-1739   workspace_source_activity(ws, &all_outputs, clock_start, clock_cutoff)
+workspace.rs:1780   any owner source-recent -> GroupSkipReason::ActiveSource
+workspace.rs:1826   any owner uncertain     -> GroupSkipReason::UncertainSource
+workspace.rs:1814   traverse::measure_many_targets(&measure_targets)
+workspace.rs:1890   output gate: newest >= clock_cutoff || newest > clock_start
 ```
 
 Source activity is the **cheap gate that runs before the expensive one**: a recent member
-  short-circuits at `workspace.rs:1739-1749` and the group's output roots are never walked at all.
+  short-circuits at `workspace.rs:1777-1787` and the group's output roots are never walked at all.
   A candidate the source gate clears is then re-checked in the opposite direction by the output
-  gate (`workspace.rs:1852`) — *both* must agree the group is idle.
+  gate (`workspace.rs:1890`) — *both* must agree the group is idle.
 
 ### What this signal can and cannot prove
 
@@ -442,9 +442,9 @@ Source activity is the **cheap gate that runs before the expensive one**: a rece
   mtime" — not "no one is working here". A project edited only through a symlinked or out-of-tree
   source directory, one whose edits preserve mtimes, one edited while its member root was
   momentarily unreadable, and one whose only recent file sits inside a nested repo all report
-  `Quiet`. A pruned subtree is invisible by construction (`traverse.rs:696-705`). The signal is a **one-sided
+  `Quiet`. A pruned subtree is invisible by construction (`traverse.rs:700-709`). The signal is a **one-sided
   safety test**: `Recent` is authoritative, `Quiet` is merely permissive. Both production callers
-  treat it that way (`workspace.rs:1700-1722` skips a group only on `true`; `cleanup.rs:4995-5000`
+  treat it that way (`workspace.rs:1738-1760` skips a group only on `true`; `cleanup.rs:5018-5023`
   aborts only on `true`).
 
 ## 7. Dependencies and trade-offs
@@ -495,7 +495,7 @@ What it buys: a work-stealing parallel directory-read pool with a `ParentFirst` 
   per physical extent. The figure is a *per-entry allocated-bytes estimate*, not a filesystem-wide
   disk-usage figure. For Cargo `target/` trees — overwhelmingly non-hard-linked, non-reflinked
   regular files — it is close; for anything else it is an upper bound in the safe direction.
-  `workspace.rs:1870-1879` independently re-derives the same label from `cfg(any(unix, windows))`.
+  `workspace.rs:1908-1917` independently re-derives the same label from `cfg(any(unix, windows))`.
   The two cfg pairs agree today, which is what makes the label true, but it *is* a duplicated
   claim about a dependency's internals.
 
@@ -510,9 +510,9 @@ One Windows-specific hazard, verifiable and worth stating: that path calls `std:
 
 | Cost | Where | Note |
 |---|---|---|
-| **Proof sizing re-stats; Linux and macOS inventory does not.** `measure_single_target` (`:423`) re-stats every entry, and so does Windows inventory inside `note_inventory_entry` (`:476`). Linux inventory passes the walker's `std::fs::Metadata` to `filesize`. macOS inventory uses `allocated_size()` (`blocks * 512`) and `modified()`. A missing stat, a metadata error, or a missing mtime marks that root `uncertain`. | `traverse.rs:423`, `traverse.rs:476` | The proof re-stat is the vanish check. Inventory on Linux and macOS trusts the walker because that metadata is the same allocated-size figure. Windows compressed size is a different number, so that inventory path keeps the re-stat. |
+| **Proof sizing re-stats; Linux and macOS inventory does not.** `measure_single_target` (`:423`) re-stats every entry, and so does Windows inventory inside `note_inventory_entry` (`:476`). Linux inventory passes the walker's `std::fs::Metadata` to `filesize`. macOS inventory uses `allocated_size()` (`blocks * 512`) and `modified()`. A missing stat, a metadata error, or a missing mtime marks that root `uncertain`. | `traverse.rs:427`, `traverse.rs:480` | The proof re-stat is the vanish check. Inventory on Linux and macOS trusts the walker because that metadata is the same allocated-size figure. Windows compressed size is a different number, so that inventory path keeps the re-stat. |
 | `PathBuf` allocated per entry. `entry.path()` joins parent + filename and returns an owned `PathBuf` (`dua-core lib.rs:748`). | `:340`, `:502` | O(entries) heap allocations. Unavoidable given the re-stat design. |
-| **Double directory read in source activity.** The descend closure and the entry classification used to ask the same question of the same directory, each costing a `fs::read_dir`. | `NestedRepoMarkers::probe` (`traverse.rs:281-292`), called from `is_excluded` (`traverse.rs:739-747`) and `is_excluded_multi` (`traverse.rs:815-839`); one definition, `contains_vcs_marker` (`traverse.rs:265-273`) | **Fixed.** `NestedRepoMarkers::probe` memoises both answers in one `HashMap<PathBuf, bool>` per walk (`traverse.rs:278-293`), created at `traverse.rs:689`, `traverse.rs:775` and `traverse.rs:858`; `contains_vcs_marker` reads a directory's markers once, so the entry loop and the descend decision share the answer. |
+| **Double directory read in source activity.** The descend closure and the entry classification used to ask the same question of the same directory, each costing a `fs::read_dir`. | `NestedRepoMarkers::probe` (`traverse.rs:285-296`), called from `is_excluded` (`traverse.rs:743-751`) and `is_excluded_multi` (`traverse.rs:819-843`); one definition, `contains_vcs_marker` (`traverse.rs:269-277`) | **Fixed.** `NestedRepoMarkers::probe` memoises both answers in one `HashMap<PathBuf, bool>` per walk (`traverse.rs:282-297`), created at `traverse.rs:693`, `traverse.rs:779` and `traverse.rs:862`; `contains_vcs_marker` reads a directory's markers once, so the entry loop and the descend decision share the answer. |
 | O(entries) with two passes for roots. `symlink_metadata` runs once in the batch pre-pass and again per entry inside the walk. | `:586`, `:423` | |
 | `root_paths` clones every path. | `:603` | O(roots) `PathBuf` clones per batch, for a comparison that only ever needs the root's own `path()`. |
 | Sizing is O(bytes-of-inodes), not O(bytes). | — | Measuring a 40 GB tree costs one `st_blocks` lookup per file, not a read. This is the property that makes whole-machine sizing affordable. |
@@ -526,25 +526,25 @@ Hot spots for a whole-machine scan, in order: the double `stat` per entry; and �
 
 **Are results deterministic given identical filesystem state?** **Yes for all measured values,
   with one exception.** `bytes` and `entries` are `checked_add` sums over the entry set and
-  `newest` is a `max` fold (`:382-384`, `traverse.rs:437`, `traverse.rs:538`). All three are commutative and
+  `newest` is a `max` fold (`:382-384`, `traverse.rs:441`, `traverse.rs:542`). All three are commutative and
   associative, so the traversal interleaving cannot change them. The `ParentFirst` order plus the
   `|| _` `Finished` no-op (`:639`) means no event is counted twice. `Ordering` is restored by
   index at `:540-543`, so even the `Vec` is deterministic.
 
 **The exception:** `SourceActivity::Recent(t)` carries the **first** recent timestamp found, not
   the maximum (`:632`, `:507`), so `t` depends on which worker reached the entry first. In
-  practice no production consumer reads the payload — `workspace.rs:2771` and `cleanup.rs:4995`
-  both match `Recent(_)`. `Quiet(Option<SystemTime>)` *is* read (`cleanup.rs:5001-5003`) and *is*
+  practice no production consumer reads the payload — `workspace.rs:2809` and `cleanup.rs:5018`
+  both match `Recent(_)`. `Quiet(Option<SystemTime>)` *is* read (`cleanup.rs:5024-5026`) and *is*
   deterministic, because it is the `max`. If a future caller starts reading the `Recent` payload,
   it inherits scheduling nondeterminism.
 
 **Does thread count change measured values, or only how fast they arrive?** **Only the speed.**
   `worker_threads()` (`:300-304`) reaches the engine as `threads` and nothing else; it appears in no
-  accumulator, no threshold, no comparison. `traverse.rs:1349-1363` asserts the *pool* does not grow
-  with candidate count, and `traverse.rs:1077-1118` asserts single/batch agreement — but neither
+  accumulator, no threshold, no comparison. `traverse.rs:1401-1415` asserts the *pool* does not grow
+  with candidate count, and `traverse.rs:1081-1122` asserts single/batch agreement — but neither
   runs the same measurement at two different thread counts. The
   `sequential_and_parallel_refreshes_produce_the_same_workspace_graph_and_disposition` test
-  (`cleanup.rs:12943-13020`) compares 1 vs 4 workers in `refresh_proof_universe_with_limit`, which
+  (`cleanup.rs:13058-13135`) compares 1 vs 4 workers in `refresh_proof_universe_with_limit`, which
   is a *different* concurrency knob; it proves parity for the workspace-graph refresh, not for
   `traverse`.
 
@@ -568,7 +568,7 @@ Hot spots for a whole-machine scan, in order: the double `stat` per entry; and �
 | A directory of only empty files | `bytes: 0` but `entries: N`, `uncertain: false` — not "empty" | `:401-415` |
 | A symlink as the target root | `uncertain: true` (rejected by the guard) | `:312-318` |
 
-The empty-directory row is why `workspace.rs:1840` gates on `entries == 0` rather than `bytes == 0`: a target containing 10 000 zero-byte files is a real build artifact tree with real
+The empty-directory row is why `workspace.rs:1878` gates on `entries == 0` rather than `bytes == 0`: a target containing 10 000 zero-byte files is a real build artifact tree with real
   reclaimable inodes, and gating on bytes would silently classify it as empty.
 
 **Max depth or file-count budget?** **None, in this module.** There is no depth cap, no entry cap,
@@ -614,17 +614,17 @@ Otherwise: no `unwrap`, no `expect`, no slicing, and no integer casts in the pro
 
 **This is measurement, not authorization.** A measurement taken at scan time says nothing about
   the state at delete time — a build can start between the two. The architecture handles that one
-  layer up: `cleanup.rs:4988-5013` re-runs `workspace_member_activity` *and*
+  layer up: `cleanup.rs:5011-5036` re-runs `workspace_member_activity` *and*
   `measure_single_target` immediately before deletion and converts any `Recent` verdict, any fresh
   `newest`, and any `uncertain` into a hard `Err` that blocks the transaction
-  (`cleanup.rs:4727`, `:4985-4990`, `:4736-4744`, `:4996-5001`). That is invariant 3 in [the
+  (`cleanup.rs:4738`, `:4985-4990`, `:4736-4744`, `:4996-5001`). That is invariant 3 in [the
   overview](overview.md) implemented, and it is the reason this module can be as trusting as it
   is.
 
 ## 9. Testing
 
 **The briefing's premise is wrong: `traverse.rs` does have an inline test module.**
-  `traverse.rs:1065-1536` — 581 lines, 18 tests, all under `#[cfg(test)] mod tests`:
+  `traverse.rs:1069-1588` — 519 lines, 20 tests, all under `#[cfg(test)] mod tests`:
 
 | Test | Line | What it establishes |
 |---|---|---|
@@ -638,7 +638,7 @@ Otherwise: no `unwrap`, no `expect`, no slicing, and no integer casts in the pro
 `tests/end_to_end.rs` and `tests/cli_contract.rs` give indirect end-to-end coverage:
   `end_to_end.rs:205-210` asserts a real artifact is *sized* through the JSON contract (`bytes >= 8192`, and the human formatter agrees), and `end_to_end.rs:50-70` backdates both files and
   directories — with a `windows`-specific helper, because directory mtime is part of the verdict
-  (`workspace.rs:6315-6337`).
+  (`workspace.rs:6452-6474`).
 
 `scripts/release-benchmark.py` is a genuine indirect gate: `COUNTER_KEYS` (`:230-240`) includes
   `groups_measured`, `reportable`, and `bytes`, and `TIMING_KEYS` (`:223-232`) includes
@@ -666,7 +666,7 @@ Filesystem measurement is the easiest thing in this project to test against a fi
   §11). Four gaps:
 
 1. **Allocated-vs-apparent is asserted for one sparse file, and nowhere else.**
-   `single_and_batched_target_measures_agree` (`src/traverse.rs:1077`) creates
+   `single_and_batched_target_measures_agree` (`src/traverse.rs:1081`) creates
    a hole with `set_len` and requires the batched inventory and
    `measure_single_target` to report the same `bytes`, and on Unix requires
    that figure to be below the apparent length. A compressed NTFS file, an
@@ -678,14 +678,14 @@ Filesystem measurement is the easiest thing in this project to test against a fi
    `traverse.rs` constructs a permission error, a mid-walk deletion, an EMFILE, or a vanished
      file; the batch-vs-single parity test (`:1079-1122`) runs on a healthy temp dir where every
   `stat` succeeds. The *consequences* of uncertainty are well covered
-   (`workspace.rs:2212-2221`, `cleanup.rs:4728-4733`), but the module's ability to *produce*
+   (`workspace.rs:2250-2259`, `cleanup.rs:4739-4744`), but the module's ability to *produce*
      `uncertain` from each failure mode (walk error `:413-418`, `symlink_metadata` error
-     `:382-388`, `modified()` error `traverse.rs:432-435`, `filesize` error `traverse.rs:455-459`, `entries` overflow
+     `:382-388`, `modified()` error `traverse.rs:436-439`, `filesize` error `traverse.rs:459-463`, `entries` overflow
      `:391-397`, `bytes` overflow `:448-454`) is untested per mode. The two overflow branches are
      unreachable in practice and untestable without injection.
 3. **The nested-repository boundary rule** — specifically the decision to
    exclude the boundary directory's own mtime (`:566-569`) — is verified only indirectly, by
-   `workspace.rs:2953-2983`, which tests that a *recent output file* does not protect a
+   `workspace.rs:3016-3046`, which tests that a *recent output file* does not protect a
    workspace and a *recent source file* does. The nested-repo case the comment describes is not
    covered by any test I could find.
 4. **The directory-mtime rule is untested, and the one test that looks like it covers the rule
@@ -701,45 +701,45 @@ Filesystem measurement is the easiest thing in this project to test against a fi
 
 ## 10. Review checklist
 
-1. **`traverse.rs:199-201` / `:292-293`** — the two exits. Any change that can
+1. **`traverse.rs:203-205` / `:292-293`** — the two exits. Any change that can
    return a `TargetStats` without `uncertain` being set is a safety regression:
-    `traverse.rs:20` promises no partial scan is presented as complete, and `cleanup.rs:4728-4733`
+    `traverse.rs:20` promises no partial scan is presented as complete, and `cleanup.rs:4739-4744`
       turns `uncertain` into a block.
-2. **`traverse.rs:202` + `:511-513`** — the dedup guard that keeps caller indices unique before
+2. **`traverse.rs:206` + `:511-513`** — the dedup guard that keeps caller indices unique before
    `walk_roots` (`:604-610`) can assert uniqueness (`dua-core lib.rs:659`). If you add a second
      producer of indices, keep the dedup — and remember that the *first* occurrence of an index
      wins, so a repeated index now silently drops the second path rather than measuring it.
-3. **`traverse.rs:199-201` vs `:199-201`** — the doc promises "input order", the
-   code delivers "index-sorted order". They agree only because `workspace.rs:1768-1773` uses
+3. **`traverse.rs:203-205` vs `:199-201`** — the doc promises "input order", the
+   code delivers "index-sorted order". They agree only because `workspace.rs:1806-1811` uses
      `.enumerate()`. Either fix the doc or document the uniqueness + ascending precondition.
-4. **`measure_single_target` (`traverse.rs:394`) and the Windows arm of
+4. **`measure_single_target` (`traverse.rs:398`) and the Windows arm of
    `note_inventory_entry` (`:474`)** — the re-stat. Linux and macOS inventory
    read the walker's metadata instead. The proof path must keep the re-stat:
    it is the vanish check immediately before `cargo clean`. An inventory
    shortcut that disagrees with `measure_single_target` on a stable tree is
    a stop, not a fix to the proof function.
-5. **`workspace.rs:2107-2115` vs `filesize-0.2.0/src/lib.rs:58-126`**
+5. **`workspace.rs:2145-2153` vs `filesize-0.2.0/src/lib.rs:58-126`**
    — the `SizeMetric` label is a second, hand-maintained statement about which platform branch of
      a dependency actually ran. Change one cfg, change both.
-6. **`traverse.rs:332-388` vs `:480-500`** (and `:525-545` vs `:564-584`) —
+6. **`traverse.rs:332-384` vs `:480-500`** (and `:525-545` vs `:564-584`) —
    the exclusion rule is written twice per function, once for descent and once for evidence. Any
      change to one copy must be made to the other, and nothing enforces it.
-7. **`traverse.rs:662-672` vs `:479`** — `fs::metadata` (follows symlinks) in the
+7. **`traverse.rs:666-676` vs `:479`** — `fs::metadata` (follows symlinks) in the
    activity path against `fs::symlink_metadata` (does not) in the sizing path. The asymmetry is
-     documented at `traverse.rs:314-315`; confirm it is still wanted rather than inherited.
-8. **`traverse.rs:412-415`, `:481-484`, `:488-491`, `:511-514`** — the four
+     documented at `traverse.rs:318-319`; confirm it is still wanted rather than inherited.
+8. **`traverse.rs:416-419`, `:481-484`, `:488-491`, `:511-514`** — the four
    `uncertain` sites in the single path. They discard the error, so the diagnostic a user can
-     eventually see (`workspace.rs:1826-1830`) names the group but not the cause. If the project
+     eventually see (`workspace.rs:1864-1868`) names the group but not the cause. If the project
      ever wants actionable "permission denied on X", this is the place to thread it.
-9. **`traverse.rs:182`** — `meta.is_file()` is the only byte-contributing
+9. **`traverse.rs:186`** — `meta.is_file()` is the only byte-contributing
    branch. Adding sockets, or trusting `entry.file_type` from the walk instead of the fresh
      `symlink_metadata`, changes the byte total and the Windows behaviour of `filesize`'s
      `canonicalize` in ways nothing in the suite would catch.
-10. **`traverse.rs:416` / `:558-568`** — `Recent(t)` carries the first recent
-    timestamp, not the max. Every current caller discards it (`workspace.rs:2150`,
-      `cleanup.rs:4995`), which is the only reason this is not a determinism bug. A caller that
+10. **`traverse.rs:420` / `:558-568`** — `Recent(t)` carries the first recent
+    timestamp, not the max. Every current caller discards it (`workspace.rs:2188`,
+      `cleanup.rs:5018`), which is the only reason this is not a determinism bug. A caller that
       starts reading `t` inherits scheduling nondeterminism.
-11. **`traverse.rs:410-417` / `:555-556`** — the activity guard reads the mtime of every entry
+11. **`traverse.rs:414-421` / `:555-556`** — the activity guard reads the mtime of every entry
     it walks, **including directories**, and the walk root is not excluded. Any change that
     filters the guard down to regular files silently changes which projects count as active, and
-    the existing test (`traverse.rs:644-656`) would not notice.
+    the existing test (`traverse.rs:648-660`) would not notice.

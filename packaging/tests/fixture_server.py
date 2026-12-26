@@ -23,6 +23,7 @@ server. HTTP (not HTTPS) is used deliberately, so the driver must also set
 from __future__ import annotations
 
 import argparse
+import hashlib
 import http.server
 import os
 import shutil
@@ -76,15 +77,52 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
             self._send(404, b"not found", "text/plain")
             return
 
+        if asset.endswith(".sha256"):
+            binary_asset = asset[: -len(".sha256")]
+            binary_control = self.root / CONTROL_DIR / binary_asset
+            binary_mode = self._read_control(binary_control, "mode", MODE_OK)
+            binary_target = target.with_name(binary_asset)
+            if (
+                binary_mode in (MODE_WRONG_VERSION, MODE_WRONG_PRODUCT)
+                and binary_target.is_file()
+            ):
+                # A rewritten candidate must carry a sidecar matching its own
+                # bytes, or the installer would reject at the checksum before
+                # ever reaching the identity check under test.
+                payload = self._override_or_stub(
+                    binary_control, binary_target, binary_mode
+                )
+                digest = hashlib.sha256(payload).hexdigest()
+                self._send(
+                    200,
+                    f"{digest}  {binary_asset}\n".encode(),
+                    "application/octet-stream",
+                )
+                return
+
         payload = target.read_bytes()
         if mode == MODE_EMPTY:
             payload = b""
         elif mode == MODE_CORRUPT:
             payload = payload + b"tampered"
         elif mode in (MODE_WRONG_VERSION, MODE_WRONG_PRODUCT):
-            payload = _rewrite_version_stub(target, mode)
+            payload = self._override_or_stub(control, target, mode)
 
         self._send(200, payload, "application/octet-stream")
+
+    @classmethod
+    def _override_or_stub(cls, control: Path, target: Path, mode: str) -> bytes:
+        override = cls._read_control_bytes(control, "payload")
+        if override is not None:
+            return override
+        return _rewrite_version_stub(target, mode)
+
+    @staticmethod
+    def _read_control_bytes(control: Path, key: str) -> bytes | None:
+        path = control.parent / f"{control.name}.{key}"
+        if not path.is_file():
+            return None
+        return path.read_bytes()
 
     @staticmethod
     def _read_control(control: Path, key: str, default):
