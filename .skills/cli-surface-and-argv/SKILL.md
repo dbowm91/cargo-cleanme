@@ -209,8 +209,8 @@ generated text per shell.
 
 Two rules make the alias safe, and both are **usage errors (exit 2)**:
 
-- A **cleanup flag handed to a read-only or local-only subcommand** — `scan`,
-  `config`, `update` — is refused, never silently discarded
+- A **cleanup flag handed to a non-cleanup subcommand** — `scan`, `config`,
+  `update` — is refused, never silently discarded
   (`src/cli.rs:637-639`).
 - The **same** override at both levels is ambiguous, and is refused
   (`src/cli.rs:707-714`).

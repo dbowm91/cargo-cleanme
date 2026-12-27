@@ -18,10 +18,10 @@ projection (`show`, `src/config.rs:483-485`); editor resolution
 
 **Does not own** — any policy *decision* (`config.rs` validates shape and range;
 scope and recency belong to `policy::resolve`, `src/policy.rs:20-59`, and the
-CLI-over-config merge of the *cleanup policy* to `src/main.rs:348-363`; see
+CLI-over-config merge of the *cleanup policy* to `src/main.rs:354-369`; see
 [Policy & scope](04-policy-and-scope.md)); any authorization decision
 (`cleanup.allowed_output_roots` is carried and absoluteness-checked here,
-interpreted by `cleanup::is_authorized`, `src/cleanup.rs:1417-1425`; see
+interpreted by `cleanup::is_authorized`, `src/cleanup.rs:1420-1428`; see
 [Cleanup](09-cleanup.md)); process launching (`editor.rs` resolves,
 `src/main.rs:274-284` spawns); persisted discovery state, a separate file with its
 own atomic publish (see [Discovery state](06-discovery-state.md)).
@@ -53,28 +53,28 @@ setting.
 | `[scan]` | `unignore` | `Vec<PathBuf>` | `[]` (`:49`, `:59`) | Exact absolute directories re-included beneath ignored trees. Not globs — a component-wise prefix test (`p.starts_with(u)`) resolved by `Filters::disposition` (`src/discovery.rs:57-75`). Must be absolute (`config.rs:133-135`). |
 | `[scan]` | `learned_root_retention_days` | `u32` | `30` (`src/config.rs:67-69`, `:51`) | How long a learned developer root survives after the last project observation. `0` disables expiration (`config.toml:14-15`). Accepted range `0..=3650`, enforced in `load` (`:118-122`). |
 | `[cleanup]` | `allowed_output_roots` | `Vec<PathBuf>` | `[]` (`:24-25`) | Authorization for already-private output outside the `clean ROOT` sandbox. Must be absolute (`:136-138`). See below. |
-| `[cleanup.policy]` | `min_reclaimable_bytes` | `u64` | `0` (`:32-33`) | Minimum reclaimable size for a group. `--min-reclaimable-bytes` replaces it when supplied (`src/main.rs:346-351`). |
-| `[cleanup.policy]` | `min_inactive_seconds` | `Option<u64>` | `None` (`:34`) | Optional *extra* quiet age on top of the safety recency guard. `--older-than` wins (`src/main.rs:352`). Values above `u64::MAX / 1_000_000_000` are rejected (`config.rs:139-145`). |
-| `[cleanup.policy]` | `include` | `Vec<String>` | `[]` (`:35-36`) | Globs a cleanup unit's **workspace root** must match to be selected at all (`src/cleanup.rs:2592-2602`). |
-| `[cleanup.policy]` | `exclude` | `Vec<String>` | `[]` (`:37-38`) | Globs that prune a cleanup unit's workspace root (`src/cleanup.rs:2603-2613`). |
+| `[cleanup.policy]` | `min_reclaimable_bytes` | `u64` | `0` (`:32-33`) | Minimum reclaimable size for a group. `--min-reclaimable-bytes` replaces it when supplied (`src/main.rs:352-357`). |
+| `[cleanup.policy]` | `min_inactive_seconds` | `Option<u64>` | `None` (`:34`) | Optional *extra* quiet age on top of the safety recency guard. `--older-than` wins (`src/main.rs:358`). Values above `u64::MAX / 1_000_000_000` are rejected (`config.rs:139-145`). |
+| `[cleanup.policy]` | `include` | `Vec<String>` | `[]` (`:35-36`) | Globs a cleanup unit's **workspace root** must match to be selected at all (`src/cleanup.rs:2595-2605`). |
+| `[cleanup.policy]` | `exclude` | `Vec<String>` | `[]` (`:37-38`) | Globs that prune a cleanup unit's workspace root (`src/cleanup.rs:2606-2616`). |
 
 **`include`/`exclude` select on the *workspace root*, not the output root.** Both
 globsets are matched against `unit.root` — the workspace root of the cleanup
-unit — at `src/cleanup.rs:2592-2613`, and the skip reasons say so
+unit — at `src/cleanup.rs:2595-2616`, and the skip reasons say so
 ("cleanup policy: workspace root is not included"). The physical output root is
 not what these two lists select on, and the `globset` is compiled per run from
-the merged list (`src/cleanup.rs:2329-2330`, `compile_policy_globs`,
-`src/cleanup.rs:3586-3596`).
+the merged list (`src/cleanup.rs:2332-2333`, `compile_policy_globs`,
+`src/cleanup.rs:3589-3599`).
 
 ### `scan.root` — an exclusive override, and Full outranks it
 
 A rootless `cargo cleanme scan` is a Full reconciliation and **never** consults
 the configured root: `policy::resolve` returns from its `full` arm before
 `config.root` is read (`src/policy.rs:20-29`), so configuration cannot narrow
-the canonical reconciliation command (`src/main.rs:1686-1690`). `scan --known` and
+the canonical reconciliation command (`src/main.rs:1719-1723`). `scan --known` and
 the Routine cleanup scope both resolve with `full: false` and no CLI root, so
 *there* the configured root *is* the scope — an exclusive Explicit override
-rather than an extra root to add (`src/policy.rs:31`, `src/main.rs:1173-1183`). A
+rather than an extra root to add (`src/policy.rs:31`, `src/main.rs:1196-1206`). A
 CLI root outranks the configured one wherever both are present
 (`src/policy.rs:31`).
 
@@ -137,13 +137,13 @@ values are exactly the defaults.
 field is *currently inert*. It authorizes a **location** for deletion of output
 already private but outside the `clean ROOT` sandbox; entries must be absolute
 directory roots, not globs, and symlink roots are invalid
-(`src/cleanup.rs:1014-1045`). An allowed root authorizes a private path that
+(`src/cleanup.rs:1017-1048`). An allowed root authorizes a private path that
 sits outside the cleanup root. It does not admit `Uncertain`, and it is not
 what makes an idle shared or external artifact directory cleanable: authorization "never
 manufactures ownership proof and cannot promote ExternalUnproven to private"
 (`config.toml:33-36`; ADR 001, C002), restated as a hard contract at
-`src/cleanup.rs:974-979`. An empty list "preserves M004-style containment"
-(`config.toml:36`, `src/cleanup.rs:977`) and is the shipped default. The
+`src/cleanup.rs:977-982`. An empty list "preserves M004-style containment"
+(`config.toml:36`, `src/cleanup.rs:980`) and is the shipped default. The
 subtlety: the field "is currently operationally redundant because PrivateBounded
 output is normally workspace-contained, but is preserved for schema
 compatibility" (`config.toml:37-38`) — a retained extension point, not dead
@@ -154,7 +154,7 @@ is [overview invariant 2](overview.md#8-cross-cutting-invariants).
 
 Every pattern in `include`, `exclude` and `scan.ignore` is compiled with
 `globset::Glob::new` (`src/config.rs:95`; recompiled per use at
-`src/discovery.rs:22`, `src/cleanup.rs:2251`), always with default `globset`
+`src/discovery.rs:22`, `src/cleanup.rs:2254`), always with default `globset`
 construction: no `literal_separator`, no `backslash_escape` override,
 case-sensitive. So `*` crosses path separators, `/` is not special on Windows,
 and matching is `globset`'s own: both sides are `/`-spelled, because
@@ -272,7 +272,7 @@ migration shim.
 file is missing, then `load`s it. It never overwrites: a malformed file stays
 malformed and stays on disk (`:326` — creation is attempted only when the
 file is absent; `malformed_config_is_not_replaced_automatically`,
-`:1127-1137`). Used by `scan` (`src/main.rs:1361-1364`), `clean` (`src/main.rs:330-338`)
+`:1127-1137`). Used by `scan` (`src/main.rs:1389-1392`), `clean` (`src/main.rs:330-338`)
 and `config show` (`src/main.rs:253-256`).
 
 `ensure_exists` (`:345-350`), documented at `:350` as "Ensure a config editor
@@ -570,7 +570,7 @@ What must remain true for this surface to stay safe:
    `hard_link` (`:425-432`); a malformed config is never replaced (`config.rs:1127-1137`).
 5. **`allowed_output_roots` is authorization, not ownership proof.** It must
    never be read as a way to make an unproven class actionable (`config.toml:33-36`;
-   `src/cleanup.rs:1412-1421`; [overview invariant
+   `src/cleanup.rs:1415-1424`; [overview invariant
    2](overview.md#8-cross-cutting-invariants)). "Operationally redundant"
    (`config.toml:37-38`) does not mean unvalidated — it is still absoluteness-
    checked at `:125-127`.

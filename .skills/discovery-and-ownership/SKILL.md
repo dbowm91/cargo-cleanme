@@ -168,9 +168,10 @@ directory, when there is one, and the working directory itself
 
 - **The universe may only ever grow.** The operator's roots are *added* to the
   Routine roots, never substituted for them (`src/main.rs:1203-1214`). A wider
-  universe can only reclassify `shared` bytes to `private`; the reverse — the
-  only direction that could promote an unproven shared output into something
-  the engine would delete — is unreachable by construction.
+  universe can only reclassify `private` bytes as `shared`: adding a
+  participant reveals a co-owner, never hides one. The reverse — narrowing,
+  which could promote a shared output to private and let the engine delete
+  bytes an unseen project still uses — is unreachable by construction.
 - **The working directory joins only when the Routine scope does not already
   reach it** (`src/main.rs:1365-1378`). It may not be *inside* a routine root,
   and it may not *contain* one. The second exclusion is a measurement, not a

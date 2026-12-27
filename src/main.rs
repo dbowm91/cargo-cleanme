@@ -338,6 +338,12 @@ fn run_config(
 /// symlink or indeterminately unreadable, in which case no cleanup runs.
 struct ResolvedCleanup {
     roots: Vec<std::path::PathBuf>,
+    /// The subset of `roots` that came from the operator's position.
+    ///
+    /// Provenance has to survive the guarded retry: reclassifying an
+    /// operator-admitted root as automatic would reapply the maintainability
+    /// rule and could silently omit a root the operator chose.
+    operator_roots: Vec<std::path::PathBuf>,
     scope_label: &'static str,
     state_generation: Option<u64>,
     omitted_diagnostics: Vec<String>,
@@ -372,6 +378,7 @@ struct ResolvedCleanup {
 fn resolved_explicit(roots: Vec<std::path::PathBuf>, generation: Option<u64>) -> ResolvedCleanup {
     ResolvedCleanup {
         roots,
+        operator_roots: Vec::new(),
         scope_label: "explicit",
         state_generation: generation,
         omitted_diagnostics: Vec::new(),
@@ -891,13 +898,7 @@ fn run_engine_guarded(
     match attempt(&resolved.roots, premise.clone()) {
         Ok(report) => Ok(report),
         Err(AppError::InvalidRoot { path, reason }) if resolved.automatic => {
-            let entries: cargo_cleanme::policy::CleanupCandidates = resolved
-                .roots
-                .iter()
-                .cloned()
-                .map(|r| (r, cargo_cleanme::policy::RootProvenance::Automatic))
-                .collect();
-            match cargo_cleanme::policy::classify_cleanup_roots(entries) {
+            match cargo_cleanme::policy::classify_cleanup_roots(retry_candidates(resolved)) {
                 Ok(reclassified)
                     if reclassified.blocked.is_empty()
                         && reclassified
@@ -939,6 +940,26 @@ fn run_engine_guarded(
         }
         Err(e) => Err(e),
     }
+}
+
+/// The candidate set for the guarded retry, preserving operator provenance.
+///
+/// The initial admission classified every root by provenance before
+/// collapse. Rebuilding the retry set as all-automatic would reapply the
+/// maintainability rule to an operator root and could silently omit it.
+fn retry_candidates(resolved: &ResolvedCleanup) -> cargo_cleanme::policy::CleanupCandidates {
+    resolved
+        .roots
+        .iter()
+        .map(|root| {
+            let provenance = if resolved.operator_roots.contains(root) {
+                cargo_cleanme::policy::RootProvenance::Operator
+            } else {
+                cargo_cleanme::policy::RootProvenance::Automatic
+            };
+            (root.clone(), provenance)
+        })
+        .collect()
 }
 
 /// The fail-closed rule for a Full cleanup that proved nothing.
@@ -1016,7 +1037,7 @@ fn resolve_full_verdict(
     let proven_count = verdict.proven.len();
     let mut resolved = admit_automatic(
         verdict.admitted_roots(),
-        Vec::new(),
+        cargo_cleanme::policy::CleanupCandidates::new,
         "full",
         verdict.generation,
     )?;
@@ -1055,6 +1076,7 @@ fn resolve_full_from_learned(
         }
         return Ok(ResolvedCleanup {
             roots: Vec::new(),
+            operator_roots: Vec::new(),
             scope_label: "full",
             state_generation: None,
             omitted_diagnostics: Vec::new(),
@@ -1086,6 +1108,7 @@ fn resolve_full_from_learned(
     if state.learned_roots.is_empty() {
         return Ok(ResolvedCleanup {
             roots: Vec::new(),
+            operator_roots: Vec::new(),
             scope_label: "full",
             state_generation: state.last_full_at,
             omitted_diagnostics: Vec::new(),
@@ -1210,7 +1233,12 @@ fn resolve_cleanup_roots(
             // print its diagnostic twice, so load state once here.
             let home = directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf());
             let Some(home) = home else {
-                return admit_automatic(Vec::new(), Vec::new(), "routine", None);
+                return admit_automatic(
+                    Vec::new(),
+                    cargo_cleanme::policy::CleanupCandidates::new,
+                    "routine",
+                    None,
+                );
             };
             let load = cargo_cleanme::discovery_state::load_default();
             let generation = match &load {
@@ -1236,7 +1264,7 @@ fn resolve_cleanup_roots(
             // authorizes deletion.
             admit_automatic(
                 entries,
-                working_directory_entries(runner),
+                || working_directory_entries(runner),
                 "routine",
                 generation,
             )
@@ -1362,12 +1390,15 @@ fn sanitize_path(path: &std::path::Path) -> String {
 /// before collapse, collapse admitted paths only, remember omissions for the
 /// late pre-spawn recheck, and convert symlink/uncertain roots into a typed
 /// whole-scope block instead of a fatal error or a silent scope reduction.
-fn admit_automatic(
+fn admit_automatic<F>(
     entries: cargo_cleanme::policy::CleanupCandidates,
-    operator_entries: cargo_cleanme::policy::CleanupCandidates,
+    operator_entries: F,
     scope_label: &'static str,
     state_generation: Option<u64>,
-) -> Result<ResolvedCleanup, AppError> {
+) -> Result<ResolvedCleanup, AppError>
+where
+    F: FnOnce() -> cargo_cleanme::policy::CleanupCandidates,
+{
     // Automatic entries never produce a fatal classification error (only
     // Explicit does), but a panic would exit 101 outside the 0/1/2 contract.
     // Propagate as a usage error instead.
@@ -1379,11 +1410,12 @@ fn admit_automatic(
     // worktree, say — does not count as the routine scope reaching the
     // operator's directory.
     let operator_classified = if working_directory_is_unreached(&classified.admitted) {
-        cargo_cleanme::policy::classify_cleanup_roots(operator_entries)
+        cargo_cleanme::policy::classify_cleanup_roots(operator_entries())
             .map_err(|e| AppError::Config(format!("operator root classification failed: {e}")))?
     } else {
         cargo_cleanme::policy::ClassifiedRoots::default()
     };
+    let operator_roots = collapse_roots(operator_classified.admitted.clone());
     let mut classified = classified;
     classified.admitted.extend(operator_classified.admitted);
     classified.omitted.extend(operator_classified.omitted);
@@ -1423,6 +1455,7 @@ fn admit_automatic(
     };
     Ok(ResolvedCleanup {
         roots: collapse_roots(classified.admitted),
+        operator_roots,
         scope_label,
         state_generation,
         omitted_diagnostics,
@@ -2696,6 +2729,7 @@ mod tests {
     fn omitted_and_unproven_note_lines_escape_dynamic_details() {
         let resolved = ResolvedCleanup {
             roots: Vec::new(),
+            operator_roots: Vec::new(),
             scope_label: "full",
             state_generation: None,
             omitted_diagnostics: vec!["omitted \u{1b}[31mdir\u{202e}".into()],
@@ -2739,5 +2773,94 @@ mod tests {
             omitted_and_unproven_note_lines(&resolved, log).is_empty(),
             "log mode carries only its typed line"
         );
+    }
+
+    /// D5: the guarded retry reclassifies an operator root as operator, not
+    /// automatic, so the maintainability rule cannot silently omit it.
+    #[test]
+    fn automatic_retry_preserves_operator_provenance() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_path_buf();
+        let resolved = admit_automatic(
+            Vec::new(),
+            || {
+                vec![(
+                    path.clone(),
+                    cargo_cleanme::policy::RootProvenance::Operator,
+                )]
+            },
+            "routine",
+            None,
+        )
+        .expect("operator admission succeeds");
+        assert_eq!(resolved.roots.len(), 1, "the operator root is admitted");
+        let candidates = retry_candidates(&resolved);
+        assert_eq!(
+            candidates[0].1,
+            cargo_cleanme::policy::RootProvenance::Operator,
+            "retry preserves operator provenance: {candidates:?}"
+        );
+        let reclassified = cargo_cleanme::policy::classify_cleanup_roots(candidates)
+            .expect("reclassification succeeds");
+        assert!(
+            reclassified.blocked.is_empty(),
+            "operator root is not blocked: {:?}",
+            reclassified.blocked
+        );
+        assert!(
+            reclassified.omitted.is_empty(),
+            "operator root is not omitted: {:?}",
+            reclassified.omitted
+        );
+        assert_eq!(
+            collapse_roots(reclassified.admitted),
+            resolved.roots,
+            "retry keeps exactly the admitted root set"
+        );
+        let automatic = cargo_cleanme::policy::classify_cleanup_roots(vec![(
+            path,
+            cargo_cleanme::policy::RootProvenance::Automatic,
+        )])
+        .expect("automatic classification succeeds");
+        assert!(
+            automatic.omitted_paths().len() == 1,
+            "the same temp root would be omitted as automatic: {:?}",
+            automatic.omitted
+        );
+    }
+
+    /// D6: operator entries are only evaluated when the working directory is
+    /// not already reached by the admitted routine roots.
+    #[test]
+    fn automatic_admission_evaluates_operator_entries_only_when_unreached() {
+        let cwd = std::env::current_dir().unwrap();
+        let filesystem_root = cwd
+            .ancestors()
+            .last()
+            .expect("a filesystem root exists")
+            .to_path_buf();
+        let called = std::cell::Cell::new(false);
+        let resolved = admit_automatic(
+            vec![(
+                filesystem_root,
+                cargo_cleanme::policy::RootProvenance::Automatic,
+            )],
+            || {
+                called.set(true);
+                Vec::new()
+            },
+            "routine",
+            None,
+        )
+        .expect("automatic admission succeeds");
+        assert!(
+            !resolved.roots.is_empty(),
+            "the filesystem root is admitted as reaching the working directory"
+        );
+        assert!(
+            !called.get(),
+            "operator entries are not evaluated when the routine scope reaches the working directory"
+        );
+        assert!(resolved.operator_roots.is_empty());
     }
 }

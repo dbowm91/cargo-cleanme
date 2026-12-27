@@ -38,6 +38,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import re
 import sys
 from pathlib import Path
@@ -627,6 +628,33 @@ def self_test() -> int:
         [p for p in inline_problems if "completed" in p or "Eggpack candidate builds" in p],
         True,
     )
+
+    # The validator's tag/source binding must fail closed when the tag cannot
+    # be resolved: an unverified manifest is not a verified one.
+    validator_path = ROOT / "scripts" / VALIDATOR
+    spec = importlib.util.spec_from_file_location("validate_staged_release", validator_path)
+    if spec is None or spec.loader is None:
+        failures.append(f"could not load scripts/{VALIDATOR} for its binding self-test")
+        print(f"  FAIL could not load scripts/{VALIDATOR} for its binding self-test")
+    else:
+        validator = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(validator)
+        matching = validator.source_revision_problem("v0.1.0", "a" * 40, "a" * 40)
+        mismatch = validator.source_revision_problem("v0.1.0", "a" * 40, "b" * 40)
+        unresolved = validator.source_revision_problem("v0.1.0", "a" * 40, None)
+        if matching is not None:
+            failures.append(f"a matching source revision was rejected: {matching}")
+            print("  FAIL a matching source revision was rejected")
+        elif mismatch is None or unresolved is None:
+            failures.append(
+                "a mismatched or unresolvable tag binding was accepted: "
+                f"mismatch={mismatch!r}, unresolved={unresolved!r}"
+            )
+            print("  FAIL a mismatched or unresolvable tag binding was accepted")
+        else:
+            print(
+                "  ok   matching, mismatched, and unresolvable tag bindings are discriminated"
+            )
 
     if failures:
         print(

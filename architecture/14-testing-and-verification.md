@@ -8,7 +8,7 @@
 
 The verification apparatus does three distinct jobs. The third is what makes it unusual.
 
-**(a) Product behaviour.** 674 declared inline `#[test]` functions in `src/`, plus three
+**(a) Product behaviour.** 676 declared inline `#[test]` functions in `src/`, plus three
 integration suites: one drives the compiled binary as a subprocess, one drives the library's
 scan entry point in-process, and one exercises real linked Git worktrees with nonstandard
 Cargo output paths. Between them they cover ownership proof, cleanup authorization, the
@@ -42,7 +42,7 @@ were the premises, and is any of them unchecked?*
 
 | Layer | Location | Count | What it can catch | What it cannot catch |
 |---|---|---:|---|---|
-| Inline unit tests | `src/**/*.rs`, in-file `#[cfg(test)] mod tests` | 674 declared `#[test]` | Logic errors, ownership/authorization decisions, argument construction, refactor regressions | Anything needing a real process, filesystem, or network; any premise of a fake |
+| Inline unit tests | `src/**/*.rs`, in-file `#[cfg(test)] mod tests` | 676 declared `#[test]` | Logic errors, ownership/authorization decisions, argument construction, refactor regressions | Anything needing a real process, filesystem, or network; any premise of a fake |
 | Integration — CLI contract | `tests/cli_contract.rs` (5,590 lines) | 89 `#[test]` | The subprocess boundary end to end: argv normalization, exit codes, JSON shape, log-line shape, `--stats` stream discipline, selector behaviour, usage conflicts, stale-learned-root admission, repeated-root noise bounds, incomplete-discovery stage counts, real Cargo failure summaries, default Routine execution against real Cargo | Internals of `run()`; anything on a real machine; platform-gated cases are excluded on other lanes |
 | Integration — end to end | `tests/end_to_end.rs` (840 lines) | 4 `#[test]` | Full production-pipeline scans against synthetic trees with real mtimes, under both a filtered Routine scope and an explicit scope | Cleanup, update, config editing |
 | Integration — linked Git worktrees | `tests/git_worktrees.rs` (185 lines) | 1 `#[test]` | Real linked Git worktrees with per-checkout `[build] target-dir`: separate outputs simulate as private, shared and external targets remain ineligible, and the custom output paths survive a dry run | Requires `git` on the lane (the fixture creates real linked worktrees) |
@@ -102,13 +102,13 @@ from `src/`, never copied between documents.
 
 | File | `#[test]` | `mod tests` opens at | Total lines | Lines in test module |
 |---|---:|---:|---:|---:|
-| `src/cleanup.rs` | 163 | 5663 (`tests`) | 14758 | 9096 |
+| `src/cleanup.rs` | 163 | 5666 (`tests`) | 14856 | 9191 |
 | `src/workspace.rs` | 99 | 2831 (`tests`) | 7874 | 5044 |
 | `src/update.rs` | 57 | 1491 (`tests`) | 3296 | 1806 |
 | `src/discovery.rs` | 46 | 1215 (`tests`) | 2871 | 1657 |
 | `src/interactive.rs` | 79 | 1594 (`tests`) | 3390 | 1797 |
 | `src/config.rs` | 22 | 488 (`tests`) | 1402 | 915 |
-| `src/main.rs` | 14 | 2166 (`tests`) | 2743 | 578 |
+| `src/main.rs` | 16 | 2199 (`tests`) | 2866 | 668 |
 | `src/cli.rs` | 63 | 976 (`tests`) | 2868 | 1893 |
 | `src/policy.rs` | 26 | 849 (`tests`) | 1695 | 847 |
 | `src/discovery_state.rs` | 20 | 744 (`tests`) | 1519 | 776 |
@@ -120,24 +120,24 @@ from `src/`, never copied between documents.
 | `src/editor.rs` | 7 | 228 (`tests`) | 392 | 165 |
 | `src/error.rs` | 0 | — | 17 | — |
 | `src/lib.rs` | 0 | — | 16 | — |
-| **Total** | **674** | | **47669** | |
+| **Total** | **676** | | **47890** | |
 
-**The platform split is derived and matched against execution on the host.** 674 `#[test]`
-functions exist in `src/`; **672 compile on Linux x86_64**, because two are gated to the other
+**The platform split is derived and matched against execution on the host.** 676 `#[test]`
+functions exist in `src/`; **674 compile on Linux x86_64**, because two are gated to the other
 platforms (`config.rs:883`, `#[cfg(windows)]`, and `discovery.rs:1746`,
 `#[cfg(any(target_os = "macos", windows))]`). Beyond that, 53 more are `#[cfg(unix)]` and five
 are Linux-only (`config.rs:1329`, `discovery.rs:1766`, `output.rs:302`, `traverse.rs:1567`,
 `workspace.rs:7013`), so the other two lanes compile smaller sets. The four derived figures are
-672 on Linux x86_64, 671 on the aarch64 Linux host (the extra exclusion is the x86_64-only case
-at `config.rs:1329`), 668 on macOS x86_64, and 616 on Windows msvc. The aarch64 Linux host's
-**671** test names were listed by `cargo test --lib --bins -- --list` on 2026-12-27 (657
-library and 14 binary tests); the other three platform figures remain derived.
+674 on Linux x86_64, 673 on the aarch64 Linux host (the extra exclusion is the x86_64-only case
+at `config.rs:1329`), 670 on macOS x86_64, and 618 on Windows msvc. The aarch64 Linux host's
+**673** test names were listed by `cargo test --lib --bins -- --list` on 2026-12-27 (657
+library and 16 binary tests); the other three platform figures remain derived.
 
 Those figures count `src/`, which is the **lib target and the bin target
-together** — `src/main.rs`'s fourteen tests live in the binary, not in the library.
+together** — `src/main.rs`'s sixteen tests live in the binary, not in the library.
 A CI lane prints one number per *target*, so the Linux x86_64 lane's library line reads
-**658**, not 672, and the Windows lane's reads **603**, not 616. The difference
-is `main.rs`'s tests, and on Windows one of the fourteen is excluded.
+**658**, not 674, and the Windows lane's reads **603**, not 618. The difference
+is `main.rs`'s tests, and on Windows one of the sixteen is excluded.
 
 Platform-gated tests mean a green local run does not mean a green run
 elsewhere — which is the whole reason the OS matrix exists, and the reason
@@ -151,12 +151,12 @@ about it.
 > figures above come from a brace-tracking evaluation against
 > `rustc --print cfg --target <triple>`, cross-checked against
 > `cargo test --lib --bins -- --list` on the host platform. The host set is
-> **671** (657 library and 14 binary), confirmed 2026-12-27. The Windows total is
-> **derived**, not executed: it derives **603** library and **13** binary tests on
-> Windows — **616** in total, over 58 excluded tests. The macOS total is likewise
-> derived: 654 library and 14 binary names (**668**), not re-run.
+> **673** (657 library and 16 binary), confirmed 2026-12-27. The Windows total is
+> **derived**, not executed: it derives **603** library and **15** binary tests on
+> Windows — **618** in total, over 58 excluded tests. The macOS total is likewise
+> derived: 654 library and 16 binary names (**670**), not re-run.
 
-`cleanup.rs` (163) + `workspace.rs` (99) = 262 of 674 = **38.9%**. The two largest and most
+`cleanup.rs` (163) + `workspace.rs` (99) = 262 of 676 = **38.8%**. The two largest and most
 safety-critical modules — authorization, ownership proof, pre-spawn decision, and the `cargo
 metadata` resolution everything depends on — hold roughly two fifths of the unit tests. That
 allocation is correct, and it is the one place the pyramid is emphatically *not* inverted.
@@ -164,7 +164,7 @@ allocation is correct, and it is the one place the pyramid is emphatically *not*
 ### The structural observation: the testing is inverted
 
 The convention is a separate `tests/` tree beside a lean `src/`. This crate does the
-opposite. `cleanup.rs` is 14,758 lines of which **9,096 are test code** — 62% of that file is
+opposite. `cleanup.rs` is 14,856 lines of which **9,191 are test code** — 62% of that file is
 fake-Cargo runners and assertion bodies. `workspace.rs` is 7,874 lines, 5,044 of them tests.
 `report.rs` runs the other way: its test module opens at line 182 of its 454 lines, after
 nearly all of its 180 production lines, so the rendering tests sit *below* the production
@@ -172,8 +172,8 @@ code they exercise.
 
 The consequence for review is concrete. Opening `src/cleanup.rs` to understand the pre-spawn
 decision puts 9,096 lines of test code and `FakeCleanupRunner` variants
-(`cleanup.rs:5663`-`14758`) between the reader and nearly all production code. Locate the
-boundary first — `mod tests {` at `cleanup.rs:5663` — and read upward. Do not infer "few
+(`cleanup.rs:5666`-`14856`) between the reader and nearly all production code. Locate the
+boundary first — `mod tests {` at `cleanup.rs:5666` — and read upward. Do not infer "few
 tests" from a file's position in the tree, and do not count `cleanup.rs` as production code
 when estimating where complexity lives.
 
@@ -183,19 +183,19 @@ when estimating where complexity lives.
 
 ### The test-double architecture
 
-Two process seams keep almost all of the 674 declared tests from spawning a real `cargo`:
+Two process seams keep almost all of the 676 declared tests from spawning a real `cargo`:
 
 - **`CargoRunner`** — `src/workspace.rs:29`. `fn run(&self, cwd: &Path, args: &[OsString]) -> io::Result<ProcessOutput>`.
 - **`CleanupRunner`** — declared in `src/cleanup.rs` for the destructive step, so cleanup is exercised while `cargo clean` is a no-op returning recorded bytes.
 
 Three test sites reach past the seam and drive the real `cargo` deliberately:
 `workspace.rs:7158` (`a_relative_root_resolves_the_same_workspaces_as_its_absolute_spelling`),
-`cleanup.rs:9663` (`real_temp_project_preview_and_execute_with_redirected_target`)
-and `cleanup.rs:9856` (both inside
+`cleanup.rs:9666` (`real_temp_project_preview_and_execute_with_redirected_target`)
+and `cleanup.rs:9859` (both inside
 `real_cargo_package_selector_preserves_sibling_workspace_artifacts`).
 
 A third real-Cargo call is made by *production* code rather than by a test, and it is the
-one that matters for R7 below: `runtime_clean_capabilities` (`cleanup.rs:5482`) shells out to
+one that matters for R7 below: `runtime_clean_capabilities` (`cleanup.rs:5485`) shells out to
 `cargo --version` to decide which selectors the host Cargo supports. That is why a
 *selector* case can still be sensitive to the host's Cargo version even where the Cargo it
 drives is a fake: the capability gate is consulted before any command is built.
@@ -208,9 +208,9 @@ Two further seams remove the remaining side effects:
 ### Catalogue of fakes
 
 Production impls, for contrast: `SystemCargoRunner` (`workspace.rs:63`),
-`SystemCleanupRunner` (`cleanup.rs:1372`, impls `CargoRunner` at `:1374` and `CleanupRunner` at
-`:1380`), `WorkspaceCleanupAdapter<'_>` (`cleanup.rs:3932`), `ProofRefreshMeter<'_>`
-(`cleanup.rs:4137`), `HttpEnvironment` (`update.rs:983`), `IndicatifRenderer`
+`SystemCleanupRunner` (`cleanup.rs:1375`, impls `CargoRunner` at `:1374` and `CleanupRunner` at
+`:1380`), `WorkspaceCleanupAdapter<'_>` (`cleanup.rs:3935`), `ProofRefreshMeter<'_>`
+(`cleanup.rs:4140`), `HttpEnvironment` (`update.rs:983`), `IndicatifRenderer`
 (`progress.rs:208`), `NoopObserver` (`progress.rs:57`).
 
 | Test fake | File:line | Failure mode simulated |
@@ -223,14 +223,14 @@ Production impls, for contrast: `SystemCargoRunner` (`workspace.rs:63`),
 | `RecordingRunner` | `workspace.rs:7096` (impl 7219) | Records `(cwd, args)` so a test asserts argument *construction*, not the fake's result |
 | `FixtureEnvironment` | `update.rs:1501` (impl 1684) | Replaces network, `curl` discovery, process globals; drives `staging` and a fixed `version` (`update.rs:1504`). Records **its own** staging paths (`created_staging`, `update.rs:1508`) so leak evidence is invocation-scoped rather than a scan of the temp directory — see [§7](#7-the-false-green-problem) |
 | `TestObserver` | `progress.rs:65` (impl 107) | Records semantic events (`phases`, `visited`, `pruned`, `manifests`, `workspaces`, `cargo_failures`) — deliberately not refresh counts, which are renderer-side |
-| `FakeCleanupRunner` | `cleanup.rs:5891` (impls 6106 / 6129 / 6214) | The workhorse. Records every call; `remove_on_execute` and `unresolved_manifest` toggle Execute's delete and the unresolved-manifest block |
-| `ChangingTargetRunner` | `cleanup.rs:9153` (impls 9481 / 9501) | `target` changes between calls — the first-generation race |
-| `PerPathFailRunner` | `cleanup.rs:9300` (impls 9626 / 9669) | One manifest path fails to locate; proves the *entire* selected scope is blocked, not just the failing unit |
-| `RaceRunner` | `cleanup.rs:10271` (impls 10609 / 10635 / 10698) | Mutates the filesystem on the *second* `metadata` call — between scan and final proof; `clean_calls` proves no clean was staged |
-| `BuildChangingRunner` | `cleanup.rs:10555` (impls 10865 / 10910) | Swaps `build/<hash>` between resolution passes; targets marker-qualification revalidation |
-| `StagedCargo` | `cleanup.rs:11120` (impls 11394 / 11522 / 11532 / 11632) | Returns `"mock cargo clean success"` — a clean that succeeds *without deleting*, so the test asserts the call, not the filesystem |
-| `ParallelProbeRunner` | `cleanup.rs:11412` (impls 11662 / 11675) | Tracks peak concurrent `metadata` calls; proves the parallel fan-out is real |
-| `MetadataMutationRunner` | `cleanup.rs:11451` (impls 11702 / 11747) | Wraps `StagedCargo`, mutating emitted metadata (`MetadataMutation` at `cleanup.rs:11445`: `WorkspaceRoot`, `AddMember`, `Malformed`) after the inner call |
+| `FakeCleanupRunner` | `cleanup.rs:5894` (impls 6106 / 6129 / 6214) | The workhorse. Records every call; `remove_on_execute` and `unresolved_manifest` toggle Execute's delete and the unresolved-manifest block |
+| `ChangingTargetRunner` | `cleanup.rs:9156` (impls 9481 / 9501) | `target` changes between calls — the first-generation race |
+| `PerPathFailRunner` | `cleanup.rs:9303` (impls 9626 / 9669) | One manifest path fails to locate; proves the *entire* selected scope is blocked, not just the failing unit |
+| `RaceRunner` | `cleanup.rs:10274` (impls 10609 / 10635 / 10698) | Mutates the filesystem on the *second* `metadata` call — between scan and final proof; `clean_calls` proves no clean was staged |
+| `BuildChangingRunner` | `cleanup.rs:10558` (impls 10865 / 10910) | Swaps `build/<hash>` between resolution passes; targets marker-qualification revalidation |
+| `StagedCargo` | `cleanup.rs:11123` (impls 11394 / 11522 / 11532 / 11632) | Returns `"mock cargo clean success"` — a clean that succeeds *without deleting*, so the test asserts the call, not the filesystem |
+| `ParallelProbeRunner` | `cleanup.rs:11415` (impls 11662 / 11675) | Tracks peak concurrent `metadata` calls; proves the parallel fan-out is real |
+| `MetadataMutationRunner` | `cleanup.rs:11454` (impls 11702 / 11747) | Wraps `StagedCargo`, mutating emitted metadata (`MetadataMutation` at `cleanup.rs:11448`: `WorkspaceRoot`, `AddMember`, `Malformed`) after the inner call |
 | `MetadataOnly` | `tests/end_to_end.rs:73` (impl 75) | Integration-suite Cargo stub — the only fake outside `src/` |
 
 Two deserve a note. `RecordingRunner` carries a comment (`workspace.rs:7091-7093`) stating
@@ -259,10 +259,10 @@ prevent, with the premise stated in the test's own doc comment.
 
 **Not defensible, and significant.**
 
-- **`src/main.rs` (2743 lines, 14 tests).** The composition root. It *is* covered —
+- **`src/main.rs` (2866 lines, 16 tests).** The composition root. It *is* covered —
   `cli_contract.rs` runs the binary as a subprocess, so `main()` and `run()` execute in 87 of
-  the 89 cases, and the fourteen inline tests pin the orchestrator's own decisions
-  (the interactive surface's three endings, and the report verdict). The Cargo-failure cases check real process behavior, bounded human grouping,
+  the 89 cases, and the sixteen inline tests pin the orchestrator's own decisions
+  (the interactive surface's three endings, the report verdict, and the guarded-retry provenance and lazy working-directory join). The Cargo-failure cases check real process behavior, bounded human grouping,
   and unchanged JSON diagnostic coverage. This remains black-box coverage of an opaque
   process: nothing asserts on `run()`'s structure, and the exit-code table is only as complete
   as the cases someone remembered to write. The two pipelines are joined here and nowhere
@@ -309,7 +309,7 @@ Its test module opens at line 1070 and contains **20** `#[test]` functions. For 
 that walks the entire filesystem — parallel size and recency measurement, symlink and
 `CACHEDIR.TAG` handling, `ReadDir` error attribution, pruning — that is low. The
 parallel-probe machinery has a dedicated counting fake in `cleanup.rs`
-(`ParallelProbeRunner`, `cleanup.rs:11412`); `traverse.rs` has nothing comparable.
+(`ParallelProbeRunner`, `cleanup.rs:11415`); `traverse.rs` has nothing comparable.
 
 `source_activity` is declared at `src/traverse.rs:677` and has exactly two call sites in the
 crate, both inside its own test module: `src/traverse.rs:1485-1501`. **There is no
@@ -439,7 +439,7 @@ Twenty-six run on every platform, sixty-two are `#[cfg(unix)]` because they need
 | `log_mode_fatal_error_is_one_bounded_stderr_line_and_no_stdout` | 3376 | A fatal error is a bounded stderr line; stdout stays empty, so a consumer reads one stream |
 | `json_and_human_output_are_unchanged_by_log_mode` | 3419 | Adding the third format did not perturb the two existing byte-for-byte outputs |
 | `log_is_an_explicit_value_and_invalid_formats_still_fail_closed` | 3465 | `log` is an accepted `--format` value; an unknown one still exits 2 (`cli_contract.rs:3481`) |
-| `scan_emits_exactly_one_json_document` | 3508 | The one-document-per-invocation invariant, asserted as a **source string**: `src/main.rs` must still contain `enum EmitReport` (`src/main.rs:1655-1659`). This is the closest automated evidence bearing on `clean --full`, and it does not run it — see below |
+| `scan_emits_exactly_one_json_document` | 3508 | The one-document-per-invocation invariant, asserted as a **source string**: `src/main.rs` must still contain `enum EmitReport` (`src/main.rs:1688-1692`). This is the closest automated evidence bearing on `clean --full`, and it does not run it — see below |
 | `json_update_refusal_emits_no_document_and_exits_non_zero` | 3678 | A forbidden-provenance `update` emits zero stdout bytes and exits 2, and its stdout is not even parseable as a success document |
 | `the_json_update_branch_prints_only_the_tested_seam` | 3729 | The only `cli_contract.rs` case that does not execute the binary: it reads `src/main.rs` and asserts the JSON branch has exactly one unterminated stdout write and prints `update_json_stream` |
 | `repeated_routine_runs_bound_stale_root_noise_without_mutating_state` | 4105 | Two Routine Simulate invocations over 100 missing hints retain one bounded summary, preserve state bytes and keep the healthy sibling selected |
@@ -460,7 +460,7 @@ There is **no automated live `clean --full` run in the evidence base**, though t
 What exists instead is `scan_emits_exactly_one_json_document`
 (`tests/cli_contract.rs:3508`), and its own doc comment is honest about the substitution: it
 runs a bounded `scan`, proves one document and one newline, and then asserts that
-`src/main.rs` still contains `enum EmitReport` (`src/main.rs:1655-1659`) — the guard that keeps
+`src/main.rs` still contains `enum EmitReport` (`src/main.rs:1688-1692`) — the guard that keeps
 `clean --full` from emitting two documents in a row. That is a **source-string guard**, the
 weakest link in this document's evidence: it would not notice a change that broke the guard's
 behaviour while leaving the identifier in place. It is the same shape as
@@ -932,17 +932,17 @@ test can report another actor's behaviour as its own.**
 **R7 — A test that failed on the current host, and what it took to fix it.**
 *(Corrective: C037 — `plans/implementation/artifact-discovery-cleanup/c037-host-cargo-dependent-selector-premise-corrective.md`.)*
 `cleanup::tests::real_temp_project_preview_and_execute_with_redirected_target`
-(`src/cleanup.rs:9663`) drives the **real** Cargo through `SystemCleanupRunner`,
+(`src/cleanup.rs:9666`) drives the **real** Cargo through `SystemCleanupRunner`,
 and production code inside that path shells out to the real one to learn the
-host's version: `runtime_clean_capabilities` (`src/cleanup.rs:5482`) reads
+host's version: `runtime_clean_capabilities` (`src/cleanup.rs:5485`) reads
 `cargo --version` and feeds it to `clean_capabilities_from_version`
 (`src/workspace.rs:255-260`), which enables `profile_selector` for exactly nine
 exact versions (1.89.0, 1.90.0, 1.91.1, 1.92.0, 1.93.1, 1.94.1, 1.95.0,
 1.98.1, 1.99.0), with `1.99.1` explicitly excluded and asserted as excluded at
-`src/cleanup.rs:4465`. The case's profile-selector step asserted
-`CleanOutcome::Previewed` (`src/cleanup.rs:7190` pre-fix), so on a host running
+`src/cleanup.rs:4468`. The case's profile-selector step asserted
+`CleanOutcome::Previewed` (`src/cleanup.rs:7193` pre-fix), so on a host running
 Cargo **1.99.1** the capability is false, the engine takes the fail-closed
-branch (`src/cleanup.rs:1655`) and reports `CleanOutcome::Skipped` with
+branch (`src/cleanup.rs:1658`) and reports `CleanOutcome::Skipped` with
 `CleanupReasonCode::SelectorUnsupported` — **no Cargo clean is invoked**, which
 is the safe direction. The *test* was what failed.
 
@@ -962,7 +962,7 @@ failing `--lib` target, so the whole 62-case `cli_contract` and 4-case
 
 **The repair states the premise and keeps the assertion tight in both
 directions.** The step now calls
-`assert_profile_preview_matches_host_premise` (`src/cleanup.rs:13528`), which
+`assert_profile_preview_matches_host_premise` (`src/cleanup.rs:13531`), which
 derives the expected outcome from `runtime_clean_capabilities()` — the
 product's own premise function — and asserts a *specific* outcome per premise:
 a qualified host must report `Previewed` and the output-union line, an
@@ -987,7 +987,7 @@ amended case.
 | `--profile` is dropped from the built command line | the new case **fails**: `--profile is missing from [...]` |
 
 The supported branch is no longer only reachable on a qualified host: the new
-`a_selector_reaches_the_cargo_command_line` (`src/cleanup.rs:13584`) pins that a
+`a_selector_reaches_the_cargo_command_line` (`src/cleanup.rs:13587`) pins that a
 `--profile` selector reaches `cargo clean` as `--profile <name>` and a
 `--package` selector as `--package <spec>`, with neither implying the other.
 That composition is host-independent, which is what the capability gate
@@ -1096,7 +1096,7 @@ review.
 
 | Module | Lines | Tests | Tests / prod. lines | Verdict |
 |---|---:|---:|---:|---|
-| `cleanup.rs` | 14758 | 163 | 163 / 5657 |Appropriate. Most safety-critical module has the most tests; the race fakes show the hard cases were found and pinned — and it is also the module that carried the long-standing red, R7, now corrected by C037 |
+| `cleanup.rs` | 14856 | 163 | 163 / 5660 |Appropriate. Most safety-critical module has the most tests; the race fakes show the hard cases were found and pinned — and it is also the module that carried the long-standing red, R7, now corrected by C037 |
 | `workspace.rs` | 7874 | 99 | 99 / 2829 |Appropriate, and the fakes are argument-focused rather than result-focused — the right instinct |
 | `update.rs` | 3296 | 57 | 57 / 1489 |Reasonable unit coverage, but this is the module whose defects (C011, C016, C017) escaped to production. Unit tests cannot see a transport that cannot reach its authority. Its transaction-hygiene evidence was briefly a false green too — see R6 |
 | `interactive.rs` | 3390 | 79 | 79 / 1592 |Good for a new module, and the only one that put the terminal behind a pure seam. Its *surface* — a real selection session — is covered nowhere outside the module, because the integration suite has no terminal |
@@ -1113,7 +1113,7 @@ review.
 | `domain.rs` | 507 | 1 | 1 / 478 |Defensible. Pure data, exercised transitively, with one well-premised test for the saturating counter conversion. Semantic *rules* live in the modules that interpret the types |
 | `error.rs` | 17 | 0 | — |Defensible |
 | `lib.rs` | 16 | 0 | — |Defensible |
-| `main.rs` | 2743 | 14 | 14 / 2164 |**Fourteen inline tests for the composition root**, added by C038 and extended since: the interactive surface's three endings, the report verdict, and the M018 coverage gate's three endings. Still thin — `cli_contract.rs` runs the binary as a subprocess and pins several non-zero exit paths, but `run()`'s structure remains opaque, and C023 established that the cleanup progress-bar ordering here is unreachable from the tests |
+| `main.rs` | 2866 | 16 | 16 / 2197 |**Sixteen inline tests for the composition root**, added by C038 and extended since: the interactive surface's three endings, the report verdict, the M018 coverage gate's three endings, and the guarded-retry provenance and lazy working-directory join. Still thin — `cli_contract.rs` runs the binary as a subprocess and pins several non-zero exit paths, but `run()`'s structure remains opaque, and C023 established that the cleanup progress-bar ordering here is unreachable from the tests |
 
 The contrast between `report.rs` and `output.rs` is the finding. The *human*
 renderer has 13 unusually strong tests, while the envelope layer below the log
@@ -1128,8 +1128,8 @@ versioned DTOs are exactly as unpinned as before.
 
 ### Behaviours a reviewer should treat as under-verified
 
-1. **`main.rs` composition and the exit-code table.** `run()` stitches the two pipelines together and maps outcomes to codes. **All three** codes are pinned: `1` asserted at `cli_contract.rs:1048` and `:3149`, `2` at `:968-973` and `:3451`, and `0` at `:2448` and `:2478` (the resolved-scope label test is at `:505`). The *distinct failure routes* are not all pinned — a usage error and a config error both surface as `2`, and nothing distinguishes them at the exit-code level. `src/main.rs:2159` shows the `full_incomplete` → 1 path. The cleanup pipeline has its own `Ok(1)` route — a failed unit or a blocked scope (`src/main.rs:977`) — now tested through the `scope_blocked.is_some()` shape M012A introduced, and M012A also made bare `cargo cleanme` a cleanup path, so `run()`'s dispatch is materially larger than when this list was written.
-2. **`clean --full` itself.** No *automated* live run exists; two manual live runs are recorded in [13 — Orchestration](13-orchestration.md) §10 (the 2026-10-21 exit-2 refusal and the 2026-12-08 exit-0 success). `policy::full_cleanup_roots` (`src/policy.rs:569-618`) fails closed with exit 2 only when no fresh generation exists (`src/policy.rs:574-580`); per-root unproven verdicts exit 1 (`src/policy.rs:586-611`). The only evidence is a source-string guard on `enum EmitReport` (`tests/cli_contract.rs:3538`, `src/main.rs:1656`). A pty harness, as C023 proposed for the progress-bar ordering, is the shape of thing that would close this properly.
+1. **`main.rs` composition and the exit-code table.** `run()` stitches the two pipelines together and maps outcomes to codes. **All three** codes are pinned: `1` asserted at `cli_contract.rs:1048` and `:3149`, `2` at `:968-973` and `:3451`, and `0` at `:2448` and `:2478` (the resolved-scope label test is at `:505`). The *distinct failure routes* are not all pinned — a usage error and a config error both surface as `2`, and nothing distinguishes them at the exit-code level. `src/main.rs:2192` shows the `full_incomplete` → 1 path. The cleanup pipeline has its own `Ok(1)` route — a failed unit or a blocked scope (`src/main.rs:998`) — now tested through the `scope_blocked.is_some()` shape M012A introduced, and M012A also made bare `cargo cleanme` a cleanup path, so `run()`'s dispatch is materially larger than when this list was written.
+2. **`clean --full` itself.** No *automated* live run exists; two manual live runs are recorded in [13 — Orchestration](13-orchestration.md) §10 (the 2026-10-21 exit-2 refusal and the 2026-12-08 exit-0 success). `policy::full_cleanup_roots` (`src/policy.rs:569-618`) fails closed with exit 2 only when no fresh generation exists (`src/policy.rs:574-580`); per-root unproven verdicts exit 1 (`src/policy.rs:586-611`). The only evidence is a source-string guard on `enum EmitReport` (`tests/cli_contract.rs:3538`, `src/main.rs:1689`). A pty harness, as C023 proposed for the progress-bar ordering, is the shape of thing that would close this properly.
 3. **`update_json` output shape** (`output.rs:1116-1144`). Bypasses `EnvelopeV1` and has its own `schema_version` literal at `output.rs:1118`. C022 added the four missing cases (`output.rs:1175`, `output.rs:1201`, `output.rs:1215`, `output.rs:1255`) plus the CLI failure-shape case; what remains unpinned is a successful live document and the schema reconciliation itself. See R3.
 4. **`output.rs` envelope field completeness.** `scan()` (`output.rs:118`) and `cleanup()` (`output.rs:174`): adding, removing, or renaming a field breaks no in-crate test. The 24 tests in the log, path and writer modules live below `pub mod log`, in `path_tests`, or in `writer_tests`; the four `update_tests` cover the other contract.
 5. **`report.rs` rendering is covered, but not end to end.** The 13 inline tests are strong; the default `--format text` path is never asserted through the binary.

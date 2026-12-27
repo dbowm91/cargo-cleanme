@@ -136,79 +136,564 @@ def fail(message: str) -> None:
     errors.append(message)
 
 
-def job_blocks(workflow: str) -> dict[str, str]:
-    """Split a workflow into `job id -> job text` by two-space job keys."""
-    jobs: dict[str, str] = {}
-    current: str | None = None
-    buffer: list[str] = []
-    for line in workflow.splitlines():
-        match = re.match(r"^  ([A-Za-z_][\w-]*):\s*$", line)
-        if match:
-            if current is not None:
-                jobs[current] = "\n".join(buffer)
-            current, buffer = match.group(1), [line]
+def _yaml_indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
+def _strip_yaml_comment(line: str) -> tuple[str, str]:
+    """Split a YAML line into code and trailing `#` comment outside quotes."""
+    quote: str | None = None
+    index = 0
+    while index < len(line):
+        char = line[index]
+        if quote == '"':
+            if char == "\\":
+                index += 2
+                continue
+            if char == '"':
+                quote = None
+        elif quote == "'":
+            if char == "'":
+                if index + 1 < len(line) and line[index + 1] == "'":
+                    index += 2
+                    continue
+                quote = None
+        else:
+            if char in ("'", '"'):
+                quote = char
+            elif char == "#" and (index == 0 or line[index - 1].isspace()):
+                return line[:index].rstrip(), line[index:].strip()
+        index += 1
+    return line.rstrip(), ""
+
+
+def _yaml_scalar(text: str) -> str:
+    value = text.strip()
+    if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
+        inner = value[1:-1]
+        out: list[str] = []
+        index = 0
+        escapes = {"n": "\n", "t": "\t", "r": "\r", '"': '"', "\\": "\\", "/": "/"}
+        while index < len(inner):
+            char = inner[index]
+            if char == "\\" and index + 1 < len(inner):
+                out.append(escapes.get(inner[index + 1], inner[index + 1]))
+                index += 2
+                continue
+            out.append(char)
+            index += 1
+        return "".join(out)
+    if len(value) >= 2 and value[0] == "'" and value[-1] == "'":
+        return value[1:-1].replace("''", "'")
+    return value
+
+
+def _split_flow_items(inner: str) -> list[str] | None:
+    items: list[str] = []
+    depth = 0
+    quote: str | None = None
+    start = 0
+    index = 0
+    while index < len(inner):
+        char = inner[index]
+        if quote == '"':
+            if char == "\\":
+                index += 2
+                continue
+            if char == '"':
+                quote = None
+        elif quote == "'":
+            if char == "'":
+                if index + 1 < len(inner) and inner[index + 1] == "'":
+                    index += 2
+                    continue
+                quote = None
+        else:
+            if char in ("'", '"'):
+                quote = char
+            elif char in "{[":
+                depth += 1
+            elif char in "}]":
+                depth -= 1
+                if depth < 0:
+                    return None
+            elif char == "," and depth == 0:
+                items.append(inner[start:index])
+                start = index + 1
+        index += 1
+    if quote is not None or depth != 0:
+        return None
+    items.append(inner[start:])
+    return items
+
+
+def _split_flow_key_value(part: str) -> tuple[str, str] | None:
+    depth = 0
+    quote: str | None = None
+    index = 0
+    while index < len(part):
+        char = part[index]
+        if quote == '"':
+            if char == "\\":
+                index += 2
+                continue
+            if char == '"':
+                quote = None
+        elif quote == "'":
+            if char == "'":
+                if index + 1 < len(part) and part[index + 1] == "'":
+                    index += 2
+                    continue
+                quote = None
+        else:
+            if char in ("'", '"'):
+                quote = char
+            elif char in "{[":
+                depth += 1
+            elif char in "}]":
+                depth -= 1
+            elif char == ":" and depth == 0:
+                return part[:index].strip(), part[index + 1 :].strip()
+        index += 1
+    return None
+
+
+def _parse_flow_value(text: str):
+    value = text.strip()
+    if value.startswith("{"):
+        return _parse_flow_map(value)
+    if value.startswith("["):
+        if not value.endswith("]"):
+            return None
+        inner = value[1:-1].strip()
+        if not inner:
+            return []
+        items = _split_flow_items(inner)
+        if items is None:
+            return None
+        parsed: list = []
+        for item in items:
+            decoded = _parse_flow_value(item)
+            if decoded is None:
+                return None
+            parsed.append(decoded)
+        return parsed
+    return _yaml_scalar(value)
+
+
+def _parse_flow_map(text: str) -> dict | None:
+    value = text.strip()
+    if not (value.startswith("{") and value.endswith("}")):
+        return None
+    inner = value[1:-1].strip()
+    if not inner:
+        return {}
+    items = _split_flow_items(inner)
+    if items is None:
+        return None
+    result: dict = {}
+    for item in items:
+        if not item.strip():
             continue
-        if current is not None:
-            buffer.append(line)
+        split = _split_flow_key_value(item)
+        if split is None:
+            return None
+        key_text, raw_value = split
+        key = _yaml_scalar(key_text)
+        parsed = _parse_flow_value(raw_value)
+        if parsed is None:
+            return None
+        result[key] = parsed
+    return result
+
+
+def _split_block_key_value(body: str) -> tuple[str, str] | None:
+    quote: str | None = None
+    index = 0
+    while index < len(body):
+        char = body[index]
+        if quote == '"':
+            if char == "\\":
+                index += 2
+                continue
+            if char == '"':
+                quote = None
+        elif quote == "'":
+            if char == "'":
+                if index + 1 < len(body) and body[index + 1] == "'":
+                    index += 2
+                    continue
+                quote = None
+        else:
+            if char in ("'", '"'):
+                quote = char
+            elif char == ":" and (index + 1 == len(body) or body[index + 1].isspace()):
+                return body[:index].strip(), body[index + 1 :].strip()
+        index += 1
+    return None
+
+
+def _parse_entry(raw: str, number: int) -> dict | None:
+    code, comment = _strip_yaml_comment(raw)
+    if not code.strip():
+        return None
+    indent = _yaml_indent(code)
+    body = code[indent:]
+    sequence = False
+    if body == "-" or body.startswith("- "):
+        sequence = True
+        after = body[1:]
+        spaces = len(after) - len(after.lstrip(" "))
+        body = after.lstrip(" ")
+        item_indent = indent + 1 + spaces
+        if not body:
+            return {
+                "number": number,
+                "raw": raw,
+                "code": code,
+                "comment": comment,
+                "indent": indent,
+                "item_indent": item_indent,
+                "sequence": True,
+                "key": None,
+                "value": "",
+                "flow": None,
+            }
+    else:
+        item_indent = indent
+    if body.startswith("{"):
+        return {
+            "number": number,
+            "raw": raw,
+            "code": code,
+            "comment": comment,
+            "indent": indent,
+            "item_indent": item_indent,
+            "sequence": sequence,
+            "key": None,
+            "value": body,
+            "flow": body,
+        }
+    split = _split_block_key_value(body)
+    if split is None:
+        return {
+            "number": number,
+            "raw": raw,
+            "code": code,
+            "comment": comment,
+            "indent": indent,
+            "item_indent": item_indent,
+            "sequence": sequence,
+            "key": None,
+            "value": body,
+            "flow": None,
+        }
+    key_raw, value = split
+    return {
+        "number": number,
+        "raw": raw,
+        "code": code,
+        "comment": comment,
+        "indent": indent,
+        "item_indent": item_indent,
+        "sequence": sequence,
+        "key": _yaml_scalar(key_raw),
+        "value": value,
+        "flow": None,
+    }
+
+
+def _structure_entries(workflow: str) -> list[dict]:
+    entries: list[dict] = []
+    block_indent: int | None = None
+    for number, raw in enumerate(workflow.splitlines(), 1):
+        if block_indent is not None:
+            if raw.strip() == "" or _yaml_indent(raw) > block_indent:
+                continue
+            block_indent = None
+        entry = _parse_entry(raw, number)
+        if entry is None:
+            continue
+        entries.append(entry)
+        if entry["key"] is not None and re.fullmatch(r"[|>][0-9+-]*", entry["value"]):
+            block_indent = entry["item_indent"]
+    return entries
+
+
+def _mapping_indent(entry: dict) -> int:
+    if entry["sequence"] and entry["key"] is not None:
+        return entry["item_indent"]
+    return entry["indent"]
+
+
+def _root_indent(entries: list[dict]) -> int:
+    indents = [e["indent"] for e in entries if e["key"] is not None and not e["sequence"]]
+    return min(indents) if indents else 0
+
+
+def _permissions_from_flow_map(flow: dict) -> dict:
+    scopes = {
+        str(key).lower(): str(value).strip().lower()
+        for key, value in flow.items()
+        if isinstance(value, str)
+    }
+    return {"all": None, "scopes": scopes, "present": True, "raw": repr(flow)}
+
+
+def _permissions_from_text(text: str) -> dict:
+    value = text.strip()
+    if value.startswith("{"):
+        flow = _parse_flow_map(value)
+        if flow is not None:
+            return _permissions_from_flow_map(flow)
+        return {
+            "all": "write" if "write" in value.lower() else None,
+            "scopes": {},
+            "present": True,
+            "raw": value,
+        }
+    scalar = _yaml_scalar(value).lower()
+    if scalar == "read-all":
+        return {"all": "read", "scopes": {}, "present": True, "raw": ""}
+    if scalar == "write-all":
+        return {"all": "write", "scopes": {}, "present": True, "raw": ""}
+    if scalar in ("", "{}", "null", "~"):
+        return {"all": None, "scopes": {}, "present": True, "raw": ""}
+    return {
+        "all": "write" if "write" in scalar else "read",
+        "scopes": {},
+        "present": True,
+        "raw": scalar,
+    }
+
+
+def _permissions_from_entries(entries: list[dict], index: int) -> dict:
+    entry = entries[index]
+    if entry["value"].strip():
+        return _permissions_from_text(entry["value"])
+    base = entry["indent"]
+    children: list[dict] = []
+    for child in entries[index + 1 :]:
+        if child["indent"] <= base:
+            break
+        children.append(child)
+    if not children:
+        return {"all": None, "scopes": {}, "present": True, "raw": ""}
+    child_indent = min(item["indent"] for item in children)
+    scopes: dict[str, str] = {}
+    raw_parts: list[str] = []
+    for child in children:
+        if child["indent"] != child_indent:
+            continue
+        raw_parts.append(child["code"])
+        if child["key"] is not None:
+            scopes[child["key"].lower()] = _yaml_scalar(child["value"]).strip().lower()
+        elif child["flow"] is not None:
+            flow = _parse_flow_map(child["flow"])
+            if flow is not None:
+                scopes.update(_permissions_from_flow_map(flow)["scopes"])
+    return {
+        "all": None,
+        "scopes": scopes,
+        "present": True,
+        "raw": " ".join(raw_parts),
+    }
+
+
+def _permissions_has_write(permissions: dict | None) -> bool:
+    if permissions is None:
+        return False
+    if permissions.get("all") == "write":
+        return True
+    if any("write" in str(value).lower() for value in permissions.get("scopes", {}).values()):
+        return True
+    return "write" in permissions.get("raw", "").lower()
+
+
+def _permissions_states_contents(permissions: dict | None) -> bool:
+    if permissions is None:
+        return False
+    if permissions.get("all") in ("read", "write"):
+        return True
+    return "contents" in permissions.get("scopes", {})
+
+
+def top_level_permissions(workflow: str) -> dict | None:
+    """The parsed workflow-wide `permissions:` block, or None when absent."""
+    entries = _structure_entries(workflow)
+    root = _root_indent(entries)
+    for index, entry in enumerate(entries):
+        if (
+            entry["indent"] == root
+            and not entry["sequence"]
+            and entry["key"] == "permissions"
+        ):
+            return _permissions_from_entries(entries, index)
+    return None
+
+
+def _jobs(entries: list[dict]) -> dict[str, list[dict]]:
+    root = _root_indent(entries)
+    jobs_index: int | None = None
+    for index, entry in enumerate(entries):
+        if entry["indent"] == root and not entry["sequence"] and entry["key"] == "jobs":
+            jobs_index = index
+            break
+    if jobs_index is None:
+        return {}
+    job_entries: list[dict] = []
+    for entry in entries[jobs_index + 1 :]:
+        if entry["indent"] <= root:
+            break
+        job_entries.append(entry)
+    headers = [
+        entry
+        for entry in job_entries
+        if entry["key"] is not None and not entry["sequence"]
+    ]
+    if not headers:
+        return {}
+    job_indent = min(entry["indent"] for entry in headers)
+    jobs: dict[str, list[dict]] = {}
+    current: str | None = None
+    buffer: list[dict] = []
+    for entry in job_entries:
+        if (
+            entry["indent"] == job_indent
+            and not entry["sequence"]
+            and entry["key"] is not None
+        ):
+            if current is not None:
+                jobs[current] = buffer
+            current = entry["key"]
+            buffer = [entry]
+        elif current is not None:
+            buffer.append(entry)
     if current is not None:
-        jobs[current] = "\n".join(buffer)
+        jobs[current] = buffer
     return jobs
 
 
-def top_level_permissions(workflow: str) -> str:
-    """The workflow-wide `permissions:` block, which is the default for every job."""
-    match = re.search(r"^permissions:\n((?:  .*\n)+)", workflow, re.MULTILINE)
-    return match.group(1) if match else ""
+def _job_permissions(job_entries: list[dict]) -> dict | None:
+    if not job_entries:
+        return None
+    header = job_entries[0]
+    value = header["value"].strip()
+    if value.startswith("{"):
+        flow = _parse_flow_map(value)
+        if flow is not None and "permissions" in flow:
+            permissions_value = flow["permissions"]
+            if isinstance(permissions_value, dict):
+                return _permissions_from_flow_map(permissions_value)
+            return _permissions_from_text(str(permissions_value))
+        return None
+    properties = [
+        entry
+        for entry in job_entries[1:]
+        if entry["key"] is not None and not entry["sequence"]
+    ]
+    if not properties:
+        return None
+    property_indent = min(entry["indent"] for entry in properties)
+    for index, entry in enumerate(job_entries):
+        if index == 0:
+            continue
+        if (
+            entry["indent"] == property_indent
+            and not entry["sequence"]
+            and entry["key"] == "permissions"
+        ):
+            return _permissions_from_entries(job_entries, index)
+    return None
+
+
+def job_blocks(workflow: str) -> dict[str, str]:
+    """Split a workflow into `job id -> raw job text`."""
+    entries = _structure_entries(workflow)
+    jobs = _jobs(entries)
+    if not jobs:
+        return {}
+    lines = workflow.splitlines()
+    starts = sorted((job_entries[0]["number"], job) for job, job_entries in jobs.items())
+    blocks: dict[str, str] = {}
+    for index, (line_number, job) in enumerate(starts):
+        end = starts[index + 1][0] - 1 if index + 1 < len(starts) else len(lines)
+        blocks[job] = "\n".join(lines[line_number - 1 : end])
+    return blocks
 
 
 def job_level_write_jobs(workflow: str) -> list[str]:
     """Job ids whose job-level `permissions:` block requests a write scope."""
+    entries = _structure_entries(workflow)
     writers: list[str] = []
-    for job, body in job_blocks(workflow).items():
-        lines = body.splitlines()
-        index = 1  # skip the job's own header line
-        while index < len(lines):
-            match = re.match(r"^    permissions:\s*(.*)$", lines[index])
-            if match is None:
-                index += 1
-                continue
-            inline = match.group(1).strip()
-            if inline.startswith("#"):
-                inline = ""
-            if inline:
-                if inline == "write-all" or re.search(
-                    r"(?:^|[{,\s])[A-Za-z_-]+:\s*[\"']?(?:write|write-all)[\"']?(?:\s|,|}|$)",
-                    inline,
-                ):
-                    writers.append(job)
-                    break
-                index += 1
-                continue
-            index += 1
-            while index < len(lines):
-                child = lines[index]
-                if not child.strip() or child.lstrip().startswith("#"):
-                    index += 1
-                    continue
-                child_match = re.match(
-                    r"^      ([A-Za-z_-]+):\s*[\"']?([A-Za-z-]+)[\"']?(?:\s|$)",
-                    child,
-                )
-                if child_match is None:
-                    break
-                if child_match.group(2) == "write":
-                    writers.append(job)
-                    break
-                index += 1
-            if job in writers:
-                break
-        # End of the job's lines; move to the next job.
+    for job, job_entries in _jobs(entries).items():
+        if _permissions_has_write(_job_permissions(job_entries)):
+            writers.append(job)
     return writers
 
 
-USES_LINE = re.compile(
-    r'^\s*(?:-\s*)?uses:\s*"?([^"@\s]+)@([^"\s]+)"?\s*(?:#\s*(.*))?$'
-)
+def _action_scope(entries: list[dict], index: int) -> tuple[int, list[dict]]:
+    uses_entry = entries[index]
+    map_indent = _mapping_indent(uses_entry)
+    start = index
+    dash_indent = uses_entry["indent"] if uses_entry["sequence"] else None
+    if not uses_entry["sequence"]:
+        cursor = index - 1
+        while cursor >= 0:
+            previous = entries[cursor]
+            if previous["sequence"]:
+                if previous["item_indent"] == map_indent and previous["indent"] < map_indent:
+                    start = cursor
+                    dash_indent = previous["indent"]
+                break
+            if previous["indent"] >= map_indent:
+                start = cursor
+                cursor -= 1
+                continue
+            break
+    end = index + 1
+    cursor = index + 1
+    while cursor < len(entries):
+        following = entries[cursor]
+        if dash_indent is not None and following["sequence"] and following["indent"] <= dash_indent:
+            break
+        if following["indent"] < map_indent:
+            break
+        end = cursor + 1
+        cursor += 1
+    return map_indent, entries[start:end]
+
+
+def _action_toolchain_input(entries: list[dict], index: int) -> str | None:
+    map_indent, window = _action_scope(entries, index)
+    for position, entry in enumerate(window):
+        if _mapping_indent(entry) != map_indent or entry["key"] != "with":
+            continue
+        value = entry["value"].strip()
+        if value.startswith("{"):
+            flow = _parse_flow_map(value)
+            if flow is not None and isinstance(flow.get("toolchain"), str):
+                toolchain = flow["toolchain"].strip()
+                if toolchain:
+                    return toolchain
+            continue
+        if value:
+            continue
+        children = [child for child in window[position + 1 :] if child["indent"] > map_indent]
+        child_keys = [
+            child
+            for child in children
+            if child["key"] is not None and not child["sequence"]
+        ]
+        if not child_keys:
+            continue
+        child_indent = min(child["indent"] for child in child_keys)
+        for child in child_keys:
+            if child["indent"] == child_indent and child["key"] == "toolchain":
+                toolchain = _yaml_scalar(child["value"]).strip()
+                if toolchain:
+                    return toolchain
+    return None
 
 
 def check_workflow_action_pinning(
@@ -234,41 +719,78 @@ def check_workflow_action_pinning(
     write scope either; the generated release workflow is the documented
     exception because `check_workflow_cannot_publish` constrains its staging
     writer, so its call passes `allow_job_write=True`.
+
+    Every `dtolnay/rust-toolchain` step must also set a non-empty `toolchain:`
+    input. The action's input is singular and required, so a step without it
+    fails every job at runtime rather than installing a default toolchain.
     """
     problems: list[str] = []
+    entries = _structure_entries(workflow)
     top = top_level_permissions(workflow)
-    if not top.strip():
+    if top is None:
         problems.append("workflow declares no top-level permissions block")
     elif allow_write:
-        if "contents:" not in top:
+        if not _permissions_states_contents(top):
             problems.append("top-level permissions do not state a `contents:` scope")
-    else:
-        if "contents: read" not in top:
-            problems.append(
-                "workflow declares no top-level `contents: read` permissions"
-            )
-        if "contents: write" in top:
-            problems.append("workflow grants top-level write permissions")
+    elif _permissions_has_write(top):
+        problems.append("workflow grants top-level write permissions")
     if not allow_write and not allow_job_write:
         for job in job_level_write_jobs(workflow):
             problems.append(
                 f"job {job} grants job-level write permissions in a read-only workflow"
             )
-    for line_number, line in enumerate(workflow.splitlines(), 1):
-        stripped = line.strip()
-        if not (stripped.startswith("- uses:") or stripped.startswith("uses:")):
-            continue
-        match = USES_LINE.match(line)
+
+    def comment_has_text(comment: str) -> bool:
+        return bool(comment.lstrip("#").strip())
+
+    def validate_uses(
+        action_text: str,
+        entry: dict,
+        toolchain: str | None,
+        comment: str,
+    ) -> None:
+        value = action_text.strip()
+        match = re.fullmatch(r"([^@\s\"']+)@([^@\s\"']+)", value)
         if match is None:
-            problems.append(f"line {line_number} has an unparseable uses entry")
-            continue
-        action, ref, comment = match.groups()
+            problems.append(f"line {entry['number']} has an unparseable uses entry")
+            return
+        action, ref = match.groups()
         if not re.fullmatch(r"[0-9a-f]{40}", ref):
             problems.append(
                 f"{action} is not pinned to a full 40-hex commit SHA (ref {ref!r})"
             )
-        if require_version_comments and (not comment or not comment.strip()):
+        if require_version_comments and not comment_has_text(comment):
             problems.append(f"{action}@{ref} has no version comment")
+        if action == "dtolnay/rust-toolchain" or action.startswith("dtolnay/rust-toolchain/"):
+            if not toolchain:
+                problems.append(f"{action}@{ref} has no toolchain input")
+
+    for index, entry in enumerate(entries):
+        if entry.get("flow") is not None:
+            flow = _parse_flow_map(entry["flow"])
+            if flow is None:
+                if "uses" in entry["flow"]:
+                    problems.append(f"line {entry['number']} has an unparseable uses entry")
+                continue
+            if "uses" not in flow:
+                continue
+            uses_value = flow.get("uses")
+            if not isinstance(uses_value, str):
+                problems.append(f"line {entry['number']} has an unparseable uses entry")
+                continue
+            toolchain = None
+            with_value = flow.get("with")
+            if isinstance(with_value, dict):
+                candidate = with_value.get("toolchain")
+                if isinstance(candidate, str) and candidate.strip():
+                    toolchain = candidate.strip()
+            validate_uses(uses_value, entry, toolchain, entry.get("comment", ""))
+            continue
+        if entry["key"] != "uses":
+            continue
+        action_value = _yaml_scalar(entry["value"]).strip()
+        toolchain = _action_toolchain_input(entries, index)
+        validate_uses(action_value, entry, toolchain, entry.get("comment", ""))
     return problems
 
 
@@ -293,16 +815,16 @@ def check_workflow_cannot_publish(workflow: str) -> list[str]:
     problems: list[str] = []
 
     top = top_level_permissions(workflow)
-    if "contents: write" in top:
+    if top is None:
         problems.append(
-            "workflow-wide permissions grant `contents: write`; the default for "
+            "workflow declares no top-level permissions block; the default "
+            "token scope would be implicit"
+        )
+    elif _permissions_has_write(top):
+        problems.append(
+            "workflow-wide permissions grant a write scope; the default for "
             "every job must be read-only so write scope is only ever requested "
             "deliberately by the staging job"
-        )
-    elif top and "contents: read" not in top:
-        problems.append(
-            "workflow-wide permissions do not state `contents: read`; the "
-            "default token scope is then implicit"
         )
 
     write_jobs = set(job_level_write_jobs(workflow))
@@ -459,6 +981,42 @@ def self_test() -> int:
             "permissions:\n  contents: read\njobs:\n  build:\n    runs-on: ubuntu-latest\n",
             True,
         ),
+        (
+            "a workflow with no top-level permissions block is rejected",
+            draft_only.replace(
+                "permissions:\n  contents: read\n",
+                "",
+                1,
+            ),
+            True,
+        ),
+        (
+            "a flow-map read-only default is accepted",
+            draft_only.replace(
+                "permissions:\n  contents: read\n",
+                "permissions: { contents: read }\n",
+                1,
+            ),
+            False,
+        ),
+        (
+            "an empty explicit permissions map is accepted",
+            draft_only.replace(
+                "permissions:\n  contents: read\n",
+                "permissions: {}\n",
+                1,
+            ),
+            False,
+        ),
+        (
+            "read-all permissions are accepted",
+            draft_only.replace(
+                "permissions:\n  contents: read\n",
+                "permissions: read-all\n",
+                1,
+            ),
+            False,
+        ),
     ]
     for name, workflow, expect_problem in publish_cases:
         problems = check_workflow_cannot_publish(workflow)
@@ -521,6 +1079,142 @@ def self_test() -> int:
             ),
             True,
         ),
+        (
+            "read-all top-level permissions are accepted",
+            pin_base.replace(
+                "permissions:\n  contents: read\n", "permissions: read-all\n", 1
+            ),
+            False,
+        ),
+        (
+            "an empty explicit permissions map is accepted",
+            pin_base.replace(
+                "permissions:\n  contents: read\n", "permissions: {}\n", 1
+            ),
+            False,
+        ),
+        (
+            "a flow-map read-only permissions block is accepted",
+            pin_base.replace(
+                "permissions:\n  contents: read\n",
+                "permissions: { contents: read }\n",
+                1,
+            ),
+            False,
+        ),
+        (
+            "quoted read-only permissions keys are accepted",
+            pin_base.replace(
+                "permissions:\n  contents: read\n",
+                'permissions:\n  "contents": "read"\n',
+                1,
+            ),
+            False,
+        ),
+        (
+            "trailing whitespace on permissions lines is accepted",
+            pin_base.replace(
+                "permissions:\n  contents: read\n",
+                "permissions:   \n  contents: read   \n",
+                1,
+            ),
+            False,
+        ),
+        (
+            "a flow-map write permission is rejected",
+            pin_base.replace(
+                "permissions:\n  contents: read\n",
+                "permissions: { contents: write }\n",
+                1,
+            ),
+            True,
+        ),
+        (
+            "write-all permissions are rejected",
+            pin_base.replace(
+                "permissions:\n  contents: read\n", "permissions: write-all\n", 1
+            ),
+            True,
+        ),
+        (
+            "quoted write permission keys are rejected",
+            pin_base.replace(
+                "permissions:\n  contents: read\n",
+                'permissions:\n  "contents": "write"\n',
+                1,
+            ),
+            True,
+        ),
+        (
+            "a job-level flow-map write permission is rejected",
+            pin_base.replace(
+                "  build:\n",
+                "  build:\n    permissions: { contents: write }\n",
+            ),
+            True,
+        ),
+        (
+            "a job-level quoted write permission key is rejected",
+            pin_base.replace(
+                "  build:\n",
+                '  build:\n    permissions:\n      "pull-requests": "write"\n',
+            ),
+            True,
+        ),
+        (
+            "a job-level write at non-standard indentation is rejected",
+            (
+                "permissions:\n  contents: read\n"
+                "jobs:\n"
+                "  build:\n"
+                "      runs-on: ubuntu-latest\n"
+                "      permissions:\n"
+                "          contents: write\n"
+            ),
+            True,
+        ),
+        (
+            "a quoted uses key with a floating action is rejected",
+            pin_base.replace(
+                "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4",
+                '      - "uses": actions/checkout@v4 # v4',
+            ),
+            True,
+        ),
+        (
+            "extra dash spacing on a floating action is rejected",
+            pin_base.replace(
+                "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4",
+                "      -  uses: actions/checkout@v4 # v4",
+            ),
+            True,
+        ),
+        (
+            "a flow-map step with a floating action is rejected",
+            pin_base.replace(
+                "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4",
+                "      - { uses: actions/checkout@v4 } # v4",
+            ),
+            True,
+        ),
+        (
+            "a single-quoted uses value is accepted",
+            pin_base.replace(
+                "actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4",
+                "'actions/checkout@11d5960a326750d5838078e36cf38b85af677262' # v4",
+            ),
+            False,
+        ),
+        (
+            "a uses line inside a block scalar is not an action",
+            pin_base.replace(
+                "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n",
+                "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n"
+                "      - run: |\n"
+                "          uses: actions/checkout@v4\n",
+            ),
+            False,
+        ),
     ]
     for name, workflow, expect_problem in pin_cases:
         problems = check_workflow_action_pinning(workflow)
@@ -531,6 +1225,110 @@ def self_test() -> int:
             print(f"  FAIL {name}: expected {wanted}, got {verdict}")
         else:
             print(f"  ok   {name}")
+
+    # `dtolnay/rust-toolchain` takes one singular, required `toolchain:` input.
+    # A pin without it passes the SHA check and fails every job at runtime.
+    toolchain_sha = "2c7215f132e9ebf062739d9130488b56d53c060c"
+
+    def action_workflow(step: str) -> str:
+        return (
+            "permissions:\n  contents: read\n"
+            "jobs:\n"
+            "  build:\n"
+            "    steps:\n"
+            + step
+        )
+
+    toolchain_cases: list[tuple[str, str, bool]] = [
+        (
+            "a rust-toolchain step with a toolchain input is accepted",
+            action_workflow(
+                f"      - uses: dtolnay/rust-toolchain@{toolchain_sha} # stable\n"
+                "        with:\n"
+                "          toolchain: stable\n"
+            ),
+            False,
+        ),
+        (
+            "a rust-toolchain step without a toolchain input is rejected",
+            action_workflow(
+                f"      - uses: dtolnay/rust-toolchain@{toolchain_sha} # stable\n"
+            ),
+            True,
+        ),
+        (
+            "a rust-toolchain step with an empty toolchain input is rejected",
+            action_workflow(
+                f"      - uses: dtolnay/rust-toolchain@{toolchain_sha} # stable\n"
+                "        with:\n"
+                '          toolchain: ""\n'
+            ),
+            True,
+        ),
+        (
+            "a rust-toolchain step with a flow-map with input is accepted",
+            action_workflow(
+                f"      - uses: dtolnay/rust-toolchain@{toolchain_sha} # stable\n"
+                "        with: { toolchain: stable }\n"
+            ),
+            False,
+        ),
+        (
+            "a rust-toolchain step with with before uses is accepted",
+            action_workflow(
+                "      - name: Rust\n"
+                "        with:\n"
+                "          toolchain: stable\n"
+                f"        uses: dtolnay/rust-toolchain@{toolchain_sha} # stable\n"
+            ),
+            False,
+        ),
+        (
+            "a rust-toolchain step with a leading with key is accepted",
+            action_workflow(
+                "      - with:\n"
+                "          toolchain: stable\n"
+                f"        uses: dtolnay/rust-toolchain@{toolchain_sha} # stable\n"
+            ),
+            False,
+        ),
+        (
+            "quoted with and toolchain keys are accepted",
+            action_workflow(
+                f'      - "uses": dtolnay/rust-toolchain@{toolchain_sha} # stable\n'
+                '        "with":\n'
+                '          "toolchain": "1.89.0"\n'
+            ),
+            False,
+        ),
+        (
+            "a following step toolchain cannot satisfy a missing with input",
+            action_workflow(
+                f"      - uses: dtolnay/rust-toolchain@{toolchain_sha} # stable\n"
+                "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n"
+                "        with:\n"
+                "          toolchain: stable\n"
+            ),
+            True,
+        ),
+    ]
+    for name, workflow, expect_problem in toolchain_cases:
+        problems = check_workflow_action_pinning(workflow)
+        if bool(problems) != expect_problem:
+            verdict = "rejected" if problems else "accepted"
+            wanted = "rejected" if expect_problem else "accepted"
+            failures.append(f"{name}: expected {wanted}, got {verdict} ({problems or 'no problem'})")
+            print(f"  FAIL {name}: expected {wanted}, got {verdict}")
+        else:
+            print(f"  ok   {name}")
+    missing_toolchain = check_workflow_action_pinning(
+        action_workflow(f"      - uses: dtolnay/rust-toolchain@{toolchain_sha} # stable\n")
+    )
+    if any("has no toolchain input" in problem for problem in missing_toolchain):
+        print("  ok   a missing toolchain input is reported by name")
+    else:
+        failures.append(f"the toolchain diagnostic was not attributable: {missing_toolchain}")
+        print(f"  FAIL the toolchain diagnostic was not attributable: {missing_toolchain}")
 
     # The two real departures from the default policy: the Eggpack-generated
     # workflow carries SHA pins without comments, and the staged-release

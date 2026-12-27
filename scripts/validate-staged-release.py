@@ -87,6 +87,23 @@ def resolve_tag(tag: str) -> str | None:
     return result.stdout.strip() or None
 
 
+def source_revision_problem(
+    tag: str, revision: str, expected_revision: str | None
+) -> str | None:
+    """Why the manifest's source_revision cannot bind to `tag`, or None."""
+    if expected_revision is None:
+        return (
+            f"cannot resolve tag {tag} to a commit, so release-manifest.json "
+            f"source_revision {revision} cannot be verified"
+        )
+    if not revision.startswith(expected_revision):
+        return (
+            f"release-manifest.json source_revision {revision} is not the commit "
+            f"{tag} points at ({expected_revision})"
+        )
+    return None
+
+
 def contracted_assets() -> tuple[list[str], dict[str, str]]:
     with CONTRACT.open("rb") as handle:
         contract = tomllib.load(handle)
@@ -228,13 +245,12 @@ def main() -> int:
                     f"expected {args.tag!r}"
                 )
             revision = manifest.get("source_revision")
-            if revision:
-                expected_revision = resolve_tag(args.tag)
-                if expected_revision and not revision.startswith(expected_revision):
-                    fail(
-                        f"release-manifest.json source_revision {revision} is not the commit "
-                        f"{args.tag} points at ({expected_revision})"
-                    )
+            if isinstance(revision, str) and revision:
+                problem = source_revision_problem(
+                    args.tag, revision, resolve_tag(args.tag)
+                )
+                if problem is not None:
+                    fail(problem)
                 else:
                     note(f"manifest binds source revision {revision[:12]} to tag {args.tag}")
             else:

@@ -75,7 +75,7 @@ if ($Version -and $Version -notmatch '^\d+\.\d+\.\d+$') {
 # ---------------------------------------------------------------- host mapping
 # Triples and aliases below are contract projections; keep them in sync via
 # scripts/check-installer-contract.py.
-if (-not $IsWindows) {
+if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) {
     Stop-Install 'install.ps1 is the Windows installer. Use install.sh on Linux and macOS.'
 }
 

@@ -606,8 +606,8 @@ impl Cli {
         })
     }
 
-    /// A root-level cleanup flag handed to a read-only or local-only
-    /// subcommand is a usage error, never a silently discarded flag.
+    /// A root-level cleanup flag handed to a non-cleanup subcommand is a
+    /// usage error, never a silently discarded flag.
     ///
     /// `--full` selects a cleanup operation and the policy overrides
     /// select Cargo targets; neither means anything to `scan`, `config` or
@@ -615,7 +615,7 @@ impl Cli {
     /// honoured.
     ///
     /// `--interactive` is a cleanup flag too: it selects which cleanup units
-    /// are cleaned. A read-only subcommand has nothing to select, so the
+    /// are cleaned. A non-cleanup subcommand has nothing to select, so the
     /// flag is refused rather than ignored.
     fn reject_cleanup_flags_for(&self, subcommand: &str) -> Option<String> {
         let mut given: Vec<&str> = Vec::new();
@@ -654,8 +654,8 @@ impl Cli {
         }
         Some(format!(
             "`{subcommand}` does not accept {}: these are cleanup flags, and \
-             `cargo cleanme {subcommand}` is read-only. Run the cleanup without the \
-             subcommand, or run `{subcommand}` on its own.",
+             `cargo cleanme {subcommand}` is not a cleanup command. Run the cleanup \
+             without the subcommand, or run `{subcommand}` on its own.",
             given.join(", ")
         ))
     }
@@ -1656,7 +1656,7 @@ mod tests {
         );
     }
 
-    /// A scope selector or a policy override handed to a read-only
+    /// A scope selector or a policy override handed to a non-cleanup
     /// subcommand is a usage error, never a silently discarded flag.
     ///
     /// *Fails if:* the flag is accepted and discarded — the "worst
@@ -1904,8 +1904,8 @@ mod tests {
         );
     }
 
-    /// `--interactive` selects which cleanup units are cleaned, so a read-only
-    /// subcommand has nothing for it to select.
+    /// `--interactive` selects which cleanup units are cleaned, so a
+    /// non-cleanup subcommand has nothing for it to select.
     ///
     /// *Fails if:* the flag is silently ignored — the operator asked for an
     /// interactive selection and got a plain scan, which looks exactly like

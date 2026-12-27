@@ -5202,11 +5202,11 @@ fn a_scope_selector_on_a_read_only_subcommand_is_a_usage_error() {
     }
 }
 
-/// M019 test 6: a policy override handed to a read-only subcommand is a usage
-/// error.
+/// M019 test 6: a policy override handed to a non-cleanup subcommand is a
+/// usage error.
 ///
 /// *Fails if:* the override is ignored, as `--dry-run` is on `scan` — a
-/// `--profile` selects a Cargo target and means nothing to a read-only scan.
+/// `--profile` selects a Cargo target and means nothing to `scan` or `update`.
 #[test]
 fn a_policy_override_on_a_read_only_subcommand_is_a_usage_error() {
     let dir = tempfile::tempdir().unwrap();

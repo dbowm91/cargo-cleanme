@@ -51,10 +51,11 @@ This skill is about *how to change it without weakening it*.
 6. **The discovery universe may only ever grow.** ADR 009 widened the
    maintenance scope by adding the working directory — *added*, never
    substituted for the Routine roots (`src/main.rs:1203-1214`). A wider
-   universe can only reclassify `shared` bytes to `private`; it can never
-   promote an unproven shared output. Any change that **narrows** the
-   universe re-opens exactly the hazard invariant 1 exists to prevent, so
-   treat a narrowing change as a safety change, not a cleanup.
+   universe can only reclassify `private` bytes as `shared`: adding a
+   participant reveals a co-owner, never hides one. **Narrowing** is what can
+   promote `shared` bytes to `private` by hiding co-owners; any change that
+   narrows the universe re-opens exactly the hazard invariant 1 exists to
+   prevent, so treat a narrowing change as a safety change, not a cleanup.
 7. **An unproven learned root leaves the *candidate* set, never the
    *discovery* set.** The Full cleanup's gate is per-root
    (`src/policy.rs:551-620`): a learned root whose subtree could not be fully

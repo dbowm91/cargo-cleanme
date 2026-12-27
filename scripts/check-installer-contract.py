@@ -122,34 +122,216 @@ def git_recorded_mode(root: Path) -> str:
     return git_mode[0] if git_mode else ""
 
 
-def without_comments(text: str) -> str:
-    """Blank `#` comments (full-line and trailing) outside quoted strings."""
-    lines: list[str] = []
-    for line in text.splitlines():
-        quote: str | None = None
-        escaped = False
-        cut = len(line)
-        for index, char in enumerate(line):
+def _blank_span(chars: list[str], start: int, end: int) -> None:
+    """Blank a source span while preserving its newlines."""
+    for index in range(start, min(end, len(chars))):
+        if chars[index] != "\n":
+            chars[index] = " "
+
+
+def _strip_posix(text: str) -> str:
+    """Blank POSIX comments and heredoc bodies outside quoted strings."""
+    out = list(text)
+    size = len(text)
+    index = 0
+    quote: str | None = None
+    escaped = False
+    arithmetic_depth = 0
+    pending_heredocs: list[tuple[str, bool]] = []
+    while index < size:
+        char = text[index]
+        if quote is not None:
             if escaped:
                 escaped = False
-                continue
-            if char == "\\" and quote != "'":
+            elif char == "\\" and quote == '"':
                 escaped = True
+            elif char == quote:
+                quote = None
+            index += 1
+            continue
+        if char == "\\":
+            index += 2
+            continue
+        if char in ("'", '"'):
+            quote = char
+            index += 1
+            continue
+        if char == "#" and (
+            index == 0 or text[index - 1].isspace() or text[index - 1] in "(;|&"
+        ):
+            end = text.find("\n", index)
+            if end == -1:
+                end = size
+            _blank_span(out, index, end)
+            index = end
+            continue
+        if char == "$" and text.startswith("$((", index):
+            arithmetic_depth += 1
+            index += 3
+            continue
+        if (
+            arithmetic_depth > 0
+            and char == ")"
+            and index + 1 < size
+            and text[index + 1] == ")"
+        ):
+            arithmetic_depth -= 1
+            index += 2
+            continue
+        if arithmetic_depth == 0 and char == "<" and text.startswith("<<", index):
+            if text.startswith("<<<", index):
+                index += 3
                 continue
-            if quote is not None:
-                if char == quote:
+            cursor = index + 2
+            strip_tabs = False
+            if cursor < size and text[cursor] == "-":
+                strip_tabs = True
+                cursor += 1
+            while cursor < size and text[cursor] in " \t":
+                cursor += 1
+            delimiter: list[str] = []
+            while cursor < size and text[cursor] not in " \t\r\n;|&<>()":
+                current = text[cursor]
+                if current in ("'", '"'):
+                    marker = current
+                    cursor += 1
+                    while cursor < size and text[cursor] != marker:
+                        if marker == '"' and text[cursor] == "\\" and cursor + 1 < size:
+                            delimiter.append(text[cursor + 1])
+                            cursor += 2
+                            continue
+                        delimiter.append(text[cursor])
+                        cursor += 1
+                    if cursor < size:
+                        cursor += 1
+                elif current == "\\" and cursor + 1 < size:
+                    delimiter.append(text[cursor + 1])
+                    cursor += 2
+                else:
+                    delimiter.append(current)
+                    cursor += 1
+            if delimiter:
+                pending_heredocs.append(("".join(delimiter), strip_tabs))
+            index = cursor
+            continue
+        if char == "\n" and pending_heredocs:
+            index += 1
+            for delimiter, strip_tabs in pending_heredocs:
+                while index < size:
+                    line_end = text.find("\n", index)
+                    if line_end == -1:
+                        line_end = size
+                    line = text[index:line_end]
+                    candidate = line[:-1] if line.endswith("\r") else line
+                    comparison = candidate.lstrip("\t") if strip_tabs else candidate
+                    _blank_span(out, index, line_end)
+                    index = line_end + 1 if line_end < size else size
+                    if comparison == delimiter:
+                        break
+            pending_heredocs = []
+            continue
+        index += 1
+    return "".join(out)
+
+
+def _strip_powershell(text: str) -> str:
+    """Blank PowerShell comments and here-string bodies outside quoted strings."""
+    out = list(text)
+    size = len(text)
+    index = 0
+    quote: str | None = None
+    while index < size:
+        char = text[index]
+        if quote is not None:
+            if quote == "'":
+                if char == "'":
+                    if index + 1 < size and text[index + 1] == "'":
+                        index += 2
+                        continue
                     quote = None
+                index += 1
                 continue
-            if char in ("'", '"'):
-                quote = char
+            if char == "`":
+                index += 2
                 continue
-            if char == "#" and (
-                index == 0 or line[index - 1].isspace() or line[index - 1] in "(;|&"
-            ):
-                cut = index
-                break
-        lines.append(line[:cut])
-    return "\n".join(lines)
+            if char == '"':
+                if index + 1 < size and text[index + 1] == '"':
+                    index += 2
+                    continue
+                quote = None
+            index += 1
+            continue
+        if char == "`":
+            index += 2
+            continue
+        if char == "<" and index + 1 < size and text[index + 1] == "#":
+            depth = 1
+            cursor = index + 2
+            while cursor < size and depth > 0:
+                if text.startswith("<#", cursor):
+                    depth += 1
+                    cursor += 2
+                elif text.startswith("#>", cursor):
+                    depth -= 1
+                    cursor += 2
+                else:
+                    cursor += 1
+            _blank_span(out, index, cursor)
+            index = cursor
+            continue
+        if char == "#":
+            end = text.find("\n", index)
+            if end == -1:
+                end = size
+            _blank_span(out, index, end)
+            index = end
+            continue
+        if char == "@" and index + 1 < size and text[index + 1] in ("'", '"'):
+            marker = text[index + 1]
+            cursor = index + 2
+            while cursor < size and text[cursor] in " \t":
+                cursor += 1
+            if cursor < size and text[cursor] in "\r\n":
+                if text[cursor] == "\r" and cursor + 1 < size and text[cursor + 1] == "\n":
+                    body = cursor + 2
+                else:
+                    body = cursor + 1
+                closing = marker + "@"
+                scan = body
+                closing_end: int | None = None
+                while scan <= size:
+                    line_end = text.find("\n", scan)
+                    if line_end == -1:
+                        line_end = size
+                    line = text[scan:line_end]
+                    offset = line.find(closing)
+                    if offset != -1 and line[:offset].strip() == "":
+                        closing_end = scan + offset + len(closing)
+                        break
+                    if line_end == size:
+                        break
+                    scan = line_end + 1
+                if closing_end is not None:
+                    _blank_span(out, index, closing_end)
+                    index = closing_end
+                    continue
+            index += 1
+            continue
+        if char in ("'", '"'):
+            quote = char
+            index += 1
+            continue
+        index += 1
+    return "".join(out)
+
+
+def without_comments(text: str, language: str) -> str:
+    """Blank comments outside quoted strings for the requested language."""
+    if language == "posix":
+        return _strip_posix(text)
+    if language == "powershell":
+        return _strip_powershell(text)
+    raise ValueError(f"unsupported language: {language}")
 
 
 def check(root: Path, recorded_mode: str) -> list[str]:
@@ -182,13 +364,13 @@ def check(root: Path, recorded_mode: str) -> list[str]:
 
     posix = install_sh.read_text(encoding="utf-8")
     powershell = install_ps1.read_text(encoding="utf-8")
-    posix_code = without_comments(posix)
-    powershell_code = without_comments(powershell)
+    posix_code = without_comments(posix, "posix")
+    powershell_code = without_comments(powershell, "powershell")
 
-    posix_published, posix_fallback = posix_mapping(posix)
+    posix_published, posix_fallback = posix_mapping(posix_code)
     if not posix_published:
         fail("could not extract a host-to-target mapping from packaging/install.sh")
-    ps_published = powershell_mapping(powershell)
+    ps_published = powershell_mapping(powershell_code)
     if not ps_published:
         fail("could not extract a target mapping from packaging/install.ps1")
 
@@ -214,15 +396,18 @@ def check(root: Path, recorded_mode: str) -> list[str]:
             fail(f"packaging/install.ps1 names non-Windows contracted target {triple}")
 
     # The asset name each wrapper builds must match the contract expansion.
-    for label, text in (("packaging/install.sh", posix), ("packaging/install.ps1", powershell)):
+    for label, text in (
+        ("packaging/install.sh", posix_code),
+        ("packaging/install.ps1", powershell_code),
+    ):
         # The asset is always `<product>-<target>` with an optional `.exe`.
         if not re.search(r"[Pp]roduct\}?-\$?[Tt]arget|\$PRODUCT-\$TARGET", text):
             fail(f"{label} does not build the asset name from the product and target")
     for triple in sorted(assets):
-        if triple not in posix:
+        if triple not in posix_code:
             fail(f"packaging/install.sh does not name contracted target {triple}")
     for triple in sorted(windows_targets):
-        if triple not in powershell:
+        if triple not in powershell_code:
             fail(f"packaging/install.ps1 does not name contracted target {triple}")
     if "$asset.sha256" not in posix_code and not re.search(
         r'(?m)^\s*(?:export\s+)?SIDECAR=(?!"")\S', posix_code
@@ -230,13 +415,22 @@ def check(root: Path, recorded_mode: str) -> list[str]:
         fail("packaging/install.sh does not require a checksum sidecar")
     if "algorithm sha256" not in powershell_code.lower():
         fail("packaging/install.ps1 does not require a SHA-256 sidecar")
+    for core_only in ("IsWindows", "IsLinux", "IsMacOS"):
+        if re.search(rf"\${core_only}\b", powershell_code):
+            fail(
+                "packaging/install.ps1 uses the PowerShell Core-only automatic variable "
+                f"${core_only}"
+            )
 
     # Install names must be derived from the contract so `cargo cleanme` keeps
     # working. The base name appears as a product variable and the Windows
     # suffix is appended conditionally, so check the derivation rather than a
     # literal per-target string.
     base_install = install_names[next(iter(install_names))].removesuffix(".exe")
-    for label, text in (("packaging/install.sh", posix), ("packaging/install.ps1", powershell)):
+    for label, text in (
+        ("packaging/install.sh", posix_code),
+        ("packaging/install.ps1", powershell_code),
+    ):
         if base_install not in text:
             fail(f"{label} does not derive the contracted install name {base_install!r}")
         if ".exe" not in text:
@@ -255,10 +449,12 @@ def check(root: Path, recorded_mode: str) -> list[str]:
     # wrappers *document* that they never escalate, and a prose mention of sudo
     # must not read as an invocation of it.
     def code_only(text: str) -> str:
-        without_block = re.sub(r"(?s)\".*?\"", " ", text)
-        return re.sub(r"(?m)^\s*#.*$", " ", without_block)
+        return re.sub(r"(?s)\".*?\"", " ", text)
 
-    for label, text in (("packaging/install.sh", posix), ("packaging/install.ps1", powershell)):
+    for label, text in (
+        ("packaging/install.sh", posix_code),
+        ("packaging/install.ps1", powershell_code),
+    ):
         body = code_only(text)
         for label_match, pattern in (
             ("sudo", r"(^|[;&|(\s])sudo\s"),
@@ -598,6 +794,42 @@ def self_test() -> int:
             "# Get-FileHash -Algorithm sha256 $sidecar",
         ),
         "does not require a SHA-256 sidecar",
+    )
+    expect(
+        "a PowerShell block comment hiding the SHA-256 check is rejected",
+        edit(
+            "packaging/install.ps1",
+            "Get-FileHash -Algorithm sha256 $sidecar",
+            "<#\nGet-FileHash -Algorithm sha256 $sidecar\n#>",
+        ),
+        "does not require a SHA-256 sidecar",
+    )
+    expect(
+        "a PowerShell here-string hiding the SHA-256 check is rejected",
+        edit(
+            "packaging/install.ps1",
+            "Get-FileHash -Algorithm sha256 $sidecar",
+            '$doc = @"\nGet-FileHash -Algorithm sha256 $sidecar\n"@',
+        ),
+        "does not require a SHA-256 sidecar",
+    )
+    expect(
+        "a PowerShell Core-only IsWindows check is rejected",
+        lambda root: (root / "packaging/install.ps1").write_text(
+            (root / "packaging/install.ps1").read_text(encoding="utf-8")
+            + "\nif (-not $IsWindows) { exit 1 }\n",
+            encoding="utf-8",
+        ),
+        "Core-only automatic variable $IsWindows",
+    )
+    expect(
+        "a POSIX heredoc hiding the sidecar assignment is rejected",
+        edit(
+            "packaging/install.sh",
+            'SIDECAR="$ASSET.sha256"',
+            "cat <<'EOF'\nSIDECAR=\"$ASSET.sha256\"\nEOF",
+        ),
+        "does not require a checksum sidecar",
     )
     expect(
         "a direct PowerShell copy over the destination is rejected",

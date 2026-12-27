@@ -26,11 +26,11 @@ Since M018 it also owns the **per-root coverage ledger**
 
 - **Workspace resolution.** `manifests` are raw paths; turning them into
   workspaces, members and physical groups is `workspace::resolve_workspaces`
-  (`main.rs:1506`, see [Workspace](07-workspace.md)). Discovery never parses a
+  (`main.rs:1539`, see [Workspace](07-workspace.md)). Discovery never parses a
   manifest, never calls `cargo metadata`, and never asks Cargo where an output
   directory is.
 - **Sizing or activity.** No `mtime`, no byte counts —
-  `traverse.rs`/`workspace::analyze_groups` (`main.rs:1648-1654`).
+  `traverse.rs`/`workspace::analyze_groups` (`main.rs:1681-1687`).
 - **The inactivity decision.** `Active`/`Inactive`/`Uncertain`
   (`domain.rs:40-44`) is decided after physical grouping, on group ownership
   evidence.
@@ -71,13 +71,15 @@ module for exactly one function.
 `discover_manifests` is a one-line delegation (`:341-343`); all logic is in
 `discover_manifests_with_attribution`, and `discover_manifests` exists so that
 callers who do not want the per-entry attribution map do not have to pass a
-`false`. Callers: `main.rs:1730-1734` (with `options.stats`),
-`cleanup.rs:1410-1416`, `cleanup.rs:1866` and `cleanup.rs:3323` (the destructive
+`false`. Callers: `main.rs:1763-1767` (with `options.stats`),
+`cleanup.rs:1413-1419`, `cleanup.rs:1869` and `cleanup.rs:3326` (the destructive
 paths, without), `tests/end_to_end.rs:135`,
 `examples/traversal-qualification.rs:35`.
 
-`verify_root_coverage` has exactly one caller: `main.rs:868-895`, the M018
-verification pass, and it runs **only** when the platform walk was incomplete.
+`verify_root_coverage` has exactly one caller: `main.rs:1161`, the M018
+per-root verification pass inside `verify_learned_roots`. Full cleanup always
+measures every learned root, because there is no platform walk whose completion
+could prove a root by definition.
 
 **`impl Filters` is private API.** `struct Filters` at `:18` has no `pub`, so
 neither the type nor its methods are reachable from outside the module; the
@@ -138,7 +140,7 @@ subtrees hold *real, buildable* `Cargo.toml` files that are not user projects:
 `registry/src/*/*/` (extracted third-party crate sources) and
 `git/checkouts/*/*/` (git-dependency checkouts). Admitting them would (a) inflate
 the candidate set by thousands of entries, each of which becomes a `cargo
-metadata` subprocess in `workspace::resolve_workspaces` (`main.rs:1456-1462`), and
+metadata` subprocess in `workspace::resolve_workspaces` (`main.rs:1489-1495`), and
 (b) let the tool attribute `target/` output built *by* a dependency to a "project"
 it does not own. Test: `manifest_discovery_prunes_cargo_home_registry`
 (`:2010-2016`).
@@ -402,9 +404,9 @@ roots, not by the number of errors: the test
 pins 1001 errors into one record.
 
 Unknown-location loss fails closed. `coverage_complete` is set `false` at the
-moment the error is observed (`:737`, `:1034`), so `main.rs:1743-1747` refuses to
+moment the error is observed (`:737`, `:1034`), so `main.rs:1776-1780` refuses to
 treat the walk as complete, `discovery_state.rs:216-218` refuses to publish a
-Full generation from it, and `main.rs:1980` with `main.rs:2159-2161` makes
+Full generation from it, and `main.rs:2013` with `main.rs:2192-2194` makes
 `scan --full` exit 1. An incomplete walk is positive inventory only.
 
 **Diagnostic-stream determinism.** Both walkers emit at most one summary per
@@ -467,12 +469,12 @@ The pass is **not** free: it costs a second traversal of the learned roots'
 subtrees. It **always** runs: M018 moved the Full cleanup's proof boundary to the
 **learned root**, so there is no platform walk whose completion could prove every
 root by definition, and the verdict is judged from the per-root coverage pass
-alone (`main.rs:1105-1109`).
+alone (`main.rs:1128-1132`).
 
 ### The `main.rs` contract, and how it can break
 
 ```rust
-// main.rs:1752-1764 — the three-category uncertainty filter
+// main.rs:1785-1797 — the three-category uncertainty filter
 let uncertainty: Vec<PathBuf> = discovered
     .diagnostics
     .iter()
@@ -503,7 +505,7 @@ negative evidence.
 
 > **Two traps live here.** First, the `matches!` filter above covers **three of
 > the seven** `DiagnosticCategory` variants and has **no `_` arm**
-> (`src/main.rs:1755-1763`), so a newly-added category is *silently* excluded.
+> (`src/main.rs:1788-1796`), so a newly-added category is *silently* excluded.
 > Second, the filter itself is correct and should not be "fixed" by adding a
 > catch-all that admits pathless diagnostics — that would make the vector
 > non-empty with values that carry no location, which is worse than empty.
@@ -522,16 +524,16 @@ negative evidence.
 
 **Cleanup, under ADR 007.** The old "any discovery diagnostic blocks the whole
 scope" rule is gone. Cleanup blocks only on *in-boundary* discovery diagnostics
-(`cleanup.rs:3803-3806`, `cleanup.rs:3681`): a diagnostic whose path lies
+(`cleanup.rs:3806-3809`, `cleanup.rs:3684`): a diagnostic whose path lies
 outside the selected boundary is reported and never blocks. Pathless diagnostics
 cannot be attributed, so they count as in-boundary (fail-closed,
-`cleanup.rs:3798-3801`) — which is exactly why discovery's path-aggregated walk
+`cleanup.rs:3801-3804`) — which is exactly why discovery's path-aggregated walk
 errors still block the scope they occurred in. The block is raised only after
 metadata resolution, so workspace and unit counts describe attempted work
-(`cleanup.rs:3909-3929`). The final proof re-walk is
+(`cleanup.rs:3912-3932`). The final proof re-walk is
 unchanged: it re-discovers over the *selected* roots and refuses any diagnostic
-(`cleanup.rs:1866-1886`), and the ownership refresh does the same
-(`cleanup.rs:4272-4297`).
+(`cleanup.rs:1869-1889`), and the ownership refresh does the same
+(`cleanup.rs:4275-4300`).
 
 ---
 
@@ -553,7 +555,7 @@ with* the measurement traversal, capped at 8.
 **One pool for all roots, in the global path** (`:480`): N roots share ≤8
 workers. **One pool per root, in the sequential path** (`:1003`): `walk` starts
 a fresh pool, and dropping the iterator stops and joins its workers
-(`dua-core lib.rs:11`). `ScanScope::ExplicitRoots` from `cleanup.rs:1397`
+(`dua-core lib.rs:11`). `ScanScope::ExplicitRoots` from `cleanup.rs:1400`
 therefore pays one pool startup per selected root.
 
 **Result ordering, honestly.** Results are *not* merged from several threads —
@@ -609,15 +611,15 @@ final component on POSIX and would otherwise hide the symlink (B1).
 A root that vanishes between `root_is_usable` and the walk becomes a `Warning`
 (`:1033-1037`, `:1097-1118`), **not** `Error` + `PlatformRoot`. Because C029 it
 still sets `coverage_complete = false` (`:1034`), so a Full scan neither
-publishes (`main.rs:1498-1502` → `discovery_state.rs:216-218`) nor exits 0
-(`main.rs:1616`, `main.rs:1789-1795`). It never reaches the path-carrying
+publishes (`main.rs:1849` → `discovery_state.rs:216-218`) nor exits 0
+(`main.rs:2013`, `main.rs:2192-2194`). It never reaches the path-carrying
 `uncertainty` vector, because the diagnostic is pathless.
 
 **Root vs deep-tree permission errors: distinguished, and it matters.** An
 unstat-able root is `Error` + `PlatformRoot` — the only thing that makes
 `scan --full` exit 1 through the `PlatformRoot && Error` predicate
-(`main.rs:1423-1426` → `main.rs:1616` → `main.rs:1789-1795`) and `complete` false
-(`main.rs:1498-1502` → `discovery_state.rs:216-218`). An unreadable subtree is
+(`main.rs:1776-1781` → `main.rs:2013` → `main.rs:2192-2194`) and `complete` false
+(`main.rs:1849` → `discovery_state.rs:216-218`). An unreadable subtree is
 `Warning` + `PermissionDenied`/`Vanished`/`Metadata`, pathless, named by root in
 the message. It reaches the scan through the other predicate,
 `coverage_complete`. A platform-level failure and a deep hole both make the scan
@@ -713,7 +715,7 @@ and a Windows run executes 36.
 1. **The global path's walk-error branch has no test at all** (`:736-741`,
    `:876-919`): its per-root drain, its `coverage_complete = false`, and its
    `sort_by_key` ordering. The sequential path's equivalent *is* tested
-   (`:4`). This is the branch `main.rs:1743-1747` depends on. M018's
+   (`:4`). This is the branch `main.rs:1776-1780` depends on. M018's
    `verification_pass_attributes_coverage_to_the_root_that_failed` (`:1844`)
    covers the *per-root attribution* of the same failures through the
    verification pass, not the platform walk's own drain.
@@ -756,11 +758,11 @@ and a Windows run executes 36.
 ## 10. Review checklist
 
 1. **Does any new `DiagnosticCategory` mean "I could not see here"?** Then it must
-   be added to `main.rs:1752-1764` *and*, if it should block Full reconciliation,
-   to the `PlatformRoot && Error` check (`main.rs:1743-1747`) and to the
+   be added to `main.rs:1785-1797` *and*, if it should block Full reconciliation,
+   to the `PlatformRoot && Error` check (`main.rs:1776-1780`) and to the
    `coverage_complete` flag (`:332`, `:332`). Missing the first silently
    converts a hole in the scan into certainty about learned roots. Before adding
-   anything at all, check `cleanup.rs:3681`: under ADR 007 a discovery
+   anything at all, check `cleanup.rs:3684`: under ADR 007 a discovery
    diagnostic blocks only when it is in-boundary, and a pathless one always
    counts as in-boundary.
 2. **Does a new prune reason have a `ScanCounters` field and a position in the
