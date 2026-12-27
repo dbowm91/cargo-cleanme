@@ -80,13 +80,23 @@ fn is_unsafe_human_char(c: char) -> bool {
     matches!(
         c as u32,
         0x00AD
+            | 0x0600..=0x0605
             | 0x061C
+            | 0x06DD
+            | 0x070F
+            | 0x0890..=0x0891
+            | 0x08E2
             | 0x180E
             | 0x200B..=0x200F
             | 0x202A..=0x202E
             | 0x2060..=0x206F
             | 0xFEFF
             | 0xFFF9..=0xFFFB
+            | 0x110BD
+            | 0x110CD
+            | 0x13430..=0x1343F
+            | 0x1BCA0..=0x1BCA3
+            | 0x1D173..=0x1D17A
             | 0xE0001
             | 0xE0020..=0xE007F
     )
@@ -224,6 +234,44 @@ mod tests {
         let plain = "/tmp/plain-é";
         assert!(matches!(
             escape_path_text(plain),
+            std::borrow::Cow::Borrowed(_)
+        ));
+    }
+
+    /// Every codepoint in the Cf ranges D9 completed must escape, so a
+    /// future widening cannot leave an invisible gap.
+    #[test]
+    fn escape_path_text_covers_every_format_control_range() {
+        let mut controls = Vec::new();
+        for range in [
+            0x0600u32..=0x0605,
+            0x06DD..=0x06DD,
+            0x070F..=0x070F,
+            0x0890..=0x0891,
+            0x08E2..=0x08E2,
+            0x110BD..=0x110BD,
+            0x110CD..=0x110CD,
+            0x13430..=0x1343F,
+            0x1BCA0..=0x1BCA3,
+            0x1D173..=0x1D17A,
+        ] {
+            controls.extend(range);
+        }
+        for cp in controls {
+            let control = char::from_u32(cp).expect("valid scalar value");
+            let input = format!("/tmp/a{control}b");
+            let escaped = escape_path_text(&input);
+            assert!(
+                escaped.contains(&format!("\\u{{{:x}}}", cp)),
+                "U+{cp:04X} must be escaped: {escaped:?}"
+            );
+            assert!(
+                !escaped.chars().any(|c| c == control),
+                "U+{cp:04X} must not survive raw"
+            );
+        }
+        assert!(matches!(
+            escape_path_text("/tmp/plain-é"),
             std::borrow::Cow::Borrowed(_)
         ));
     }

@@ -1397,10 +1397,10 @@ fn paint_frames(
 ) -> io::Result<SessionResult> {
     loop {
         let (width, height) = terminal.size()?;
-        // A mid-session resize below the layout's own floor cannot be drawn
-        // without wrapping rows and breaking the erase geometry. Stop cleanly
-        // instead of painting past the edge.
-        if (width as usize) < MIN_FRAME_WIDTH || height == 0 {
+        // A mid-session resize below the session's own floor cannot show the
+        // status line and a candidate row. Stop cleanly instead of painting a
+        // clipped frame whose keys could still commit a hidden selection.
+        if (width as usize) < MIN_FRAME_WIDTH || (height as usize) < MIN_SESSION_HEIGHT {
             return Ok(SessionResult::Cancelled);
         }
         session.set_size(width, height);
@@ -2518,46 +2518,76 @@ mod tests {
         }
     }
 
+    struct ResizingTerminal {
+        inner: FakeTerminal,
+        sizes: VecDeque<(u16, u16)>,
+        current: (u16, u16),
+        painted_widths: Vec<usize>,
+    }
+    impl Terminal for ResizingTerminal {
+        fn enter_raw(&mut self) -> io::Result<()> {
+            self.inner.enter_raw()
+        }
+        fn restore(&mut self) -> io::Result<()> {
+            self.inner.restore()
+        }
+        fn read_key(&mut self) -> io::Result<Key> {
+            self.inner.read_key()
+        }
+        fn size(&mut self) -> io::Result<(u16, u16)> {
+            self.current = self
+                .sizes
+                .pop_front()
+                .or_else(|| self.sizes.back().copied())
+                .unwrap_or((80, 20));
+            Ok(self.current)
+        }
+        fn rewind(&mut self, l: usize) -> io::Result<()> {
+            self.inner.rewind(l)
+        }
+        fn set_cursor_visible(&mut self, v: bool) -> io::Result<()> {
+            self.inner.set_cursor_visible(v)
+        }
+        fn clear(&mut self) -> io::Result<()> {
+            self.inner.clear()
+        }
+        fn draw(&mut self, l: &[String]) -> io::Result<()> {
+            self.painted_widths.push(self.current.0 as usize);
+            self.inner.draw(l)
+        }
+    }
+
+    #[test]
+    fn a_mid_session_resize_below_the_session_height_cancels_before_a_commit_key() {
+        for height in [MIN_SESSION_HEIGHT as u16 - 1, 1] {
+            let mut term = ResizingTerminal {
+                inner: FakeTerminal::new(vec![Key::Down, Key::Enter]),
+                sizes: VecDeque::from([(80, 20), (80, height)]),
+                current: (80, 20),
+                painted_widths: Vec::new(),
+            };
+            assert_eq!(
+                drive(&mut term, sample()).unwrap(),
+                SessionResult::Cancelled,
+                "height {height} is below the session floor"
+            );
+            assert_eq!(
+                term.inner.frames.len(),
+                1,
+                "height {height}: no clipped frame is painted"
+            );
+            assert!(
+                term.painted_widths.iter().all(|w| *w >= MIN_FRAME_WIDTH),
+                "height {height}: no frame is painted after the resize"
+            );
+            assert!(!term.inner.raw, "height {height}: the terminal is restored");
+            assert_eq!(term.inner.restored, 1);
+            assert_eq!(term.inner.cleared, 1);
+        }
+    }
+
     #[test]
     fn a_mid_session_resize_below_the_frame_floor_stops_without_painting() {
-        struct ResizingTerminal {
-            inner: FakeTerminal,
-            sizes: VecDeque<(u16, u16)>,
-            current: (u16, u16),
-            painted_widths: Vec<usize>,
-        }
-        impl Terminal for ResizingTerminal {
-            fn enter_raw(&mut self) -> io::Result<()> {
-                self.inner.enter_raw()
-            }
-            fn restore(&mut self) -> io::Result<()> {
-                self.inner.restore()
-            }
-            fn read_key(&mut self) -> io::Result<Key> {
-                self.inner.read_key()
-            }
-            fn size(&mut self) -> io::Result<(u16, u16)> {
-                self.current = self
-                    .sizes
-                    .pop_front()
-                    .or_else(|| self.sizes.back().copied())
-                    .unwrap_or((80, 20));
-                Ok(self.current)
-            }
-            fn rewind(&mut self, l: usize) -> io::Result<()> {
-                self.inner.rewind(l)
-            }
-            fn set_cursor_visible(&mut self, v: bool) -> io::Result<()> {
-                self.inner.set_cursor_visible(v)
-            }
-            fn clear(&mut self) -> io::Result<()> {
-                self.inner.clear()
-            }
-            fn draw(&mut self, l: &[String]) -> io::Result<()> {
-                self.painted_widths.push(self.current.0 as usize);
-                self.inner.draw(l)
-            }
-        }
         let mut term = ResizingTerminal {
             inner: FakeTerminal::new(vec![Key::Ignored]),
             sizes: VecDeque::from([(80, 20), (5, 20)]),

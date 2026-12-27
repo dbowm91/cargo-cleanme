@@ -128,10 +128,11 @@ That distinction is not cosmetic. The `v0.1.3 → v0.1.4` rehearsal (C017) found
 in those two published versions
 (`plans/closure/distribution-release-update/c017-status.md`).
 
-The crate currently declares version **0.2.9** (`Cargo.toml:3`), which is
-unreleased; the changelog records 0.1.0 through 0.2.8, so **sixteen releases are
-published** and **v0.2.0 is the only yanked release** on crates.io. The other
-fifteen are not yanked.
+The crate currently declares version **0.2.18** (`Cargo.toml:3`), matching
+the latest published tag; work landed since it is recorded under `[Unreleased]`
+in `CHANGELOG.md`. The changelog records 0.1.0 through 0.2.18, so **twenty-six
+releases are published** and **v0.2.0 is the only yanked release** on
+crates.io. The other twenty-five are not yanked.
 
 The yanking decision is recorded here in full because it was made twice and
 resolved differently, and the second time is the harder case.
@@ -167,8 +168,8 @@ set, then parses each installer to extract the triples it can select
 `powershell_mapping` at `scripts/check-installer-contract.py:94`) and fails if
 either can select a triple with no published asset. Since C022 the check takes a
 fixture root and the exec bit git recorded rather than reading the repository
-(`check` at `scripts/check-installer-contract.py:125`), which is what lets
-`--self-test` (`scripts/check-installer-contract.py:386`) build isolated trees
+(`check` at `scripts/check-installer-contract.py:155`), which is what lets
+`--self-test` (`scripts/check-installer-contract.py:423`) build isolated trees
 and require a rejection for each defect class instead of only reporting that
 today's tree passes.
 
@@ -180,21 +181,23 @@ today's tree passes.
 | Architecture detection | `uname -m` normalised: `x86_64\|amd64`→`x64`, `aarch64\|arm64`→`arm64`, `armv7l\|armv7\|armhf`→`armv7`; anything else fails with the same source-build pointer | `install.sh:164-169` |
 | Triple selection | `case "$os_family:$arch_family"` mapping to one of the contracted triples, or `""` meaning "no prebuilt binary" | `install.sh:172-180` |
 | Download source | `${CARGO_CLEANME_INSTALL_BASE_URL}` or `${CARGO_CLEANME_INSTALL_LATEST_URL}`, defaulting to the GitHub release URLs. Both env vars exist so the fixture server can stand in for the release host | `install.sh:38-39` |
-| Asset naming | `$PRODUCT-$TARGET`, plus `.exe` on Windows | `install.sh:523-526` |
-| Integrity verification | **Yes — SHA-256 sidecar, mandatory.** Non-2xx on the sidecar is fatal ("The digest sidecar is mandatory evidence. Its absence is a hard failure, not a fallback signal"); the digest must match `^[0-9a-f]{64}$`; then compared against the downloaded file | `install.sh:567-589` |
-| Post-download identity check | The staged binary is executed and must report product `cargo-cleanme`, a release version, and the requested or resolved version, or the install aborts; the Cargo-built fallback candidate is checked the same way | `install.sh:593-618`, `install.sh:664-682` |
-| Transport | HTTPS only. A non-HTTPS URL is refused unless `CARGO_CLEANME_INSTALL_ALLOW_INSECURE=1`; an unrecognised scheme is always refused. A connection-level failure prints `000` and is fatal | `install.sh:282-312` |
+| Asset naming | `$PRODUCT-$TARGET`, plus `.exe` on Windows | `install.sh:529-532` |
+| Integrity verification | **Yes — SHA-256 sidecar, mandatory.** Non-2xx on the sidecar is fatal ("The digest sidecar is mandatory evidence. Its absence is a hard failure, not a fallback signal"); the digest must match `^[0-9a-f]{64}$`; then compared against the downloaded file | `install.sh:573-595` |
+| Post-download identity check | The staged binary is executed and must report product `cargo-cleanme`, a release version, and the requested or resolved version, or the install aborts; a candidate whose `--version` invocation exits non-zero is rejected even when it prints a plausible line, the Cargo-built fallback candidate is checked the same way, and the final placed destination must be executable and report a valid product and version before success is printed | `install.sh:599-627`, `install.sh:673-694`, `install.sh:739-748` |
+| Transport | HTTPS only. A non-HTTPS URL is refused unless `CARGO_CLEANME_INSTALL_ALLOW_INSECURE=1`; an unrecognised scheme is always refused. A connection-level failure prints `000` and is fatal | `install.sh:287-317` |
 | Install target | `/usr/local/bin` when `id -u` is 0, else `$HOME/.local/bin`; overridable with `--dir` | `install.sh:189-199` |
 | Existing install | **Refuses.** `fail "$DEST already exists. Re-run with --force to replace it."` — replacement requires an explicit `--force` | `install.sh:209-211` |
-| Cargo fallback | When no prebuilt binary matches, resolves `cargo` and builds from source. Entered on an unrecognised triple or a genuine **404** only; a 5xx or transport fault stays fatal "so a release host outage can never silently become a local build" | `install.sh:182-186`, `install.sh:540-548`, `install.sh:706-724` |
+| Cargo fallback | When no prebuilt binary matches, resolves `cargo` and builds from source. Entered on an unrecognised triple or a genuine **404** only; a 5xx or transport fault stays fatal "so a release host outage can never silently become a local build" | `install.sh:182-186`, `install.sh:546-554`, `install.sh:718-736` |
 | Dependencies | Requires `curl` plus `sha256sum` or `shasum` for the prebuilt path | `install.sh:214-220` |
-| Failure behaviour | Diagnostics to stderr, non-zero exit; the candidate is staged in a temp dir, verified, and placed only after every check passes | `install.sh:50-60`, `install.sh:514-517`, `install.sh:631`, `install.sh:691` |
-| Atomic placement | `place_verified_binary` copies the verified candidate to a same-directory `mktemp` staging file, re-hashes it against the verified digest, then renames it over `$DEST` with `mv -f`; the existing binary stays untouched until the rename, every failure removes the staging file, and the trap covers interruption | `install.sh:50-60`, `install.sh:238-271` |
-| Shell PATH persistence | Since C027, a default non-root install appends one bounded guarded block to a single zsh/bash startup file **after** the verified binary is placed, and still prints the export for the current shell. Skipped for `--dir`, system scope, unsupported shells, unsafe targets, `--no-shell-profile`, and `--no-path`. See §3.1a | `install.sh:374-511`, `install.sh:747-801` |
+| Failure behaviour | Diagnostics to stderr, non-zero exit; the candidate is staged in a temp dir, verified, and placed only after every check passes | `install.sh:50-60`, `install.sh:520-523`, `install.sh:640`, `install.sh:703` |
+| Atomic placement | `place_verified_binary` copies the verified candidate to a same-directory `mktemp` staging file, proves it executable, re-hashes it against the verified digest, then renames it over `$DEST` with `mv -f`; the existing binary stays untouched until the rename, every failure removes the staging file, and the trap covers interruption | `install.sh:50-60`, `install.sh:238-276` |
+| Shell PATH persistence | Since C027, a default non-root install appends one bounded guarded block to a single zsh/bash startup file **after** the verified binary is placed, and still prints the export for the current shell. Skipped for `--dir`, system scope, unsupported shells, unsafe targets, `--no-shell-profile`, and `--no-path`. See §3.1a | `install.sh:380-517`, `install.sh:767-821` |
 
-The temp directory the candidate is staged in is removed by an `EXIT`/`HUP`/
-`INT`/`TERM` trap (`install.sh:50-60`), so a failed install leaves nothing
-behind even on an interrupt.
+The temp directory the candidate is staged in is removed by an `EXIT` trap;
+separate `HUP`, `INT`, and `TERM` handlers exit with `129`, `130`, and `143` so
+the `EXIT` cleanup runs once and the script does not resume after a signal
+(`install.sh:50-60`), so a failed install leaves nothing behind even on an
+interrupt.
 
 ### 3.1a Shell PATH persistence (C027)
 
@@ -208,14 +211,14 @@ success while a newly opened terminal could not resolve the binary.
 The contract is now a **state transition on a profile**, asserted as one.
 
 The helpers are separable operations rather than one trailing `case`
-(`install.sh:374-511`): `path_has_dir` asks whether the destination is already
+(`install.sh:380-517`): `path_has_dir` asks whether the destination is already
 on `PATH`; `shell_profile_target` selects a supported startup file;
 `profile_target_is_safe` refuses anything that is not a writable regular file or
 a creatable file in an existing directory; `profile_has_active_entry` decides
 whether the profile already integrates the directory *for real*;
 `append_profile_entry` writes the guarded block; and
 `profile_persistence_permitted` decides whether this invocation may persist at
-all. The final gate is one line (`install.sh:801-804`): PATH handling happens
+all. The final gate is one line (`install.sh:821-824`): PATH handling happens
 only when the caller wants it and the destination is not already on `PATH`.
 
 Four properties are load-bearing, and each is a mutation-checked case:
@@ -231,7 +234,7 @@ Four properties are load-bearing, and each is a mutation-checked case:
   binary is placed; a symlink, directory, FIFO, or unwritable target is refused
   by name rather than written; and a failed append leaves the installed binary
   in place. The append ignores `SIGXFSZ` so a file-size-limit failure surfaces as
-  an ordinary write error (`install.sh:494-510`) instead of killing the script
+  an ordinary write error (`install.sh:500-516`) instead of killing the script
   mid-install.
 
 Two environment seams exist so a fixture on one host can exercise the other
@@ -270,7 +273,7 @@ is a process failure. The release history records a Windows installer fixture th
 had never executed on a Windows host, producing a green result that meant nothing
 (C012). The repair was to make the suite assert its own premises, and the CI lane
 now runs the PowerShell wrapper for real on `windows-latest`
-(`.github/workflows/ci.yml:56-58`).
+(`.github/workflows/ci.yml:65-75`).
 
 Reading the two side by side, the **contract-equivalent** behaviours line up:
 mandatory sidecar, 404-only fallback, refuse-to-overwrite without an explicit
@@ -288,7 +291,7 @@ shell-appropriate:
   *can* be machine-checked and is not: that neither destination is ever inside a
   Cargo root, which is the property §2 depends on.
 - The insecure-transport escape hatch is POSIX-only
-  (`CARGO_CLEANME_INSTALL_ALLOW_INSECURE`, `install.sh:288-292`); PowerShell has
+  (`CARGO_CLEANME_INSTALL_ALLOW_INSECURE`, `install.sh:293-297`); PowerShell has
   no equivalent because it enforces TLS at the protocol level instead.
 - The POSIX Cargo fallback is driven by a static `case` over triples
   (`install.sh:172-180`); the Windows one is reached from a runtime
@@ -299,16 +302,16 @@ shell-appropriate:
 
 ### 3.4 The installer fixtures
 
-`packaging/tests/test_installers.py` (2057 lines) is the installer qualification
+`packaging/tests/test_installers.py` (2285 lines) is the installer qualification
 suite, and `packaging/tests/fixture_server.py` (198 lines) is a local fixture
 server that stands in for the GitHub release service. **No test in this suite
 contacts the public GitHub service or a real release** — the CI job comment
-states this explicitly (`.github/workflows/ci.yml:50-51`).
+states this explicitly (`.github/workflows/ci.yml:52-53`).
 
 **The Windows cases do execute on a Windows runner.** The job matrix is
-`[ubuntu-latest, macos-latest, windows-latest]` (`.github/workflows/ci.yml:58`)
+`[ubuntu-latest, macos-latest, windows-latest]` (`.github/workflows/ci.yml:65`)
 and the suite is invoked on all three. The cross-platform roster has 17 named cases
-(`packaging/tests/test_installers.py:1764-1782`):
+(`packaging/tests/test_installers.py:1977-1995`):
 
 | Case | What it pins down |
 | --- | --- |
@@ -333,18 +336,20 @@ and the suite is invoked on all three. The cross-platform roster has 17 named ca
 The C012 repair is the trio `case_fake_cargo_is_actually_resolved`,
 `case_cargo_produces_nothing`, and `case_temp_cleanup`. `case_fake_cargo_is_actually_resolved`
 exists specifically because a stub `cargo` earlier in `PATH` could have made a
-green result meaningless, and `self_test()` (`packaging/tests/test_installers.py:1814`)
+green result meaningless, and `self_test()` (`packaging/tests/test_installers.py:2034`)
 proves the guards reject a deliberately broken setup. The premise-negative
 self-test runs on every matrix lane, including Windows, specifically because
-that is where the defect lived (`.github/workflows/ci.yml:89-95`).
+that is where the defect lived (`.github/workflows/ci.yml:96-102`).
 
 **A second roster exists for the C027 PATH work**, and it is separate because
 its cases have a different signature and only apply to `install.sh`: they assert
 a state transition on a shell profile, which `install.ps1` does not have. The 19
 cases are in `POSIX_PATH_CASES`
-(`packaging/tests/test_installers.py:1791-1811`) and run only on a host that can
-run the POSIX block. Both rosters are tuples and the driver counts what it ran
-(`packaging/tests/test_installers.py:2032-2046`), because a case quietly dropped
+(`packaging/tests/test_installers.py:2004-2024`) and run only on a host that can
+run the POSIX block. The POSIX interruption and identity cases live in
+`POSIX_INSTALL_CASES` (`packaging/tests/test_installers.py:2027-2031`). All three
+rosters are tuples and the driver counts what it ran
+(`packaging/tests/test_installers.py:2255-2274`), because a case quietly dropped
 from a roster would otherwise shrink coverage while the run stayed green — the
 same failure mode this suite exists to prevent.
 
@@ -365,7 +370,7 @@ asserts the negative direction in the same environment — the same shell must
 **not** resolve it when the profile entry is removed — because without that, a
 `PATH` that happened to contain the directory would make the positive result
 meaningless. It runs with `--require-macos` in the installer lane
-(`.github/workflows/ci.yml:81-88`) so a lane that was supposed to prove this and
+(`.github/workflows/ci.yml:88-95`) so a lane that was supposed to prove this and
 could not fails instead of skipping. `qualify()` takes the shell as a parameter,
 so a Linux host drives the identical sequence with bash rather than
 reimplementing it.
@@ -447,15 +452,15 @@ via `git ls-files`). The generator's output is therefore a tracked artefact and
 is subject to drift by construction: it is regenerated only when someone
 remembers to run it.
 
-The `generated-docs` job in `.github/workflows/ci.yml:96` closes that gap. It runs
+The `generated-docs` job in `.github/workflows/ci.yml:103` closes that gap. It runs
 the generator in its `--check` mode — `cargo run --quiet --features dev-tools
---bin generate-docs -- --check` (`ci.yml:107-108`) — which regenerates in memory
+--bin generate-docs -- --check` (`ci.yml:114-115`) — which regenerates in memory
 and fails if the result differs from what is committed, rather than writing over
 it. On this tree the gate reports "13 artifacts match the clap model". The same
-job also runs `scripts/check-release-contract.py` (`ci.yml:109-110`) and five
+job also runs `scripts/check-release-contract.py` (`ci.yml:116-117`) and five
 further guard scripts — the selector-qualification pair, the staged-validation
 pair, the installer-contract pair, and the smoke transition resolver
-(`.github/workflows/ci.yml:114-144`). The practical consequence is unambiguous:
+(`.github/workflows/ci.yml:114-151`). The practical consequence is unambiguous:
 
 > **Any change to the CLI surface must be accompanied by regenerated completions
 > and manpages, or CI fails.**
@@ -468,7 +473,7 @@ than merely policed.
 ### 5.1 The `include` allowlist
 
 `Cargo.toml` carries an explicit `include` allowlist, and
-`scripts/check-release-contract.py:460-464` fails if that allowlist is absent or
+`scripts/check-release-contract.py:606-610` fails if that allowlist is absent or
 omits `config.toml`:
 
 ```
@@ -492,7 +497,7 @@ the project: `tests/`, `scripts/`, `xtask/`, `docs/`, `man/`, `completions/`,
 exclusion is load-bearing, not merely tidy — a crate shipping its own CI
 scripts, installers, and generator would invite consumers to depend on files
 that are not a stable API. The check enforces the boundary from the outside too:
-`check-release-contract.py:468-471` fails if the allowlist is ever widened to
+`check-release-contract.py:615-617` fails if the allowlist is ever widened to
 include the xtask generator.
 
 ### 5.2 Why `/config.toml` is a hard requirement
@@ -574,7 +579,7 @@ passed to `eggpack ci _resolve-release`
 (`release-binaries.yml:55`), the runner matrix, and the contracted asset set in
 `release/eggpack/distribution.toml`. `check-release-contract.py` reports
 `len(contracted) * 2 + 1` release assets — a binary and a `.sha256` sidecar per
-target, plus one aggregate (`check-release-contract.py:534-537`).
+target, plus one aggregate (`check-release-contract.py:694-697`).
 
 Two details carry real weight. The **toolchain is pinned to an exact version**,
 `+1.99.0`, not to a channel — that is what `check_release_toolchains` exists to
@@ -591,7 +596,7 @@ use (`release-binaries.yml:148-160`). The contract check enforces a specific and
 subtle invariant about how the glibc fact may be described: the README may
 *mention* the glibc 2.17 floor, but only alongside an explicit non-claim such
 as "not yet claimed" or "no runtime evidence"
-(`check-release-contract.py:493-509`). A plain "the string may never appear" rule
+(`check-release-contract.py:639-655`). A plain "the string may never appear" rule
 was deliberately rejected as forbidding the honest explanation of the floor's
 status.
 
@@ -606,7 +611,7 @@ The most important thing this workflow does is **refuse to publish**. The final
 job is named `stage` (`release-binaries.yml:1009`), its steps are
 `_prepare-stage` and `_stage-github-draft`
 (`release-binaries.yml:1045-1052`), and `check_workflow_cannot_publish` (called at
-`check-release-contract.py:527`) fails the contract check if the generated
+`check-release-contract.py:673`) fails the contract check if the generated
 workflow contains any publication or clobber path. The candidate build stages a
 **draft** release and stops. Publication is a separate, deliberate, human step.
 
@@ -923,7 +928,7 @@ was, but it is the same gap in which both shipped defects lived — §8.2.
 `scripts/release-check.sh` is the single local gate for everything that must hold
 before a release may be staged. It performs no publication: the last two steps
 are a package build and a publish *dry run*
-(`scripts/release-check.sh:139-145`). Given the exact release tag it also proves
+(`scripts/release-check.sh:151-155`). Given the exact release tag it also proves
 the tag matches the source identity in the tree; without an argument the
 identity check runs in self-test mode only
 (`scripts/release-check.sh:74-80`).
@@ -934,9 +939,9 @@ and workflow drift checks, then the release contract, the release identity, the
 installer contract, the post-release smoke contract, the transition resolver,
 the staged-validation contract, the selector qualification, the attestation
 verifier, the installer fixtures, the fixture-portability guard, the
-architecture-citation guard, the release-candidate smoke, and finally
-`cargo package --locked` and `cargo publish --locked --dry-run`
-(`scripts/release-check.sh:32-137`).
+architecture-citation guard, the source-comment, proof-reason-code and published-count
+guards, the release-candidate smoke, and finally `cargo package --locked` and
+`cargo publish --locked --dry-run` (`scripts/release-check.sh:32-155`).
 
 `scripts/` holds **20 scripts**. **14 of them implement `--self-test`** — a mode
 that feeds the guard a known-bad sample and requires a rejection. The other six
@@ -944,10 +949,10 @@ do not: `gen-release-workflow-shape.py` (a pure derivation with no defect class
 to demonstrate), `post-release-smoke.sh` (a networked rehearsal, not a guard),
 `release-benchmark.py` (a measurement, not a guard), `smoke-release-candidate.py`
 (a positive consumer validator), `validate-staged-release.py` (the validator
-described in §7.3), and `release-check.sh` itself, which *invokes* twelve
-self-tests — eleven of the guards under `scripts/` plus the installer fixture
+described in §7.3), and `release-check.sh` itself, which *invokes* fifteen
+self-tests — fourteen guards under `scripts/` plus the installer fixture
 suite — rather than providing one of its own
-(`scripts/release-check.sh:72-133`).
+(`scripts/release-check.sh:72-145`).
 
 | Script | Owns | `--self-test`? |
 | --- | --- | --- |
@@ -1031,8 +1036,8 @@ and digest are proven to be the published ones before `update` is asked to do
 anything. Since C059 D19 the two residue probes capture a failed `find`
 explicitly instead of hiding it behind `|| true`, and
 `check-post-release-smoke-contract.py`'s `check_rehearsal`
-(`scripts/check-post-release-smoke-contract.py:290-319`, self-tested at
-`:358-370`) rejects any probe that goes back to hiding a `find` failure.
+(`scripts/check-post-release-smoke-contract.py:323-350`, self-tested at
+`:390-409`) rejects any probe that goes back to hiding a `find` failure.
 
 ### 8.2 The live self-update rehearsal: what manual-only cost, and what M011C fixed
 
@@ -1071,7 +1076,7 @@ real self-update defects**:
 The diagnosis behind C017 is stated in the suite itself: the case "was green for
 an entire release cycle precisely because nothing ever checked the guards in the
 direction that matters: with the stub *not* reachable, and with the real tool
-winning the lookup" (`packaging/tests/test_installers.py:1818-1820`). The fixtures
+winning the lookup" (`packaging/tests/test_installers.py:2038-2040`). The fixtures
 had been built to pass, not to be shown capable of failing.
 
 The consequence, stated without softening: **a defect of the C016 or C017 class
@@ -1214,13 +1219,13 @@ Reported as determined, not assumed.
 | Question | Determination |
 | --- | --- |
 | **Is the published crate guaranteed to compile and work standalone?** | Partly. `config.toml` is in the allowlist and the check enforces it, so the `include_str!` coupling holds. But the check is static: it validates the manifest, not a build of the *published package*. Nothing I found builds the staged `.crate` standalone. A file needed at runtime but outside the allowlist would fail at **compile** time if referenced via `include_str!`/`include_bytes!` (loud, CI would likely catch it), and at **runtime** if referenced by path or as a data file (quiet, and not covered by any check I found). |
-| **Can `completions/` and `man/` drift from the parser?** | Yes, by construction — they are tracked generated artefacts. The `generated-docs` job in `ci.yml:96-144` regenerates and diffs, so drift is caught at PR time. This is the one drift risk in this component that is genuinely closed. |
-| **Is the installer's download integrity verified?** | **Yes — SHA-256 sidecar, mandatory, on both installers.** `install.sh` requires a 2xx on the sidecar, requires the digest to match `^[0-9a-f]{64}$`, and compares it to the downloaded file (`install.sh:567-589`); `install.ps1` does the same via `Get-FileHash -Algorithm SHA256` (`install.ps1:123-126`, `224-239`). Both comment the rule in the same words: "The digest sidecar is mandatory evidence. Its absence is a hard failure, not a fallback signal." Both also *execute* the staged or Cargo-built candidate and abort unless it reports product `cargo-cleanme` and an acceptable release version (`install.sh:593-618`, `664-682`; `install.ps1:169-185`, `241-254`, `282-295`), and both stage the copy in the destination directory, re-hash it there, then rename it over the destination (`install.sh:238-271`; `install.ps1:305-335`). Three fixture cases pin the checksum negatives (`case_checksum_absent_is_fatal`, `case_malformed_digest`, `case_digest_mismatch`); `case_wrong_candidate` pins wrong-product and wrong-version rejection before placement with a matching sidecar, `case_cargo_fallback_wrong_product` pins the Cargo-built path's product check, and `case_placement_staging_is_clean_and_preserves_existing` pins that a failed placement leaves an existing binary byte-for-byte intact with no staging residue. **What it is not: a signature.** See the last row. |
+| **Can `completions/` and `man/` drift from the parser?** | Yes, by construction — they are tracked generated artefacts. The `generated-docs` job in `ci.yml:103-151` regenerates and diffs, so drift is caught at PR time. This is the one drift risk in this component that is genuinely closed. |
+| **Is the installer's download integrity verified?** | **Yes — SHA-256 sidecar, mandatory, on both installers.** `install.sh` requires a 2xx on the sidecar, requires the digest to match `^[0-9a-f]{64}$`, and compares it to the downloaded file (`install.sh:573-595`); `install.ps1` does the same via `Get-FileHash -Algorithm SHA256` (`install.ps1:123-126`, `224-239`). Both comment the rule in the same words: "The digest sidecar is mandatory evidence. Its absence is a hard failure, not a fallback signal." Both also *execute* the staged or Cargo-built candidate and abort unless it reports product `cargo-cleanme` and an acceptable release version (`install.sh:599-627`, `673-694`, `739-748`; `install.ps1:169-185`, `241-254`, `282-295`), and both stage the copy in the destination directory, re-hash it there, then rename it over the destination (`install.sh:238-276`; `install.ps1:305-335`). Three fixture cases pin the checksum negatives (`case_checksum_absent_is_fatal`, `case_malformed_digest`, `case_digest_mismatch`); `case_wrong_candidate` pins wrong-product and wrong-version rejection before placement with a matching sidecar, `case_cargo_fallback_wrong_product` pins the Cargo-built path's product check, and `case_placement_staging_is_clean_and_preserves_existing` pins that a failed placement leaves an existing binary byte-for-byte intact with no staging residue. **What it is not: a signature.** See the last row. |
 | **Do the two installers behave equivalently for every user-facing case?** | For the contract — supported triples, asset names, install names, mandatory sidecar, 404-only fallback, refuse-to-overwrite without an explicit force flag, post-download product and version check, same-directory staged placement — yes, and it is machine-checked or fixture-covered on both sides. **PATH persistence is deliberately POSIX-only since C027** (§3.1a): the POSIX wrapper appends a guarded profile block, PowerShell does not persist an environment variable at all. That is the one contract *asymmetry* between the two installers, and it is intentional — the plan scoped C027 to `install.sh` and left Windows environment-variable persistence untouched. The differences that remain are shell-appropriate (destination rule, TLS mechanism) rather than behavioural. The one property I could **not** find a check for: that neither destination is ever inside a Cargo root. That property is what keeps installer-created installations updatable (§2), and it is currently enforced only by convention and by reading the source. |
-| **Unsupported platform/arch — clear message or confusing 404?** | A clear message, and deliberately not a raw 404. An unrecognised OS or arch fails immediately with a pointer to `cargo install --locked` (`install.sh:161`, `install.sh:168`); a recognised family with no published binary enters the Cargo source build (`install.sh:182-186`, `install.ps1:96-100`); a 404 on a contracted asset is treated as genuine absence and also falls back, while a 5xx or transport fault stays fatal precisely so an outage cannot silently become a local build (`install.sh:540-548`, `install.sh:706-724`, `install.ps1:208-218`). Fixtures cover the path: `case_binary_404_falls_back`, `case_cargo_missing`, `case_cargo_produces_nothing`. |
+| **Unsupported platform/arch — clear message or confusing 404?** | A clear message, and deliberately not a raw 404. An unrecognised OS or arch fails immediately with a pointer to `cargo install --locked` (`install.sh:161`, `install.sh:168`); a recognised family with no published binary enters the Cargo source build (`install.sh:182-186`, `install.ps1:96-100`); a 404 on a contracted asset is treated as genuine absence and also falls back, while a 5xx or transport fault stays fatal precisely so an outage cannot silently become a local build (`install.sh:546-554`, `install.sh:718-736`, `install.ps1:208-218`). Fixtures cover the path: `case_binary_404_falls_back`, `case_cargo_missing`, `case_cargo_produces_nothing`. |
 | **Is `cargo install --locked` guaranteed to resolve with zero non-registry sources?** | The lockfile is in the allowlist so resolution data ships, and the identity gate checks that `Cargo.lock` agrees with `Cargo.toml` on the version. I did **not** find a check that asserts a zero-non-registry-source count for the published crate, and the installers' own fallback builds invoke Cargo against whatever source configuration the host has. Not established. |
 | **Are `Cargo.toml` version, `CHANGELOG.md` version, git tag, and published crate version checked against each other?** | **Yes, and in one function.** `check_identity` (`scripts/check-release-identity.py:91-144`) asserts, in order: the tag is an exact `v<major.minor.patch>` with no pre-release or build metadata; the tag's version equals `Cargo.toml`'s; `Cargo.lock` records the same version (with the stated reason — "a `--locked` release build would fail, or would build a different version than the tag names"); the tag resolves to an existing commit **and** points at the revision being released; and `CHANGELOG.md` has an entry for that exact version. `check_clean_tree` (line 147) then rejects a dirty checkout. The published crate version is the manifest version, so the four are tied together transitively. |
-| **Any manual step in the release process?** | Yes, enumerated: (1) **publishing the staged draft** — the release workflow deliberately cannot do it, and that separation is the point; (2) **reading the automatic smoke** — since M011C the rehearsal itself runs automatically on `release: published`, with `workflow_dispatch` retained only as a recovery surface (§8.2.1, §8.3), but nothing forces anyone to read the result; (3) the staging validation's **real-installer step runs on one host platform only** — since M011B the validation itself is a hosted workflow, but that step is unchanged — the other four targets rest on the contract check and hosted CI (`c014-status.md:196`, `c014-status.md:212`); (4) deciding **whether the glibc 2.17 floor may be advertised** — it is a build fact from `cargo_zigbuild` with no runtime qualification behind it, which is why the contract check requires an explicit non-claim in the README (`check-release-contract.py:493-509`). |
+| **Any manual step in the release process?** | Yes, enumerated: (1) **publishing the staged draft** — the release workflow deliberately cannot do it, and that separation is the point; (2) **reading the automatic smoke** — since M011C the rehearsal itself runs automatically on `release: published`, with `workflow_dispatch` retained only as a recovery surface (§8.2.1, §8.3), but nothing forces anyone to read the result; (3) the staging validation's **real-installer step runs on one host platform only** — since M011B the validation itself is a hosted workflow, but that step is unchanged — the other four targets rest on the contract check and hosted CI (`c014-status.md:196`, `c014-status.md:212`); (4) deciding **whether the glibc 2.17 floor may be advertised** — it is a build fact from `cargo_zigbuild` with no runtime qualification behind it, which is why the contract check requires an explicit non-claim in the README (`check-release-contract.py:639-655`). |
 | **Blast radius of a compromised release — is there signature verification?** | **Closed for the first time by M011A, and narrowly.** Immutable releases are enabled for `dbowm91/cargo-cleanme` (repository policy, enabled `2026-10-05T13:34:38Z`), so a published release's assets and tag can no longer be replaced, and GitHub issues a signed attestation binding the release to its repository, tag, commit, and every asset digest. `scripts/verify-release-attestation.py` verifies it and fails closed on policy-off, release-mutable, attestation-missing/unparseable, wrong-repository/tag, unattested-asset, digest-mismatch, inventory drift, and missing-or-old-`gh` states. Two limits are worth stating plainly. The policy is **not owner-enforced** (`enforced_by_owner: false`), so a repository administrator can turn it off. And **the trust root is still GitHub's release and attestation infrastructure**: this is not an independent maintainer-key signature and not SLSA build provenance, and it does not become one by being described loosely. A compromise of the GitHub release account still yields a self-consistent artefact every check accepts. Releases v0.1.0–v0.1.6 predate the policy, remain mutable, and must not be described as attested or recreated. |
 
 ## 10. Review checklist
@@ -1230,7 +1235,7 @@ the release workflows.
 
 1. **Did you change the `src/cli.rs` command surface?** Regenerate completions
    and manpages in the same commit, or the `generated-docs` job fails
-   (`.github/workflows/ci.yml:96`). There are currently **eight manpages — the
+   (`.github/workflows/ci.yml:103`). There are currently **eight manpages — the
    root page plus one per subcommand** — so adding a subcommand means a ninth
    manpage and removing one means deleting a page.
 2. **Do not "normalise" the underscore prefix** on `completions/_cargo-cleanme`
@@ -1243,7 +1248,7 @@ the release workflows.
    `src/config.rs` (`Cargo.toml:14-21`).
 4. **Did you add anything to the allowlist that is maintenance-only?** The
    contract check rejects the xtask generator explicitly
-   (`scripts/check-release-contract.py:468-471`); the same reasoning applies to
+   (`scripts/check-release-contract.py:615-617`); the same reasoning applies to
    any new build-time tool.
 5. **Does your installer change add a triple, an asset name, or an install
    name?** `scripts/check-installer-contract.py` compares both installers
@@ -1253,13 +1258,13 @@ the release workflows.
    not.
 6. **Does your installer change touch digest handling?** Three fixture cases
    exist specifically to prove a missing, malformed, or mismatched `.sha256`
-   aborts the install (`packaging/tests/test_installers.py:1764-1782`). If you
+   aborts the install (`packaging/tests/test_installers.py:1977-1995`). If you
    make the checksum optional, you are removing a guarantee, and the fixtures
    must be changed deliberately rather than incidentally.
 8. **Are your new fixtures capable of failing?** After C012, a green fixture
    that has only ever passed is not evidence. If you add a case, prove it rejects
    a broken premise, following `self_test()`
-   (`packaging/tests/test_installers.py:1814`). For the C027 PATH cases the
+   (`packaging/tests/test_installers.py:2034`). For the C027 PATH cases the
    stronger form is the one to copy: mutate `packaging/install.sh` by removing
    each guard in turn and require the suite to go red. Five of those mutants
    initially passed, and the reason is the shape worth remembering — two
@@ -1268,7 +1273,7 @@ the release workflows.
    indistinguishable from a persisted entry. See the C027 closure record §6.
 9. **Did you touch the release workflow?** The contract check fails if a
    publication or clobber path reappears
-   (`scripts/check-release-contract.py:527`), and `release-drift.yml` fails if
+   (`scripts/check-release-contract.py:673`), and `release-drift.yml` fails if
    the workflow's shape stops matching what `pack.toml`, the bindings, and
    `distribution.toml` derive (`scripts/gen-release-workflow-shape.py --check`).
    Do not add a publish step to the build workflow; the draft-staging separation
@@ -1281,7 +1286,7 @@ the release workflows.
     rejects a dirty tree. Run these locally before tagging.
 11. **Are you adding a README claim about the glibc floor?** Mentioning it
     requires an explicit non-claim nearby
-    (`scripts/check-release-contract.py:493-509`). The floor is a build fact
+    (`scripts/check-release-contract.py:639-655`). The floor is a build fact
     until runtime qualification exists.
 12. **Are you relying on the smoke as proof the updater works?** It is not. The
     per-target consumer validator proves the artefact runs and self-identifies

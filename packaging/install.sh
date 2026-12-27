@@ -57,7 +57,7 @@ cleanup() {
 		rm -rf "$TMP_DIR"
 	fi
 }
-trap cleanup EXIT HUP INT TERM
+trap cleanup EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 
 fail() {
 	printf '%s: %s\n' "$PRODUCT" "$1" >&2
@@ -252,7 +252,12 @@ place_verified_binary() {
 		printf '%s: could not stage the verified candidate in %s\n' "$PRODUCT" "$INSTALL_DIR" >&2
 		return 1
 	fi
-	chmod 755 "$_place_temp" 2>/dev/null || true
+	if ! chmod 755 "$_place_temp" 2>/dev/null || [ ! -x "$_place_temp" ]; then
+		rm -f "$PLACEMENT_TEMP" 2>/dev/null || true
+		PLACEMENT_TEMP=""
+		printf '%s: could not make the staged candidate executable in %s\n' "$PRODUCT" "$INSTALL_DIR" >&2
+		return 1
+	fi
 	_place_actual=$(sha256_of "$_place_temp")
 	if [ -z "$_place_expected" ] || [ "$_place_actual" != "$_place_expected" ]; then
 		rm -f "$PLACEMENT_TEMP" 2>/dev/null || true
@@ -320,7 +325,8 @@ is_version() {
 
 # The first line printed by a candidate's own `--version`.
 candidate_identity() {
-	"$1" --version 2>/dev/null | head -n 1
+	_candidate_output=$("$1" --version 2>/dev/null) || return 1
+	printf '%s\n' "$_candidate_output" | head -n 1
 }
 
 candidate_product() {
@@ -590,7 +596,10 @@ install_binary() {
 
 	chmod 755 "$STAGED" 2>/dev/null || true
 
-	IDENTITY=$(candidate_identity "$STAGED" || true)
+	if ! IDENTITY=$(candidate_identity "$STAGED"); then
+		printf '%s: the downloaded candidate did not report a version\n' "$PRODUCT" >&2
+		return 1
+	fi
 	if [ -z "$IDENTITY" ]; then
 		printf '%s: the downloaded candidate did not report a version\n' "$PRODUCT" >&2
 		return 1
@@ -661,7 +670,10 @@ install_cargo() {
 		return 1
 	fi
 
-	IDENTITY=$(candidate_identity "$BUILT" || true)
+	if ! IDENTITY=$(candidate_identity "$BUILT"); then
+		printf '%s: the Cargo-built candidate reported an unusable version: %s\n' "$PRODUCT" "" >&2
+		return 1
+	fi
 	if [ -z "$IDENTITY" ]; then
 		printf '%s: the Cargo-built candidate reported an unusable version: %s\n' "$PRODUCT" "" >&2
 		return 1
@@ -724,8 +736,16 @@ else
 	esac
 fi
 
-FINAL_IDENTITY=$(candidate_identity "$DEST" || true)
+if [ ! -x "$DEST" ]; then
+	fail "$DEST is not executable after installation."
+fi
+if ! FINAL_IDENTITY=$(candidate_identity "$DEST"); then
+	fail "the installed binary at $DEST did not report a version."
+fi
 FINAL=$(candidate_version "$FINAL_IDENTITY")
+if [ -z "$FINAL" ] || ! is_version "$FINAL" || [ "$(candidate_product "$FINAL_IDENTITY")" != "$PRODUCT" ]; then
+	fail "the installed binary at $DEST reported an unusable identity: $FINAL_IDENTITY"
+fi
 
 info ""
 info "$PRODUCT $FINAL installed to $DEST"

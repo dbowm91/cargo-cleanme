@@ -1320,7 +1320,8 @@ impl CleanReport {
                 ));
             }
             if !r.detail.is_empty() {
-                out.push_str(&format!("  — {}", r.detail.replace('\n', " ")));
+                let detail = r.detail.replace('\n', " ");
+                out.push_str(&format!("  — {}", crate::report::escape_path_text(&detail)));
             }
             out.push('\n');
         }
@@ -3127,7 +3128,7 @@ fn cleanup_dispatch_phase(
             // Re-read immediately before spawn. An invalid marker is the
             // same refusal as the check above. An absent marker is pinned
             // through the environment, without `--target-dir`.
-            let explicit_flags: Result<Vec<bool>, ProofFailure> = targets
+            let marker_precheck: Result<Vec<bool>, ProofFailure> = targets
                 .iter()
                 .map(|target_dir| match read_cache_marker(target_dir) {
                     CacheMarker::Signed => Ok(true),
@@ -3135,8 +3136,8 @@ fn cleanup_dispatch_phase(
                     CacheMarker::Invalid(failure) => Err(failure),
                 })
                 .collect();
-            let explicit_flags = match explicit_flags {
-                Ok(flags) => flags,
+            match marker_precheck {
+                Ok(_) => {}
                 Err(failure) => {
                     push_skipped_cleanup_result(report, unit, failure.detail, None, failure.code);
                     observer.unit_completed(cleanup_phase);
@@ -3146,11 +3147,46 @@ fn cleanup_dispatch_phase(
             let mut details: Vec<String> = Vec::new();
             let mut spawn_failure: Option<String> = None;
             let mut failure_code = CleanupReasonCode::CargoFailed;
-            for (index, (target_dir, mut explicit_target_dir)) in
-                targets.iter().zip(explicit_flags).enumerate()
-            {
+            // The pre-check above refuses before any spawn when any marker is
+            // invalid. Each iteration below re-reads its own marker at the last
+            // moment, so the loop destructures only the target itself.
+            for (index, target_dir) in targets.iter().enumerate() {
                 let isolated = target_dir != &proof.target;
-                if index != 0 {
+                let explicit_target_dir = if index == 0 {
+                    // The shared target/build invocation is index 0. The proof
+                    // ran before whole-scope manifest rediscovery, so re-run
+                    // the pending-output gate immediately before this first
+                    // spawn too. A refusal here ran no Cargo command, so it is
+                    // a skipped row rather than a failed one.
+                    if target_dir.exists()
+                        && let Err(failure) = recheck_pending_output(target_dir, recency_seconds)
+                    {
+                        push_skipped_cleanup_result(
+                            report,
+                            unit,
+                            failure.detail,
+                            None,
+                            failure.code,
+                        );
+                        observer.unit_completed(cleanup_phase);
+                        return PhaseOutcome::Skipped;
+                    }
+                    match read_cache_marker(target_dir) {
+                        CacheMarker::Signed => true,
+                        CacheMarker::Absent => false,
+                        CacheMarker::Invalid(failure) => {
+                            push_skipped_cleanup_result(
+                                report,
+                                unit,
+                                failure.detail,
+                                None,
+                                failure.code,
+                            );
+                            observer.unit_completed(cleanup_phase);
+                            return PhaseOutcome::Skipped;
+                        }
+                    }
+                } else {
                     // Earlier children may have removed their roots. Recheck
                     // this still-pending isolated target, not those outputs.
                     let recheck = (|| {
@@ -3171,7 +3207,7 @@ fn cleanup_dispatch_phase(
                         }
                     })();
                     match recheck {
-                        Ok(explicit) => explicit_target_dir = explicit,
+                        Ok(explicit) => explicit,
                         Err(failure) => {
                             failure_code = failure.code;
                             let progress = if mode == CleanMode::Execute {
@@ -3186,7 +3222,8 @@ fn cleanup_dispatch_phase(
                             break;
                         }
                     }
-                }
+                };
+
                 let args = clean_args_for(
                     &proof,
                     mode,
@@ -4808,6 +4845,29 @@ fn revalidate_output_measurement(
     Ok((cleanable, fresh_bytes, newest_activity))
 }
 
+/// Existing non-symlink conventional `<package>/target` directories owned by
+/// `ws`, canonicalized the way the workspace physical graph includes them.
+///
+/// Classification adds these as workspace-output nodes, so a co-owner can
+/// overlap the cleaned region solely through one of them. The co-owner proof
+/// must see the same paths for both overlap detection and activity exclusion.
+fn conventional_co_owner_outputs(ws: &ResolvedWorkspace) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    for package_root in workspace::owned_package_roots(ws) {
+        let target = package_root.join("target");
+        let Ok(meta) = fs::symlink_metadata(&target) else {
+            continue;
+        };
+        if !meta.is_dir() || meta.file_type().is_symlink() || traverse::path_is_symlink(&target) {
+            continue;
+        }
+        if let Ok(physical) = fs::canonicalize(&target) {
+            paths.push(physical);
+        }
+    }
+    paths
+}
+
 fn verify_fresh_co_owner_safety(
     unit: &workspace::CleanupUnit,
     fresh_universe: &[ResolvedWorkspace],
@@ -4831,6 +4891,7 @@ fn verify_fresh_co_owner_safety(
         for root in [&other.output.target, &other.output.build] {
             co_owner_outputs.extend(provable_output_paths(root));
         }
+        co_owner_outputs.extend(conventional_co_owner_outputs(other));
     }
     for other in fresh_universe {
         if other.id == unit.id {
@@ -4843,6 +4904,7 @@ fn verify_fresh_co_owner_safety(
                 other_paths.extend(workspace::uncertain_root_aliases(root));
             }
         }
+        other_paths.extend(conventional_co_owner_outputs(other));
         let overlaps_output = other_paths.iter().any(|other_path| {
             unit.covering
                 .iter()
@@ -14400,5 +14462,207 @@ mod tests {
         ) -> io::Result<ProcessOutput> {
             self.inner.run_with_env(cwd, args, env)
         }
+    }
+
+    /// A one-target unit for dispatch-level tests that mutate state between
+    /// proof construction and the first spawn.
+    fn single_target_unit(root: &Path, target: &Path, bytes: u64) -> workspace::CleanupUnit {
+        let measured = PhysicalOutputGroup {
+            covering_roots: vec![target.to_path_buf()],
+            physical_paths: vec![target.to_path_buf()],
+            display_path: target.to_path_buf(),
+            owners: Vec::new(),
+            ownership: OutputOwnershipClass::PrivateBounded,
+            bytes,
+            metric: SizeMetric::Allocated,
+            newest_mtime: None,
+            artifact_entries: 1,
+            uncertain: false,
+        };
+        workspace::CleanupUnit {
+            workspace_idx: 0,
+            id: WorkspaceId(root.to_path_buf()),
+            root: root.to_path_buf(),
+            root_manifest: root.join("Cargo.toml"),
+            output: OutputSet {
+                target: OutputRoot {
+                    kind: OutputRootKind::Target,
+                    logical_path: target.to_path_buf(),
+                    physical_path: Some(target.to_path_buf()),
+                    exists: true,
+                    is_symlink: false,
+                },
+                build: OutputRoot {
+                    kind: OutputRootKind::Build,
+                    logical_path: target.to_path_buf(),
+                    physical_path: Some(target.to_path_buf()),
+                    exists: true,
+                    is_symlink: false,
+                },
+            },
+            capability: CargoCapabilities {
+                build_dir: CargoBuildDirCapability::Unavailable,
+                metadata_had_build_directory: false,
+                env_build_dir_set: false,
+            },
+            groups: vec![workspace::AffectedGroup {
+                display: target.to_path_buf(),
+                covering: vec![target.to_path_buf()],
+                ownership: OutputOwnershipClass::PrivateBounded,
+                kinds: vec![OutputRootKind::Target],
+                measured: Some(measured),
+                skip: None,
+            }],
+            unmapped: Vec::new(),
+            covering: vec![target.to_path_buf()],
+            bytes,
+        }
+    }
+
+    fn single_target_proof(root: &Path, target: &Path, bytes: u64) -> ExecutionProof {
+        ExecutionProof {
+            workspace_roots: vec![root.to_path_buf()],
+            workspace_root: root.to_path_buf(),
+            root_manifest: root.join("Cargo.toml"),
+            canonical_members: vec![root.to_path_buf()],
+            target: target.to_path_buf(),
+            build: None,
+            capability: CargoCapabilities {
+                build_dir: CargoBuildDirCapability::Unavailable,
+                metadata_had_build_directory: false,
+                env_build_dir_set: false,
+            },
+            covering: vec![target.to_path_buf()],
+            pre_bytes: bytes,
+            newest_activity: None,
+            ownership: OutputOwnershipClass::PrivateBounded,
+            frozen_env: Vec::new(),
+        }
+    }
+
+    /// D1: the shared (index 0) spawn must recheck pending output after the
+    /// proof, not only later isolated targets.
+    ///
+    /// The proof runs before whole-scope manifest rediscovery. An output that
+    /// becomes active in that window used to be cleaned without a second
+    /// check; the refusal must record a skipped row and spawn no Cargo.
+    #[test]
+    fn first_spawn_rechecks_output_and_skips_when_it_became_active() {
+        let d = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(d.path()).unwrap();
+        let root = ws_root(&base, "ws");
+        let target = cargo_output(&root.join("target"), 4096);
+        backdate(&root, SystemTime::now() - Duration::from_secs(7200));
+        let unit = single_target_unit(&root, &target, 4096);
+        let proof = single_target_proof(&root, &target, 4096);
+        let future = SystemTime::now() + Duration::from_secs(3600);
+        fs::File::options()
+            .write(true)
+            .open(target.join("artifact.bin"))
+            .unwrap()
+            .set_modified(future)
+            .unwrap();
+
+        let runner = FakeCleanupRunner::new(&root, &target, 1);
+        let observer = NoopObserver;
+        let premise: Option<AdmissionPremise> = None;
+        let selector: Option<CleanupSelector> = None;
+        let mut report = empty_report_over("/work");
+        let mut counters = ScanCounters::default();
+        let mut cleaned = Vec::new();
+        let outcome = cleanup_dispatch_phase(
+            &unit,
+            proof,
+            CleanMode::Execute,
+            3600,
+            &premise,
+            &[],
+            &selector,
+            &runner,
+            &observer,
+            crate::progress::ScanPhase::CleanupExecute,
+            &mut report,
+            &mut counters,
+            &mut cleaned,
+        );
+        assert!(matches!(outcome, PhaseOutcome::Skipped));
+        assert!(
+            runner.clean_calls().is_empty(),
+            "no cargo clean may start once the first spawn recheck refuses"
+        );
+        assert!(cleaned.is_empty());
+        assert_eq!(report.results.len(), 1);
+        assert_eq!(report.results[0].outcome, CleanOutcome::Skipped);
+        assert_eq!(
+            report.results[0].reason_code,
+            CleanupReasonCode::SkippedActive
+        );
+    }
+
+    /// D2: a co-owner whose only overlap is a member's conventional
+    /// `<member>/target` directory is still activity-checked.
+    #[test]
+    fn a_conventional_target_co_owner_is_activity_checked() {
+        let d = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(d.path()).unwrap();
+        let alpha = ws_root(&base, "alpha");
+        let beta = ws_root(&base, "beta");
+        let member = beta.join("member");
+        let member_target = cargo_output(&member.join("target"), 4096);
+        let beta_metadata_target = cargo_output(&base.join("beta-metadata-target"), 4096);
+
+        let unit = single_target_unit(&alpha, &member_target, 4096);
+        let beta_ws = crate::domain::ResolvedWorkspace {
+            id: WorkspaceId(beta.clone()),
+            root: beta.clone(),
+            root_manifest: beta.join("Cargo.toml"),
+            members: vec![crate::domain::WorkspaceMember {
+                manifest_path: member.join("Cargo.toml"),
+                source_root: member.clone(),
+            }],
+            packages: Vec::new(),
+            output: OutputSet {
+                target: OutputRoot {
+                    kind: OutputRootKind::Target,
+                    logical_path: beta_metadata_target.clone(),
+                    physical_path: Some(beta_metadata_target.clone()),
+                    exists: true,
+                    is_symlink: false,
+                },
+                build: OutputRoot {
+                    kind: OutputRootKind::Build,
+                    logical_path: beta_metadata_target.clone(),
+                    physical_path: Some(beta_metadata_target),
+                    exists: true,
+                    is_symlink: false,
+                },
+            },
+            capability: CargoCapabilities {
+                build_dir: CargoBuildDirCapability::Unavailable,
+                metadata_had_build_directory: false,
+                env_build_dir_set: false,
+            },
+            nested_package_roots: Vec::new(),
+        };
+        fs::create_dir_all(member.join("src")).unwrap();
+        fs::write(member.join("src/main.rs"), "fn main() {}\n").unwrap();
+
+        let failure = verify_fresh_co_owner_safety(&unit, std::slice::from_ref(&beta_ws), 3600)
+            .expect_err("an active conventional-target co-owner keeps the output");
+        assert_eq!(failure.code, CleanupReasonCode::SkippedActive);
+    }
+
+    /// D7: a cleanup result's detail is escaped on the human verbose surface.
+    #[test]
+    fn cleanup_detail_escapes_control_and_format_characters() {
+        let mut report = empty_report_over("/work");
+        let mut row = unit_row("/work/alpha/target", CleanOutcome::Cleaned, 100);
+        row.detail = "cargo said: \u{1b}[31mred\u{202e}done".into();
+        report.results.push(row);
+        let text = report.render(&crate::report::HumanOptions::verbose());
+        assert!(text.contains("\\u{1b}"), "control byte escaped: {text:?}");
+        assert!(text.contains("\\u{202e}"), "bidi control escaped: {text:?}");
+        assert!(!text.contains('\u{1b}'), "raw control leaked: {text:?}");
+        assert!(!text.contains('\u{202e}'), "raw bidi leaked: {text:?}");
     }
 }

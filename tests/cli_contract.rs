@@ -5418,3 +5418,172 @@ fn fatal_human_error_escapes_newlines_in_the_config_path() {
         "the path's bidi control must be escaped: {stderr:?}"
     );
 }
+
+/// D7: Cargo failure cause excerpts are dynamic text; human stderr escapes
+/// control/bidi characters in both grouped-cause branches, and log mode stays
+/// code-only.
+#[cfg(unix)]
+#[test]
+fn cargo_failure_causes_escape_control_characters() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("projects");
+    for name in ["alpha", "beta"] {
+        fs::create_dir_all(root.join(name).join("src")).unwrap();
+        fs::write(
+            root.join(name).join("Cargo.toml"),
+            format!("[package]\nname='{name}'\nversion='0.1.0'\nedition='2021'\n"),
+        )
+        .unwrap();
+        fs::write(root.join(name).join("src/main.rs"), "fn main() {}\n").unwrap();
+    }
+    let bin = dir.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let fake_cargo = bin.join("cargo");
+    let script = "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then printf 'cargo 1.99.0\\n'; exit 0; fi\ncase \"$*\" in\n  *alpha/Cargo.toml*) printf 'error: failed searching for potential workspace\\nCaused by: \\033[31mred\\342\\200\\256alpha\\n' >&2 ;;\n  *beta/Cargo.toml*) printf 'error: failed searching for potential workspace\\nCaused \\033[31mblue\\342\\200\\256beta\\n' >&2 ;;\n  *) printf 'error: failed searching for potential workspace\\nCaused by: unknown\\n' >&2 ;;\nesac\nexit 101\n";
+    fs::write(&fake_cargo, script).unwrap();
+    let mut permissions = fs::metadata(&fake_cargo).unwrap().permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&fake_cargo, permissions).unwrap();
+    let config = dir.path().join("config.toml");
+    fs::write(&config, "[scan]\nrecency_seconds = 300\n").unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+        .args([
+            "--config",
+            config.to_str().unwrap(),
+            "--no-progress",
+            "--verbose",
+            "--format",
+            "human",
+            "scan",
+            root.to_str().unwrap(),
+        ])
+        .env("PATH", path_with(&bin))
+        .env("CARGO_LOG", dir.path().join("cargo.log"))
+        .env("CARGO_ARGS_LOG", dir.path().join("cargo-args.log"))
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        stderr.contains("1 Cargo locate failure(s): Caused by: "),
+        "premise: the first cause reaches the grouped human line: {stderr:?}"
+    );
+    assert!(
+        stderr.contains("1 Cargo locate failure(s): Caused "),
+        "premise: the second cause reaches the grouped human line: {stderr:?}"
+    );
+    assert!(
+        stderr.contains("Caused by: [31mred\\u{202e}alpha"),
+        "the grouped cause must escape its format character: {stderr:?}"
+    );
+    assert!(
+        stderr.contains("Caused [31mblue\\u{202e}beta"),
+        "the second grouped cause must escape its format character: {stderr:?}"
+    );
+    assert!(
+        !stderr.contains('\u{202e}'),
+        "a raw bidi character leaked to human stderr: {stderr:?}"
+    );
+
+    let log = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+        .args([
+            "--config",
+            config.to_str().unwrap(),
+            "--no-progress",
+            "--format",
+            "log",
+            "scan",
+            root.to_str().unwrap(),
+        ])
+        .env("PATH", path_with(&bin))
+        .env("CARGO_LOG", dir.path().join("cargo.log"))
+        .env("CARGO_ARGS_LOG", dir.path().join("cargo-args.log"))
+        .output()
+        .unwrap();
+    assert!(
+        log.stderr.is_empty(),
+        "log mode keeps Cargo excerpts out of stderr: {:?}",
+        String::from_utf8_lossy(&log.stderr)
+    );
+}
+
+/// D7: discovery-state diagnostics, routine warnings, and bounded-scan state
+/// notices name the state path; every human surface escapes control bytes in
+/// it, and the log line stays ASCII.
+#[cfg(target_os = "linux")]
+#[test]
+fn discovery_state_surfaces_escape_control_characters_in_the_state_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let bin = temp.path().join("bin");
+    common::write_fake_cargo(&bin, temp.path());
+    let root = common::inactive_project(temp.path(), "workspace");
+    let home = temp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let config = temp.path().join("config.toml");
+    fs::write(&config, "[scan]\nrecency_seconds = 300\n").unwrap();
+    let state_home = temp.path().join("we\u{7f}ird-state");
+    let state_dir = state_home.join("cargo-cleanme");
+    fs::create_dir_all(&state_dir).unwrap();
+    fs::write(
+        state_dir.join("discovery-state.json"),
+        r#"{"schema_version": 999, "last_full_at": null, "projects": [], "learned_roots": []}"#,
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"));
+        command.args([
+            "--config",
+            config.to_str().unwrap(),
+            "--no-progress",
+            "--format",
+            "human",
+        ]);
+        command.args(args);
+        command
+            .env("PATH", path_with(&bin))
+            .env("HOME", &home)
+            .env("XDG_STATE_HOME", &state_home)
+            .env("FIXTURE_ROOT", &root)
+            .env("FIXTURE_TARGET", root.join("target"))
+            .env("CARGO_LOG", temp.path().join("cargo.log"))
+            .env("CARGO_ARGS_LOG", temp.path().join("cargo-args.log"))
+            .current_dir(&root)
+            .output()
+            .unwrap()
+    };
+
+    let full = run(&["--dry-run", "--full"]);
+    let stderr = String::from_utf8_lossy(&full.stderr).into_owned();
+    assert!(
+        stderr.contains("we\\u{7f}ird-state"),
+        "full diagnostic must escape the state path: {stderr:?}"
+    );
+    assert!(
+        !stderr.contains('\u{7f}'),
+        "raw DEL leaked to full stderr: {stderr:?}"
+    );
+
+    let bounded = run(&["--dry-run", "--verbose", "scan", root.to_str().unwrap()]);
+    let stderr = String::from_utf8_lossy(&bounded.stderr).into_owned();
+    assert!(
+        stderr.contains("we\\u{7f}ird-state"),
+        "bounded-scan state notice must escape the state path: {stderr:?}"
+    );
+    assert!(
+        !stderr.contains('\u{7f}'),
+        "raw DEL leaked to scan stderr: {stderr:?}"
+    );
+
+    let routine = run(&["--dry-run"]);
+    let stderr = String::from_utf8_lossy(&routine.stderr).into_owned();
+    assert!(
+        stderr.contains("we\\u{7f}ird-state"),
+        "routine warning must escape the state path: {stderr:?}"
+    );
+    assert!(
+        !stderr.contains('\u{7f}'),
+        "raw DEL leaked to routine stderr: {stderr:?}"
+    );
+}

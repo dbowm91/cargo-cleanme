@@ -594,13 +594,17 @@ fn empty_clean_report(
     }
 }
 
-fn emit_omitted_and_unproven_notes(resolved: &ResolvedCleanup, options: RunOptions) {
+fn omitted_and_unproven_note_lines(resolved: &ResolvedCleanup, options: RunOptions) -> Vec<String> {
+    let mut lines = Vec::new();
     // Bounded, deterministic stderr notes for safely omitted automatic roots.
     // Human mode may name paths; log mode carries only the count in its one
     // line, so paths never reach a retained history pane.
     if !resolved.omitted_diagnostics.is_empty() && options.format != OutputFormat::Log {
         for diagnostic in &resolved.omitted_diagnostics {
-            stderr_line(&format!("cargo-cleanme: {diagnostic}"));
+            lines.push(format!(
+                "cargo-cleanme: {}",
+                cargo_cleanme::report::escape_path_text(diagnostic)
+            ));
         }
     }
     // The roots whose coverage could not be proven are disclosed, not
@@ -609,12 +613,19 @@ fn emit_omitted_and_unproven_notes(resolved: &ResolvedCleanup, options: RunOptio
     // no row, and its exclusion is still a fact the operator needs.
     if !resolved.unproven_roots.is_empty() && options.format != OutputFormat::Log {
         for unproven in &resolved.unproven_roots {
-            stderr_line(&format!(
+            lines.push(format!(
                 "cargo-cleanme: learned root {} was skipped: {}",
                 sanitize_path(&unproven.root),
-                unproven.detail
+                cargo_cleanme::report::escape_path_text(&unproven.detail)
             ));
         }
+    }
+    lines
+}
+
+fn emit_omitted_and_unproven_notes(resolved: &ResolvedCleanup, options: RunOptions) {
+    for line in omitted_and_unproven_note_lines(resolved, options) {
+        stderr_line(&line);
     }
 }
 
@@ -1038,7 +1049,8 @@ fn resolve_full_from_learned(
     else {
         if let Some(message) = loaded.diagnostic() {
             stderr_line(&format!(
-                "cargo-cleanme: {message}; Full cleanup has no learned roots to use"
+                "cargo-cleanme: {}; Full cleanup has no learned roots to use",
+                cargo_cleanme::report::escape_path_text(&message)
             ));
         }
         return Ok(ResolvedCleanup {
@@ -1065,7 +1077,10 @@ fn resolve_full_from_learned(
         note_absent_learned_roots(&gone, &mut notices);
     }
     for notice in &notices {
-        stderr_line(&format!("cargo-cleanme: {notice}"));
+        stderr_line(&format!(
+            "cargo-cleanme: {}",
+            cargo_cleanme::report::escape_path_text(notice)
+        ));
     }
     let state = cargo_cleanme::discovery_state::without_learned_roots(&prior, &gone);
     if state.learned_roots.is_empty() {
@@ -1205,7 +1220,8 @@ fn resolve_cleanup_roots(
                     );
                     if let Some(warning) = warning {
                         stderr_line(&format!(
-                            "cargo-cleanme: {warning}; using seed/configured Routine roots"
+                            "cargo-cleanme: {}; using seed/configured Routine roots",
+                            cargo_cleanme::report::escape_path_text(&warning)
                         ));
                     }
                     let generation = match cargo_cleanme::discovery_state::load_default() {
@@ -2000,7 +2016,10 @@ fn run_scan(
     // Deferred state notices: same stderr lines as before, but emitted only
     // once the coordinated frame is down, so they cannot orphan bar rows.
     for notice in &pending_notices {
-        stderr_line(&format!("cargo-cleanme: {notice}"));
+        stderr_line(&format!(
+            "cargo-cleanme: {}",
+            cargo_cleanme::report::escape_path_text(notice)
+        ));
     }
 
     // Total is an inventory estimate, never recovered bytes.
@@ -2073,9 +2092,15 @@ fn run_scan(
             }
             for (cause, (count, paths)) in cargo_groups.iter().take(8) {
                 if let Some((stage, reason)) = cause.split_once(": ") {
-                    stderr_line(&format!("  {count} Cargo {stage} failure(s): {reason}"));
+                    stderr_line(&format!(
+                        "  {count} Cargo {stage} failure(s): {}",
+                        cargo_cleanme::report::escape_path_text(reason)
+                    ));
                 } else {
-                    stderr_line(&format!("  {count} Cargo resolution failure(s): {cause}"));
+                    stderr_line(&format!(
+                        "  {count} Cargo resolution failure(s): {}",
+                        cargo_cleanme::report::escape_path_text(cause)
+                    ));
                 }
                 if !paths.is_empty() {
                     stderr_line(&format!("    examples: {}", paths.join(", ")));
@@ -2673,6 +2698,57 @@ mod tests {
             message.lines().count(),
             1,
             "the fatal line is single-line: {message:?}"
+        );
+    }
+
+    /// D7: every dynamic fragment on the omitted/unproven stderr note path is
+    /// escaped for humans; log mode emits no note lines at all.
+    #[test]
+    fn omitted_and_unproven_note_lines_escape_dynamic_details() {
+        let resolved = ResolvedCleanup {
+            roots: Vec::new(),
+            scope_label: "full",
+            state_generation: None,
+            omitted_diagnostics: vec!["omitted \u{1b}[31mdir\u{202e}".into()],
+            omitted: Vec::new(),
+            blocked: None,
+            unproven_roots: vec![cargo_cleanme::domain::UnprovenRoot {
+                root: std::path::PathBuf::from("/work/root"),
+                detail: "detail \u{1b}[2J\u{202e}end".into(),
+            }],
+            verification_elapsed: None,
+            automatic: true,
+            needs_scan_nudge: false,
+        };
+        let human = RunOptions {
+            no_progress: true,
+            stats: false,
+            format: OutputFormat::Human,
+            verbose: false,
+        };
+        let lines = omitted_and_unproven_note_lines(&resolved, human);
+        assert_eq!(lines.len(), 2);
+        assert!(
+            lines[0].contains("\\u{1b}") && lines[0].contains("\\u{202e}"),
+            "omitted diagnostic escaped: {lines:?}"
+        );
+        assert!(
+            lines[1].contains("\\u{1b}") && lines[1].contains("\\u{202e}"),
+            "unproven detail escaped: {lines:?}"
+        );
+        for line in &lines {
+            assert!(
+                !line.contains('\u{1b}') && !line.contains('\u{202e}'),
+                "raw control or bidi character reached the human note: {line:?}"
+            );
+        }
+        let log = RunOptions {
+            format: OutputFormat::Log,
+            ..human
+        };
+        assert!(
+            omitted_and_unproven_note_lines(&resolved, log).is_empty(),
+            "log mode carries only its typed line"
         );
     }
 }

@@ -34,7 +34,7 @@ That is why the selection is expressed as a filter over *already proven* units
 rather than as a way to point the engine at new ones (`src/interactive.rs:15`).
 
 The listing itself is read-only by contract: it spawns `cargo metadata` and
-never `cargo clean` (`src/cleanup.rs:3414-3423`).
+never `cargo clean` (`src/cleanup.rs:3451-3460`).
 
 Quitting is a decision, not a failure. A cancelled session prints one line on
 stderr and exits 0 (`src/main.rs:475-478`). An empty candidate set is not a
@@ -75,9 +75,9 @@ session that exits without restoring the terminal.
 `Session` owns the geometry as well as the state, and clamps it: width is never
 below `MIN_WIDTH` (40) and height never below the five chrome lines plus one
 candidate row (`src/interactive.rs:125-174`, `src/interactive.rs:255-266`). The
-driver re-measures before every frame (`src/interactive.rs:1399-1406`); if the
-measured geometry falls below the frame floor (`MIN_FRAME_WIDTH` or a zero
-height), `paint_frames` returns `SessionResult::Cancelled` before painting, so a
+driver re-measures before every frame (`src/interactive.rs:1399-1405`); if the
+measured geometry falls below either floor (`MIN_FRAME_WIDTH` or
+`MIN_SESSION_HEIGHT`), `paint_frames` returns `SessionResult::Cancelled` before painting, so a
 mid-session shrink cannot wrap rows or paint past the edge. Otherwise a resize
 re-lays-out instead of painting over itself, and the non-key events crossterm
 delivers (resize, focus, mouse, paste) need no handling of their own — they
@@ -96,14 +96,14 @@ the engine refuses, or a unit the engine would consider could be absent from the
 list the operator chose from.
 
 So there is exactly one pipeline. `cleanup::discover_and_resolve_universe`
-(`src/cleanup.rs:1931-2073`) is called by both the destructive engine and
-`cleanup::list_cleanup_candidates` (`src/cleanup.rs:3414-3543`). The extraction
+(`src/cleanup.rs:1932-2074`) is called by both the destructive engine and
+`cleanup::list_cleanup_candidates` (`src/cleanup.rs:3451-3580`). The extraction
 exists for no other reason: it is what makes "the list is the engine's unit set"
 a structural property rather than a promise.
 
 The contract test `the_candidate_listing_is_the_engines_own_unit_set`
-(`src/cleanup.rs:6298`) pins it, over a fixture with deliberately mixed
-ownership (`src/cleanup.rs:6246-6295`): `alpha` and `beta` own private targets
+(`src/cleanup.rs:6360`) pins it, over a fixture with deliberately mixed
+ownership (`src/cleanup.rs:6308-6357`): `alpha` and `beta` own private targets
 while `gamma` redirects its output into `alpha`'s, so the comparison is between
 two units the engine would clean and one it would only inventory. Against a
 single-workspace fixture a listing that quietly filtered candidates would still
@@ -113,26 +113,26 @@ version of this test, and it survived its own mutation.
 The same test carries the *selection* half of the contract: the listing and the
 engine are handed the same `CleanupSelection::Roots`, both narrow to the same
 unit, and every deselected unit is reported as `SkippedOutsideSelection`
-rather than dropped (`src/cleanup.rs:4612-4663`). That is the property the TUI
+rather than dropped (`src/cleanup.rs:4649-4700`). That is the property the TUI
 depends on — what the operator sees is what the engine treats as candidates.
 
 ## 4. The safety boundary
 
 The listing resolves candidates with the invocation's resolved selection
-(`src/main.rs:785-808`): maintenance scopes offer only anchor-matching units,
+(`src/main.rs:796-819`): maintenance scopes offer only anchor-matching units,
 so `-i` is bounded by the working directory it runs in; `cargo cleanme ROOT` and
 `cargo cleanme --full` resolve to `CleanupSelection::All` and stay unfiltered
 because their roots already bound them. The proof universe stays wide in every
 case — `resolved.roots` still carry the full Routine set — so shared output
-stays `Shared` (`src/main.rs:795-800`). What the operator *gets* is always narrower
+stays `Shared` (`src/main.rs:806-811`). What the operator *gets* is always narrower
 than what they *saw* — `Roots` can only remove, and for maintenance it can only
 remove within the anchor.
 
 **M018's coverage exclusion applies to the interactive path too.** The anchor
 is built with `.excluding(resolved.unproven_roots.clone())`
-(`src/main.rs:785-788`), so a workspace under a learned root whose coverage
+(`src/main.rs:796-799`), so a workspace under a learned root whose coverage
 could not be proven is not offered — and the non-interactive path gets the same
-narrowing (`src/main.rs:785-791`). The exclusion is applied to the *declared
+narrowing (`src/main.rs:796-802`). The exclusion is applied to the *declared
 selection*, after ownership classification, so it can only ever remove
 candidates: a shared output between a proven root and an unproven one stays
 `Shared`. An idle shared artifact directory is still cleanable.
@@ -170,13 +170,13 @@ not the ordering of the run.
 **A blocked boundary blocks the listing; out-of-boundary poison does not.**
 This is the ADR 007 rule, and it is the one place where the interactive path
 changed after M014 shipped. The listing applies the identical boundary gates as
-the engine (`src/cleanup.rs:2198-2244`): an in-boundary discovery diagnostic or
+the engine (`src/cleanup.rs:2199-2245`): an in-boundary discovery diagnostic or
 an in-boundary byte-capable unknown raises a block, and the orchestrator then
-refuses to present a session at all (`src/main.rs:810-818`). Offering rows from
+refuses to present a session at all (`src/main.rs:821-829`). Offering rows from
 an unproven universe would be ADR 006 in a new costume: the operator would be
 choosing from a list whose classification is exactly what failed. An unresolved
 manifest *outside* the selected scope is reported and never blocks
-(`src/cleanup.rs:2394-2432`), so a healthy anchored scope can still be chosen
+(`src/cleanup.rs:2395-2433`), so a healthy anchored scope can still be chosen
 from while poison exists elsewhere.
 
 The block names the unresolved participants (bounded, human surface only) with
@@ -186,7 +186,7 @@ which healthy workspace to clean explicitly with `cargo cleanme ROOT` instead.
 
 The zero-unit edge still refuses: a scope that proves no units at all while a
 participant is unproven is an unproven universe, and an empty offer would read
-as success (`src/cleanup.rs:2223-2241`, `src/cleanup.rs:4999-5033`).
+as success (`src/cleanup.rs:2224-2242`, `src/cleanup.rs:5061-5095`).
 
 ## 5. Raw mode, and why rendering is inline
 
@@ -205,12 +205,12 @@ that has already reported itself broken is not obviously safe
 
 A tool that can leave a terminal in raw mode is not shippable: the operator
 loses echo and `Ctrl-C` and gets a shell they must reset by hand. The test
-`the_guard_restores_when_dropped_during_unwind` (`src/interactive.rs:2630-2656`)
+`the_guard_restores_when_dropped_during_unwind` (`src/interactive.rs:2660-2686`)
 pins the panic path, and asserts the session was *genuinely* in raw mode when it
 panicked — otherwise it would pass against a restore that never had an enter to
 undo. The commit and quit paths are pinned separately
 (`src/interactive.rs:2421-2452`), as is the read-failure path
-(`src/interactive.rs:2588-2626`).
+(`src/interactive.rs:2618-2656`).
 
 Rendering is **inline**. No alternate screen: the list repaints in place and the
 region is erased on exit (`src/interactive.rs:1386-1389`). ADR 001 rejects raw
@@ -368,7 +368,7 @@ is mixed, every row carries its class, and a non-private row still reads
 `inventory only`. On a terminal too narrow for the full wording, the column
 degrades to the bare class label (`src/interactive.rs:736-777`).
 
-`CleanupCandidate::provably_private` (`src/cleanup.rs:3330-3336`) is a
+`CleanupCandidate::provably_private` (`src/cleanup.rs:3367-3373`) is a
 **presentation hint about ownership only**. It is deliberately not an eligibility
 verdict — policy gates and selector capability live in the engine, and
 duplicating them here is how a listing starts disagreeing with the run.
@@ -418,7 +418,7 @@ minus the escapes (`src/interactive.rs:2096-2108`).
 - **An empty candidate list is a plain negative result.** `run_interactive` settles
   an empty list before the terminal precondition (`src/interactive.rs:1561-1563`)
   and returns `SessionResult::NothingToClean`; the orchestrator maps that to
-  `SelectionOutcome::NothingToClean` (`src/main.rs:837-839`) and prints one line,
+  `SelectionOutcome::NothingToClean` (`src/main.rs:848-850`) and prints one line,
   `Nothing to clean.`, on stdout, exiting 0. The same scope without `-i` reports
   zero units and exits 0, so the two spellings of one scope agree. It was a
   usage error before C038: the refusal became `AppError::Config`, which

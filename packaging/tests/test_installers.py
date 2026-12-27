@@ -23,6 +23,9 @@ silent success or a Cargo fallback:
   no cargo fallback     404 binary with cargo unavailable -> hard failure
   absent build result   Cargo "succeeds" but produces no binary -> hard failure
   temp cleanup          no invocation-owned state is left behind
+  signal termination    HUP/INT/TERM exit with the signal status and no residue
+  candidate exit status a candidate reporting a version then exiting 1 is rejected
+  final executability   a destination that cannot execute fails after placement
 
 Run: python3 packaging/tests/test_installers.py [--keep]
 """
@@ -34,14 +37,16 @@ import os
 import platform
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fixture_server import CONTROL_DIR, MODE_404, serve  # noqa: E402
+from fixture_server import CONTROL_DIR, MODE_404, MODE_WRONG_VERSION, serve  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 INSTALL_SH = ROOT / "packaging" / "install.sh"
@@ -1757,6 +1762,214 @@ def case_contract_projection() -> None:
         record(name, False, result.stderr.strip()[:300] or result.stdout.strip()[:300])
 
 
+# --------------------------------------------- POSIX interruption and identity
+# These cases are POSIX-only because they exercise install.sh's own signal
+# traps and its shell-executed candidate identity checks. install.ps1 already
+# used its native process exit code for identity and has no shell trap model,
+# so the PowerShell lane is covered by the cross-platform roster instead.
+
+def _write_executable(path: Path, text: str) -> None:
+    path.write_text(text, encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
+
+
+def case_posix_signal_exits_promptly(release: Path, base_url: str, work: Path, asset: str) -> None:
+    """HUP, INT, and TERM must terminate the installer with the signal status.
+
+    The pre-fix trap ran cleanup and then resumed the script, so a signal
+    during a download deleted TMP_DIR under the running command and the run
+    ended with an ordinary failure status (or hung on the next fetch) instead
+    of the signal status. The stalled curl shim makes the window deterministic:
+    the shim signals with a marker, then sleeps, and the test sends the signal
+    to the whole process group exactly as a terminal does.
+    """
+    clear_control(release, asset)
+    sleep_path = shutil.which("sleep")
+    if sleep_path is None:
+        skip(
+            "[posix-install] HUP/INT/TERM terminate the installer with the signal status",
+            "no sleep utility on PATH to stall the download deterministically",
+        )
+        return
+    for label, signum, expected in (
+        ("HUP", signal.SIGHUP, 129),
+        ("INT", signal.SIGINT, 130),
+        ("TERM", signal.SIGTERM, 143),
+    ):
+        name = f"[posix-install] {label} exits {expected} promptly with no temporary residue"
+        shim_dir = work / f"signal-shim-{label}"
+        shim_dir.mkdir(parents=True, exist_ok=True)
+        marker = work / f"signal-marker-{label}"
+        marker.unlink(missing_ok=True)
+        tmp_root = work / f"signal-tmp-{label}"
+        shutil.rmtree(tmp_root, ignore_errors=True)
+        tmp_root.mkdir(parents=True)
+        shim = shim_dir / "curl"
+        _write_executable(
+            shim,
+            "#!/bin/sh\n"
+            f": > {shlex.quote(str(marker))}\n"
+            f"exec {shlex.quote(str(sleep_path))} 60\n",
+        )
+        dest = work / f"signal-dest-{label}"
+        env = host_env(base_url)
+        env["PATH"] = os.pathsep.join([str(shim_dir), tools_path(work)])
+        env["TMPDIR"] = str(tmp_root)
+        proc = subprocess.Popen(
+            [posix_shell() or "sh", str(INSTALL_SH), "--dir", str(dest), "--no-path"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+            start_new_session=True,
+        )
+        try:
+            deadline = time.monotonic() + 15
+            while not marker.exists() and proc.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.02)
+            if not marker.exists():
+                if proc.poll() is None:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                out, err = proc.communicate(timeout=5)
+                record(
+                    name,
+                    False,
+                    f"the installer never reached the stalled download (exit {proc.returncode}): "
+                    f"{(out + err).strip()[:200]!r}",
+                )
+                continue
+            os.killpg(proc.pid, signum)
+            try:
+                out, err = proc.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+                out, err = proc.communicate(timeout=5)
+                record(name, False, f"the installer did not terminate within 10s of {label}")
+                continue
+            residue = sorted(p.name for p in tmp_root.iterdir())
+            if proc.returncode != expected:
+                record(
+                    name,
+                    False,
+                    f"exit {proc.returncode}, expected {expected}; "
+                    f"output: {(out + err).strip()[:200]!r}",
+                )
+            elif residue:
+                record(name, False, f"left temporary state behind: {residue}")
+            else:
+                record(name, True)
+        finally:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait(timeout=5)
+
+
+def case_candidate_version_exit_status(release: Path, base_url: str, work: Path, asset: str) -> None:
+    """A candidate that prints the expected line but exits non-zero is rejected.
+
+    candidate_identity used to pipe --version into head, which masked a
+    non-zero candidate exit behind head's status. Both the downloaded candidate
+    and the Cargo-built candidate must propagate the failure.
+    """
+    # fixture-scope: POSIX_INSTALL_CASES runs only when posix_shell() and
+    # host_posix_target() both succeed, so this payload is only executed on a
+    # Linux or macOS host.
+    payload = b'#!/bin/sh\necho "cargo-cleanme 0.1.0"\nexit 1\n'
+    clear_control(release, asset)
+    clear_control(release, f"{asset}.sha256")
+    set_control(release, asset, mode=MODE_WRONG_VERSION, payload=payload)
+    dest = work / "candidate-exit-download"
+    result = run_sh(["--dir", str(dest), "--no-path"], base_url)
+    combined = result.stdout + result.stderr
+    name = "[posix-install] a downloaded candidate that exits non-zero after reporting a version is rejected"
+    if result.returncode == 0:
+        record(name, False, "the installer accepted a candidate whose --version exit status was 1")
+    elif installed_binary(dest).exists():
+        record(name, False, "the candidate was placed despite its --version failure")
+    elif "did not report a version" not in combined:
+        record(name, False, f"exit {result.returncode} without the identity diagnostic: {combined.strip()[:240]!r}")
+    elif "installed to" in combined:
+        record(name, False, "the installer still printed a success line")
+    else:
+        record(name, True)
+    clear_control(release, asset)
+    clear_control(release, f"{asset}.sha256")
+
+    set_control(release, asset, mode=MODE_404)
+    dest = work / "candidate-exit-cargo"
+    stub_dir = fake_cargo_with_candidate(work / "stub-exit-status", payload)
+    env_path = os.pathsep.join([str(stub_dir), os.environ.get("PATH", "")])
+    premise = host_env(base_url)
+    premise["PATH"] = env_path
+    problem = cargo_premise("posix", stub_dir, premise)
+    name = "[posix-install] a Cargo-built candidate that exits non-zero after reporting a version is rejected"
+    if problem is not None:
+        record(name, False, f"premise: {problem}")
+    else:
+        result = run_sh(["--dir", str(dest), "--no-path"], base_url, {"PATH": env_path})
+        combined = result.stdout + result.stderr
+        expected = "Cargo-built candidate reported an unusable version"
+        if result.returncode == 0:
+            record(name, False, "the installer accepted a Cargo build whose --version exit status was 1")
+        elif installed_binary(dest).exists():
+            record(name, False, "the Cargo build was placed despite its --version failure")
+        elif expected.lower() not in combined.lower():
+            record(name, False, f"exit {result.returncode} without the identity diagnostic: {combined.strip()[:240]!r}")
+        elif "installed to" in combined:
+            record(name, False, "the installer still printed a success line")
+        else:
+            record(name, True)
+    clear_control(release, asset)
+    clear_control(release, f"{asset}.sha256")
+
+
+def case_final_destination_unexecutable(release: Path, base_url: str, work: Path, asset: str) -> None:
+    """A placed destination that cannot execute must fail, not report success.
+
+    The pre-fix final check read identity with || true, so a destination that
+    lost its executable bit printed a success line and exited 0. A PATH shim
+    around mv strips the executable bits at placement, after the staged
+    candidate passed its own checks -- exactly the post-placement failure the
+    final check exists to catch.
+    """
+    clear_control(release, asset)
+    clear_control(release, f"{asset}.sha256")
+    dest = work / "final-unexecutable"
+    dest.mkdir(parents=True, exist_ok=True)
+    binary = installed_binary(dest)
+    real_mv = resolve_tool("mv") or (Path(shutil.which("mv")) if shutil.which("mv") else None)
+    real_chmod = resolve_tool("chmod") or (Path(shutil.which("chmod")) if shutil.which("chmod") else None)
+    name = "[posix-install] a destination that cannot execute fails instead of reporting success"
+    if real_mv is None or real_chmod is None:
+        skip(name, "no mv/chmod utility available to simulate a post-placement failure")
+        return
+    shim_dir = work / "mv-shim"
+    shim_dir.mkdir(parents=True, exist_ok=True)
+    shim = shim_dir / "mv"
+    _write_executable(
+        shim,
+        "#!/bin/sh\n"
+        f"{shlex.quote(str(real_mv))} \"$@\" || exit $?\n"
+        "dest=\"\"\n"
+        "for arg in \"$@\"; do dest=\"$arg\"; done\n"
+        f"if [ \"$dest\" = {shlex.quote(str(binary))} ]; then\n"
+        f"  {shlex.quote(str(real_chmod))} 0444 \"$dest\" 2>/dev/null || true\n"
+        "fi\n"
+        "exit 0\n",
+    )
+    env_path = os.pathsep.join([str(shim_dir), tools_path(work)])
+    result = run_sh(["--dir", str(dest), "--no-path"], base_url, {"PATH": env_path})
+    combined = result.stdout + result.stderr
+    if result.returncode == 0:
+        record(name, False, "the installer reported success for a non-executable destination")
+    elif "installed to" in combined:
+        record(name, False, "the installer printed a success line despite the final check failure")
+    elif "is not executable after installation" not in combined:
+        record(name, False, f"exit {result.returncode} without the executability diagnostic: {combined.strip()[:240]!r}")
+    else:
+        record(name, True)
+
+
 # The roster is a list rather than a hand-written call sequence so the driver
 # can state how many cases a run owes the operator. A case quietly dropped from
 # this tuple would otherwise reduce coverage while every remaining case stayed
@@ -1808,6 +2021,13 @@ POSIX_PATH_CASES = (
     case_profile_append_failure_keeps_binary,
     case_profile_entry_is_guarded,
     case_profile_fresh_shell_resolves,
+)
+
+# POSIX-only installer behavior cases: signal traps and post-placement identity.
+POSIX_INSTALL_CASES = (
+    case_posix_signal_exits_promptly,
+    case_candidate_version_exit_status,
+    case_final_destination_unexecutable,
 )
 
 
@@ -2019,6 +2239,11 @@ def main() -> int:
                 case(release, base_url, work, asset)
                 executed += 1
             print()
+            print(f"--- posix installer interruption and identity ({posix_target}) ---")
+            for case in POSIX_INSTALL_CASES:
+                case(release, base_url, work, asset)
+                executed += 1
+            print()
     finally:
         server.shutdown()
         server.server_close()
@@ -2030,14 +2255,17 @@ def main() -> int:
     # The rosters and the driver must not drift apart: a case removed from
     # either tuple would otherwise shrink coverage silently while the run stayed
     # green. The PATH roster only owes a run on a host that can run install.sh.
-    expected_cases = len(blocks) * len(CASES) + (len(POSIX_PATH_CASES) if run_posix else 0)
+    expected_cases = len(blocks) * len(CASES) + (
+        len(POSIX_PATH_CASES) + len(POSIX_INSTALL_CASES) if run_posix else 0
+    )
     if executed != expected_cases:
         record(
             "[suite] every declared case ran for every block",
             False,
             f"executed {executed} of {expected_cases} "
             f"({len(CASES)} cases x {len(blocks)} block(s)"
-            f" + {len(POSIX_PATH_CASES) if run_posix else 0} POSIX PATH case(s))",
+            f" + {len(POSIX_PATH_CASES) if run_posix else 0} POSIX PATH case(s)"
+            f" + {len(POSIX_INSTALL_CASES) if run_posix else 0} POSIX installer case(s))",
         )
     else:
         record(

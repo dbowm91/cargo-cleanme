@@ -21,7 +21,7 @@ scope and recency belong to `policy::resolve`, `src/policy.rs:20-59`, and the
 CLI-over-config merge of the *cleanup policy* to `src/main.rs:348-363`; see
 [Policy & scope](04-policy-and-scope.md)); any authorization decision
 (`cleanup.allowed_output_roots` is carried and absoluteness-checked here,
-interpreted by `cleanup::is_authorized`, `src/cleanup.rs:1416-1424`; see
+interpreted by `cleanup::is_authorized`, `src/cleanup.rs:1417-1425`; see
 [Cleanup](09-cleanup.md)); process launching (`editor.rs` resolves,
 `src/main.rs:274-284` spawns); persisted discovery state, a separate file with its
 own atomic publish (see [Discovery state](06-discovery-state.md)).
@@ -55,15 +55,15 @@ setting.
 | `[cleanup]` | `allowed_output_roots` | `Vec<PathBuf>` | `[]` (`:24-25`) | Authorization for already-private output outside the `clean ROOT` sandbox. Must be absolute (`:136-138`). See below. |
 | `[cleanup.policy]` | `min_reclaimable_bytes` | `u64` | `0` (`:32-33`) | Minimum reclaimable size for a group. `--min-reclaimable-bytes` replaces it when supplied (`src/main.rs:346-351`). |
 | `[cleanup.policy]` | `min_inactive_seconds` | `Option<u64>` | `None` (`:34`) | Optional *extra* quiet age on top of the safety recency guard. `--older-than` wins (`src/main.rs:352`). Values above `u64::MAX / 1_000_000_000` are rejected (`config.rs:139-145`). |
-| `[cleanup.policy]` | `include` | `Vec<String>` | `[]` (`:35-36`) | Globs a cleanup unit's **workspace root** must match to be selected at all (`src/cleanup.rs:1630`). |
-| `[cleanup.policy]` | `exclude` | `Vec<String>` | `[]` (`:37-38`) | Globs that prune a cleanup unit's workspace root (`src/cleanup.rs:1640`). |
+| `[cleanup.policy]` | `include` | `Vec<String>` | `[]` (`:35-36`) | Globs a cleanup unit's **workspace root** must match to be selected at all (`src/cleanup.rs:1631`). |
+| `[cleanup.policy]` | `exclude` | `Vec<String>` | `[]` (`:37-38`) | Globs that prune a cleanup unit's workspace root (`src/cleanup.rs:1641`). |
 
 **`include`/`exclude` select on the *workspace root*, not the output root.** Both
 globsets are matched against `unit.root` — the workspace root of the cleanup
-unit — at `src/cleanup.rs:1630` and `:2621`, and the skip reasons say so
+unit — at `src/cleanup.rs:1631` and `:2622`, and the skip reasons say so
 ("cleanup policy: workspace root is not included"). The physical output root is
 not what these two lists select on, and the `globset` is compiled per run from
-the merged list (`src/cleanup.rs:2328-2329`, `compile_policy_globs`,
+the merged list (`src/cleanup.rs:2329-2330`, `compile_policy_globs`,
 `:3508-3518`).
 
 ### `scan.root` — an exclusive override, and Full outranks it
@@ -71,10 +71,10 @@ the merged list (`src/cleanup.rs:2328-2329`, `compile_policy_globs`,
 A rootless `cargo cleanme scan` is a Full reconciliation and **never** consults
 the configured root: `policy::resolve` returns from its `full` arm before
 `config.root` is read (`src/policy.rs:20-29`), so configuration cannot narrow
-the canonical reconciliation command (`src/main.rs:1360-1363`). `scan --known` and
+the canonical reconciliation command (`src/main.rs:1376-1379`). `scan --known` and
 the Routine cleanup scope both resolve with `full: false` and no CLI root, so
 *there* the configured root *is* the scope — an exclusive Explicit override
-rather than an extra root to add (`src/policy.rs:31`, `src/main.rs:1157-1164`). A
+rather than an extra root to add (`src/policy.rs:31`, `src/main.rs:1172-1179`). A
 CLI root outranks the configured one wherever both are present
 (`src/policy.rs:31`).
 
@@ -154,7 +154,7 @@ is [overview invariant 2](overview.md#8-cross-cutting-invariants).
 
 Every pattern in `include`, `exclude` and `scan.ignore` is compiled with
 `globset::Glob::new` (`src/config.rs:95`; recompiled per use at
-`src/discovery.rs:22`, `src/cleanup.rs:2250`), always with default `globset`
+`src/discovery.rs:22`, `src/cleanup.rs:2251`), always with default `globset`
 construction: no `literal_separator`, no `backslash_escape` override,
 case-sensitive. So `*` crosses path separators, `/` is not special on Windows,
 and matching is `globset`'s own: both sides are `/`-spelled, because
@@ -272,7 +272,7 @@ migration shim.
 file is missing, then `load`s it. It never overwrites: a malformed file stays
 malformed and stays on disk (`:326` — creation is attempted only when the
 file is absent; `malformed_config_is_not_replaced_automatically`,
-`:1121-1131`). Used by `scan` (`src/main.rs:1356-1359`), `clean` (`src/main.rs:330-338`)
+`:1121-1131`). Used by `scan` (`src/main.rs:1372-1375`), `clean` (`src/main.rs:330-338`)
 and `config show` (`src/main.rs:253-256`).
 
 `ensure_exists` (`:345-350`), documented at `:350` as "Ensure a config editor
@@ -554,7 +554,7 @@ What must remain true for this surface to stay safe:
 1. **The embedded template is a hard packaging requirement.**
    `include_str!("../config.toml")` (`src/config.rs:12`) fails the build if
    `/config.toml` is missing, so the allowlist entry at `Cargo.toml:24` is not
-   optional, and `scripts/check-release-contract.py:460-464` asserts the
+   optional, and `scripts/check-release-contract.py:606-610` asserts the
    allowlist exists and contains `config.toml`.
 2. **The repository `config.toml` is never read at runtime.** No code path
    resolves a config relative to the process CWD (`config.toml:5-7`;
@@ -569,7 +569,7 @@ What must remain true for this surface to stay safe:
    `hard_link` (`:416-423`); a malformed config is never replaced (`config.rs:1121-1131`).
 5. **`allowed_output_roots` is authorization, not ownership proof.** It must
    never be read as a way to make an unproven class actionable (`config.toml:33-36`;
-   `src/cleanup.rs:1411-1420`; [overview invariant
+   `src/cleanup.rs:1412-1421`; [overview invariant
    2](overview.md#8-cross-cutting-invariants)). "Operationally redundant"
    (`config.toml:37-38`) does not mean unvalidated — it is still absoluteness-
    checked at `:125-127`.
@@ -679,7 +679,7 @@ three failure modes) and `tests/cli_contract.rs:148-169` (the
    `impl Default for ScanConfig` (`:53-63`) and the template (`config.toml:12-48`)?
    `checked_in_template_parses_and_matches_defaults` (`:1056`) is the guard.
 3. Is `/config.toml` still in the `include` allowlist (`Cargo.toml:24`), given
-   `check-release-contract.py:460-464`?
+   `check-release-contract.py:606-610`?
 4. Does any new validation live outside `load` (`:101-191`), where `config edit`
    would not see it and the failure would be deferred to the next scan (the rule
    at `:146-147`)?

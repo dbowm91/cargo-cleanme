@@ -122,6 +122,36 @@ def git_recorded_mode(root: Path) -> str:
     return git_mode[0] if git_mode else ""
 
 
+def without_comments(text: str) -> str:
+    """Blank `#` comments (full-line and trailing) outside quoted strings."""
+    lines: list[str] = []
+    for line in text.splitlines():
+        quote: str | None = None
+        escaped = False
+        cut = len(line)
+        for index, char in enumerate(line):
+            if escaped:
+                escaped = False
+                continue
+            if char == "\\" and quote != "'":
+                escaped = True
+                continue
+            if quote is not None:
+                if char == quote:
+                    quote = None
+                continue
+            if char in ("'", '"'):
+                quote = char
+                continue
+            if char == "#" and (
+                index == 0 or line[index - 1].isspace() or line[index - 1] in "(;|&"
+            ):
+                cut = index
+                break
+        lines.append(line[:cut])
+    return "\n".join(lines)
+
+
 def check(root: Path, recorded_mode: str) -> list[str]:
     """Every invariant this checker owns, as attributable diagnostics.
 
@@ -242,20 +272,27 @@ def check(root: Path, recorded_mode: str) -> list[str]:
     # Placement must stage beside the destination and rename over it only
     # after verification. A cross-directory temp or a direct copy can truncate
     # or delete a working binary when the install is interrupted or fails.
-    if re.search(r'mv\s+-f\s+"\$TMP_DIR/\.place"\s+"\$DEST"', posix):
+    # Comments are stripped first: a commented-out placement command performs
+    # nothing and must not satisfy (or trip) these checks.
+    posix_placement = without_comments(posix)
+    powershell_placement = without_comments(powershell)
+    if re.search(r'mv\s+-f\s+"\$TMP_DIR/\.place"\s+"\$DEST"', posix_placement):
         fail("packaging/install.sh moves a temp file from outside the destination directory")
-    if 'mktemp "$INSTALL_DIR/' not in posix:
+    if 'mktemp "$INSTALL_DIR/' not in posix_placement:
         fail("packaging/install.sh does not create its placement temp inside the install directory")
-    if not re.search(r'mv\s+-f\s+"\$[A-Za-z_][A-Za-z0-9_]*"\s+"\$DEST"', posix):
+    if not re.search(r'mv\s+-f\s+"\$[A-Za-z_][A-Za-z0-9_]*"\s+"\$DEST"', posix_placement):
         fail("packaging/install.sh does not rename a staged file into the destination")
     if re.search(
         r"Copy-Item[^\n]*-LiteralPath\s+\$source\s+-Destination\s+\$destination",
-        powershell,
+        powershell_placement,
     ):
         fail("packaging/install.ps1 copies directly over the destination")
-    if "Join-Path $Directory" not in powershell:
+    if "Join-Path $Directory" not in powershell_placement:
         fail("packaging/install.ps1 does not create its placement temp inside the install directory")
-    if "[System.IO.File]::Move" not in powershell or "[System.IO.File]::Replace" not in powershell:
+    if (
+        "[System.IO.File]::Move" not in powershell_placement
+        or "[System.IO.File]::Replace" not in powershell_placement
+    ):
         fail("packaging/install.ps1 does not replace the destination by rename")
 
     # Unreachable-here guard: the product id is read from the contract, so a
@@ -523,6 +560,24 @@ def self_test() -> int:
             'mktemp "$TMP_DIR/.place.XXXXXX"',
         ),
         "does not create its placement temp inside the install directory",
+    )
+    expect(
+        "a commented-out POSIX placement temp is rejected",
+        edit(
+            "packaging/install.sh",
+            'mktemp "$INSTALL_DIR/.$BINARY_NAME.XXXXXX"',
+            '# mktemp "$INSTALL_DIR/.$BINARY_NAME.XXXXXX"',
+        ),
+        "does not create its placement temp inside the install directory",
+    )
+    expect(
+        "a commented-out POSIX rename into the destination is rejected",
+        edit(
+            "packaging/install.sh",
+            'mv -f "$_place_temp" "$DEST"',
+            '# mv -f "$_place_temp" "$DEST"',
+        ),
+        "does not rename a staged file into the destination",
     )
     expect(
         "a direct PowerShell copy over the destination is rejected",

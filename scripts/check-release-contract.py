@@ -161,6 +161,63 @@ def top_level_permissions(workflow: str) -> str:
     return match.group(1) if match else ""
 
 
+USES_LINE = re.compile(
+    r'^\s*(?:-\s*)?uses:\s*"?([^"@\s]+)@([^"\s]+)"?\s*(?:#\s*(.*))?$'
+)
+
+
+def check_workflow_action_pinning(
+    workflow: str,
+    *,
+    require_version_comments: bool = True,
+    allow_write: bool = False,
+) -> list[str]:
+    """Every action must be SHA-pinned, under an explicit top-level token scope.
+
+    A floating tag can be moved to new code without a repository change, so the
+    workflow would run different bytes than the tree records. A missing
+    workflow-level permissions block leaves the default token scope implicit.
+
+    Product-owned workflows carry a version comment beside each pin so a
+    reviewer can see which release a SHA belongs to. The Eggpack-generated
+    `release-binaries.yml` is exempt from that comment rule because hand edits
+    fail `eggpack ci check`. `validate-staged-release.yml` deliberately holds
+    `contents: write` (GitHub serves draft releases only to identities with
+    push access), so its call passes `allow_write=True`; every other workflow is
+    read-only at the top level.
+    """
+    problems: list[str] = []
+    top = top_level_permissions(workflow)
+    if not top.strip():
+        problems.append("workflow declares no top-level permissions block")
+    elif allow_write:
+        if "contents:" not in top:
+            problems.append("top-level permissions do not state a `contents:` scope")
+    else:
+        if "contents: read" not in top:
+            problems.append(
+                "workflow declares no top-level `contents: read` permissions"
+            )
+        if "contents: write" in top:
+            problems.append("workflow grants top-level write permissions")
+    for line_number, line in enumerate(workflow.splitlines(), 1):
+        stripped = line.strip()
+        if not (stripped.startswith("- uses:") or stripped.startswith("uses:")):
+            continue
+        match = USES_LINE.match(line)
+        if match is None:
+            problems.append(f"line {line_number} has an unparseable uses entry")
+            continue
+        action, ref, comment = match.groups()
+        if not re.fullmatch(r"[0-9a-f]{40}", ref):
+            problems.append(
+                f"{action} is not pinned to a full 40-hex commit SHA (ref {ref!r})"
+            )
+        if require_version_comments and (not comment or not comment.strip()):
+            problems.append(f"{action}@{ref} has no version comment")
+    return problems
+
+
 def check_workflow_cannot_publish(workflow: str) -> list[str]:
     """The candidate-build workflow may stage a draft and must not publish.
 
@@ -350,6 +407,95 @@ def self_test() -> int:
         else:
             print(f"  ok   {name}")
 
+    # The workflow-pinning rule must accept a pinned read-only workflow and
+    # reject every floating/incomplete shape CI has drifted into.
+    pin_base = (
+        "permissions:\n  contents: read\n"
+        "jobs:\n"
+        "  build:\n"
+        "    steps:\n"
+        "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n"
+    )
+    pin_cases: list[tuple[str, str, bool]] = [
+        ("a pinned read-only workflow is accepted", pin_base, False),
+        (
+            "a floating action tag is rejected",
+            pin_base.replace(
+                "actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4",
+                "actions/checkout@v4 # v4",
+            ),
+            True,
+        ),
+        (
+            "a SHA pin without a version comment is rejected",
+            pin_base.replace(" # v4", ""),
+            True,
+        ),
+        (
+            "missing top-level read-only permissions is rejected",
+            pin_base.replace("permissions:\n  contents: read\n", ""),
+            True,
+        ),
+        (
+            "top-level write permissions is rejected",
+            pin_base.replace("contents: read", "contents: write", 1),
+            True,
+        ),
+    ]
+    for name, workflow, expect_problem in pin_cases:
+        problems = check_workflow_action_pinning(workflow)
+        if bool(problems) != expect_problem:
+            verdict = "rejected" if problems else "accepted"
+            wanted = "rejected" if expect_problem else "accepted"
+            failures.append(f"{name}: expected {wanted}, got {verdict} ({problems or 'no problem'})")
+            print(f"  FAIL {name}: expected {wanted}, got {verdict}")
+        else:
+            print(f"  ok   {name}")
+
+    # The two real departures from the default policy: the Eggpack-generated
+    # workflow carries SHA pins without comments, and the staged-release
+    # validator holds `contents: write` to read a draft.
+    pin_without_comment = pin_base.replace(" # v4", "")
+    write_base = pin_base.replace("contents: read", "contents: write", 1)
+    no_permissions = pin_base.replace("permissions:\n  contents: read\n", "")
+    policy_cases: list[tuple[str, list[str], bool]] = [
+        (
+            "generated workflow without version comments is accepted when exempt",
+            check_workflow_action_pinning(
+                pin_without_comment, require_version_comments=False
+            ),
+            False,
+        ),
+        (
+            "a SHA pin without a version comment is still rejected by default",
+            check_workflow_action_pinning(pin_without_comment),
+            True,
+        ),
+        (
+            "write-scope workflow is accepted when write is explicitly allowed",
+            check_workflow_action_pinning(write_base, allow_write=True),
+            False,
+        ),
+        (
+            "write-scope workflow still needs an explicit permissions block",
+            check_workflow_action_pinning(no_permissions, allow_write=True),
+            True,
+        ),
+        (
+            "write-scope workflow is still rejected under the default read-only policy",
+            check_workflow_action_pinning(write_base),
+            True,
+        ),
+    ]
+    for name, problems, expect_problem in policy_cases:
+        if bool(problems) != expect_problem:
+            verdict = "rejected" if problems else "accepted"
+            wanted = "rejected" if expect_problem else "accepted"
+            failures.append(f"{name}: expected {wanted}, got {verdict} ({problems or 'no problem'})")
+            print(f"  FAIL {name}: expected {wanted}, got {verdict}")
+        else:
+            print(f"  ok   {name}")
+
     if failures:
         print(
             f"check-release-contract: self test FAILED ({len(failures)} case(s))",
@@ -526,6 +672,20 @@ def main() -> int:
     # 9. The candidate build stages a draft and never publishes.
     for problem in check_workflow_cannot_publish(workflow):
         fail(problem)
+
+    # 10. Every workflow action is SHA-pinned under an explicit top-level token
+    #     scope. Product-owned workflows carry version comments and are
+    #     read-only; the Eggpack-generated workflow is comment-exempt, and the
+    #     staged-release validator is allowed its contracted write scope.
+    for workflow_path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        generated = workflow_path.name == "release-binaries.yml"
+        allow_write = workflow_path.name == "validate-staged-release.yml"
+        for problem in check_workflow_action_pinning(
+            workflow_path.read_text(encoding="utf-8"),
+            require_version_comments=not generated,
+            allow_write=allow_write,
+        ):
+            fail(f"{workflow_path.name}: {problem}")
 
     if errors:
         for error in errors:

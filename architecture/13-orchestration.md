@@ -1,37 +1,35 @@
 # Orchestration — argument dispatch and the two pipelines
 
 > Component deep dive · part of the [architecture overview](overview.md)
-> **Status:** re-derived against `src/main.rs` at 2678 lines. The substantive
+> **Status:** re-derived against `src/main.rs` at 2754 lines. The substantive
 > changes since the previous revision of this file are: **ADR 007** made the
 > proof boundary the *selected scope*, so an out-of-boundary unprovable is
-> reported and never blocks; **M014** added the CWD-anchored default, `scan
-> --all`, and the `-i` selection surface; **M017** removed the island machinery
-> this document's predecessor still described; **ADR 003** made bare
-> `cargo cleanme` a Routine *execute* cleanup and `--dry-run` the zero-spawn
-> **M018** made the Full cleanup's proof boundary the *learned root*; and
-> **M019** made the root the cleanup front door; and **C059** routed stdout and
-> stderr through the `output` helpers and exposed resolver-level usage errors as
-> `op=usage` in log mode. Every citation below was
-> working directory to the maintenance scope; and **M020** added the global
-> `--verbose` flag and reshaped the human output surface around it; and
-> **M018** made the Full cleanup's proof boundary the *learned root*; and
-> **M019** made the root the cleanup front door. Every citation below was
-> re-read at the cited line; none was shifted arithmetically.
+> reported and never blocks; **M014** added the CWD-anchored default and the
+> `-i` selection surface; **M017** removed the island machinery this document's
+> predecessor still described; **ADR 003** made bare `cargo cleanme` a Routine
+> *execute* cleanup and `--dry-run` the zero-spawn preview; **M020** added the
+> global `--verbose` flag and reshaped the human output surface around it;
+> **M018** made the Full cleanup's proof boundary the *learned root*; **M019**
+> made the root the cleanup front door; **C059** routed stdout and stderr
+> through the `output` helpers and exposed resolver-level usage errors as
+> `op=usage` in log mode; and **C060** escaped the unproven-root note details
+> in this file. Every citation below was re-read at the cited line; none was
+> shifted arithmetically.
 
-`src/main.rs`, 2678 lines, thirteen inline tests. The only module that reaches every
+`src/main.rs`, 2754 lines, fourteen inline tests. The only module that reaches every
 other one, and the only place the two pipelines are stitched together.
 
 ## 1. Responsibility
 
 `main.rs` owns argv parsing and the exit-code contract (`:12-38`), collaborator
 wiring, the reconciliation branch deciding whether persisted state is rewritten
-(`:1639-1759`), and the choice of output surface. It owns **no domain logic**:
-scope to `policy::resolve` (`:1686-1692`, `:1098-1104`), classification to
-`policy::classify_cleanup_roots` (`:879`, `:1134`, `:1158`, `:1177`), authorization
+(`:1655-1775`), and the choice of output surface. It owns **no domain logic**:
+scope to `policy::resolve` (`:1702-1708`, `:1113-1119`), classification to
+`policy::classify_cleanup_roots` (`:890`, `:1149`, `:1173`, `:1192`), authorization
 and mode semantics to `cleanup::clean_with_roots_policy_selector_guarded`
-(`:777-785`), and traversal completeness to
-`ManifestDiscovery::coverage_complete` (`:1724`), whose one value feeds both the
-Full reconciliation (`:1554`) and the exit status (`:1838`).
+(`:788-796`), and traversal completeness to
+`ManifestDiscovery::coverage_complete` (`:1740`), whose one value feeds both the
+Full reconciliation (`:1570`) and the exit status (`:1854`).
 
 **It declares five types.** `RunOptions` (`:66-72`) is the process-wide quadruple
 `no_progress` / `stats` / `format` / `verbose`, built once in `run` (`:73-105`) and
@@ -40,10 +38,10 @@ resolved roots, the machine scope label, the discovery-state generation, the
 remembered omissions, a typed whole-scope block, the **unproven learned roots**
 (M018, `:344-348`), the coverage-verification elapsed time, and the `automatic`
 flag that decides whether a fatal `InvalidRoot` may be reclassified rather than
-propagated. `SelectionOutcome` (`:726-734`) is the two-way result of the `-i`
-step. `EmitReport` (`:1637-1640`) is the two-valued scan-report switch; `run` currently
+propagated. `SelectionOutcome` (`:737-745`) is the two-way result of the `-i`
+step. `EmitReport` (`:1653-1656`) is the two-valued scan-report switch; `run` currently
 passes `Yes` on the read-only scan path (`:87-94`), and Full cleanup does not
-invoke an internal scan. `ScanOutcome` (`:1650-1652`) carries only the process
+invoke an internal scan. `ScanOutcome` (`:1666-1668`) carries only the process
 exit code. All exist to make
 the "one resolved intent per invocation" property structural: because
 `Cli::invocation` collapses every cleanup spelling into one `CleanupRequest`
@@ -59,16 +57,16 @@ Its top `use` block is ten lines (`:1-11`) and names `cli` (with `CleanupRequest
 `ScanIntent`), `config` (with `ConfigPathResolver`), `domain` (`ScanScope`),
 `error` (`AppError`), and `std::collections::BTreeMap`. Three function-scoped
 imports live inside `run_scan` — `use cargo_cleanme::{domain, progress};`
-(`:1487`) and `use std::time::SystemTime;` (`:1406`), plus
-`use cargo_cleanme::discovery_state::StateLoad;` (`:1601`) — and everything
+(`:1503`) and `use std::time::SystemTime;` (`:1422`), plus
+`use cargo_cleanme::discovery_state::StateLoad;` (`:1617`) — and everything
 else is named at the point of use (`cargo_cleanme::update::update` `:154`,
-`cargo_cleanme::workspace::SystemCargoRunner` `:1752``,
+`cargo_cleanme::workspace::SystemCargoRunner` `:1768`,
 `cargo_cleanme::progress::IndicatifRenderer` `:501`). Consequence: renaming a
 library function breaks this file at many scattered sites, and there is no
 single list of what it depends on. Modules reached: `cli`, `config`, `error`,
 `domain`, `discovery`, `workspace`, `discovery_state`, `cleanup`, `update`,
 `editor`, `interactive`, `progress`, `report`, `output`, plus `serde_json`
-(`:119``, `:1259-1278``) and `directories` (`:1062``).
+(`:119`, `:1275-1294`) and `directories` (`:1074`).
 
 **Twenty-five free functions, three structs and two enums**, all private:
 
@@ -142,25 +140,25 @@ path — `invocation` at `:18`, before the move into `run`, and `format` at `:69
 `Err(e)` prints one line on **stderr** and exits **2**; every `AppError` variant
 (`src/error.rs:3-16`) exits 2. A command can also return `Ok(1)`. **Exit 1 means
 "ran, and something failed"; exit 2 means "could not run."** The only `Ok(1)`
-producers: `:273`` (editor failed), `:1140`` (automatic-scope block), `:590-594``
-(cleanup partial failure or scope block), `:1849-1855`` (scan Full incomplete).
+producers: `:273` (editor failed), `:1155` (automatic-scope block), `:590-594`
+(cleanup partial failure or scope block), `:1865-1871` (scan Full incomplete).
 
 | Code | Meaning | Produced by |
 |---:|---|---|
-| 0 | Success | `:1894-1898``; Update `:150``, `:181``, `:217``; Config `:293``; empty-roots cleanup `:467``; cleanup `:543-547`` when `failed == 0 && scope_blocked.is_none()` |
-| 1 | Ran, partially failed | editor failure `:273``; automatic-scope block `:1130-1132``; cleanup `:590-594``; scan `:1887-1893`` |
+| 0 | Success | `:1910-1914`; Update `:150`, `:181`, `:217`; Config `:293`; empty-roots cleanup `:467`; cleanup `:543-547` when `failed == 0 && scope_blocked.is_none()` |
+| 1 | Ran, partially failed | editor failure `:273`; automatic-scope block `:1145-1147`; cleanup `:590-594`; scan `:1903-1909` |
 | 2 | Could not run | any `AppError` via `main` `:12`; clap usage errors (clap's own path) |
 | 0 (clap) | `--help` / `--version` | clap, not this file |
 
 | Command | Codes | Decided at |
 |---|---|---|
 | bare `cargo-cleanme` / `clean` / `clean --known` | 0, 1, 2 | `:44-48` |
-| `scan ROOT` / `scan --known` / `scan --all` | 0, 1, 2 | `:1849-1860`` |
-| `clean ROOT …` | 0, 1, 2 | `:590-594`` |
-| `clean --full …` | 0, **2**, 1, 2 | `:975-989`` then `:590-594`` |
+| `scan ROOT` / `scan` (bare) | 0, 1, 2 | `:2170-2173` |
+| `clean ROOT …` | 0, 1, 2 | `:590-594` |
+| `clean --full …` | 0, **2**, 1, 2 | `:986-1000` then `:590-594` |
 | `config path` / `show` | 0, 2 | `main.rs:259` |
-| `config edit` | 0, 1, 2 | `:265-301`` |
-| `update [--dry-run]` | 0, 2 | `:102-228`` |
+| `config edit` | 0, 1, 2 | `:265-301` |
+| `update [--dry-run]` | 0, 2 | `:102-228` |
 | any (clap usage error) | 0 (help/version), 2 | clap |
 
 **The `clean` row has no "no root source" case any more.** Before M012A, `clean`
@@ -171,7 +169,7 @@ way to reach that 2.
 
 **`clean --full` moved a failure from 1 to 2.** A Full scan that does not fully
 complete now raises `AppError::Config` from
-`policy::full_cleanup_roots` (`src/policy.rs:569-574`) → exit 2, instead of
+`policy::full_cleanup_roots` (`src/policy.rs:574-580`) → exit 2, instead of
 returning the scan's own code silently. The old behaviour handed the caller a
 bare code with no indication that *no cleanup ran*; the new one says so. The
 trade-off is real: "incomplete cleanup scope" now splits across two codes
@@ -180,7 +178,7 @@ unit execution (1). Both are fail-closed.
 
 `update` can never return 1. A benign no-op — `UpdateError::AlreadyCurrent`
 or `UpdateError::NewerThanPublished` — is reported in prose and exits **0**
-(`:151``, `:182``), so schedulers do not alert on "already up to date", matching
+(`:151`, `:182`), so schedulers do not alert on "already up to date", matching
 `docs/TROUBLESHOOTING.md` calling that state success. Every other
 `UpdateError` still converts via `From<UpdateError> for AppError`
 (`src/update.rs:318`) to `AppError::Provenance` or `AppError::Update`,
@@ -250,10 +248,9 @@ path` fail with exit 2 before reaching their arms.
 | no subcommand | `Cleanup(Maintenance, Execute)` | `src/cli.rs:469-487` |
 | `cargo cleanme ROOT` | `Cleanup(Root(root), …)` | `src/cli.rs:472-473` |
 | `cargo cleanme --full` | `Cleanup(Full, …)` | `src/cli.rs:470-471` |
-| `scan ROOT` | `Scan(Explicit(root))` | `src/cli.rs:395-399` |
-| `scan --known` | `Scan(Maintenance)` | `src/cli.rs:395-399` |
-| `scan --all` (or hidden `--full`) | `Scan(Full)` | `src/cli.rs:395-399` |
-| `scan` (bare) | clap usage error → exit 2 | `src/cli.rs:242-246`, `src/cli.rs:401-404` |
+| `scan ROOT` | `Scan(Explicit(root))` | `src/cli.rs:461-468` |
+| `scan` (bare) | `Scan(Full)` | `src/cli.rs:461-468` |
+| `scan --known` / `scan --all` / `scan --full` | clap usage error → exit 2 | `src/cli.rs:240-251` |
 | `config path/show/edit` | `Config(*)` | `src/cli.rs:408-412` |
 | `update [--dry-run]` | `Update { dry_run }` | `src/cli.rs:416-423` |
 | `clean …` (hidden alias) | `Cleanup(<scope>, <mode>, <overrides>)` | `src/cli.rs:442-460` |
@@ -320,11 +317,11 @@ side effect. **`Edit`** (`:274-325`) does `config::ensure_exists` (create-if-abs
 `config` has no JSON envelope, and emitting a raw path or TOML text on a
 `--format json` stdout would break the one-JSON-document automation contract,
 so the combination exits 2 with a message that names it. `--format log` **is**
-honoured (`:236-239``): the three arms print `output::log::config("path" | "show" |
-"edit")` (`:242``, `:250``, `:287``) and the path or TOML text is withheld, because
+honoured (`:236-239`): the three arms print `output::log::config("path" | "show" |
+"edit")` (`:242`, `:250`, `:287`) and the path or TOML text is withheld, because
 a path in a retained history pane is exactly what that format refuses.
 
-**The three post-edit checks.** (1) *Non-zero editor exit* (`:266-274``) prints
+**The three post-edit checks.** (1) *Non-zero editor exit* (`:266-274`) prints
 `cargo-cleanme: editor exited with {status}; config was not reverted: {path}` to
 stderr and returns **`Ok(1)`** — the editor's own status is reported in prose and
 **never** propagated as our exit code, because the exit contract is 0/1/2 and an
@@ -332,11 +329,11 @@ arbitrary editor status is not one of them; pinned by
 `tests/cli_contract.rs:1106`. (2) *File deleted* (`:270-277`): `load` treats an
 absent file as "all defaults" (`src/config.rs:107-109`), so a deleted config would
 silently reset every policy → `Err(AppError::Config(…))` → exit 2. (3) *File
-modified into an invalid state* (`:279-286``): `config::load` re-wrapped as
+modified into an invalid state* (`:279-286`): `config::load` re-wrapped as
 `AppError::Config("edited config {path} is invalid: {e}")`; pinned by
 `tests/cli_contract.rs:1106`, which also asserts the bad content is left in
 place (the message says "was not reverted"). Checks 2 and 3 exit 2; check 1
-exits 1. `Ok(0)` at `:293`` is reached only for `Path`, `Show`, and a successful
+exits 1. `Ok(0)` at `:293` is reached only for `Path`, `Show`, and a successful
 `Edit`.
 
 **Bare invocation is Execute, and that is a standing decision.** Nothing in
@@ -348,61 +345,58 @@ plainly: a user who types `cargo cleanme` in a project directory gets bytes
 deleted, not a report. If that is ever contentious it is a one-line change at
 `src/cli.rs:330-336`, and `main.rs` would not need to move.
 
-**The `about` text is the user-facing statement of that default.** `src/cli.rs:101-114`
-describes the bare invocation correctly (`src/cli.rs:16-31`), and **the false
-sentence is gone**: the `long_about` now says that `scan` **needs a scope** and
-that `--all` is the full read-only machine reconciliation
-(`src/cli.rs:115-118`). M014 made a bare `scan` a clap usage error
-(`src/cli.rs:242-246`), and C040 rewrote the text to match — the manpage is rendered
-from that same `long_about`, so the help output and the manpage cannot drift
-apart again. The same drift **does** survive one file over, in the comment at
-`src/main.rs:1681-1683`, which still opens "*Rootless `scan` is Full*" — the
-*substance* is right (the Full intent ignores a configured `scan.root`), but the
-spelling it describes no longer exists.
+**The `about` text is the user-facing statement of that default.** `src/cli.rs:109-127`
+describes the bare invocation and the scan correctly: bare `scan` is the
+read-only machine reconciliation, `scan ROOT` bounds that walk, and the root is
+the cleanup front door (`src/cli.rs:123-126`). The root manpage renders from
+that same `long_about`, so the help output and the manpage cannot drift apart.
+The comment at `src/main.rs:1697-1699` states the same rule: the Full intent
+ignores a configured `scan.root`.
 
 ## 4. The scan pipeline
 
-`run_scan` — `src/main.rs:1668-2149`, **five** parameters: `intent: ScanIntent`,
+`run_scan` — `src/main.rs:1684-2174`, **five** parameters: `intent: ScanIntent`,
 `config_path`, `options: RunOptions`, `emit_report: EmitReport`, and — since M018 —
 `reconciliation_mode: ReconciliationMode`. It returns `ScanOutcome`
-(`:1650-1652`), containing only the process exit code; the reconciled
+(`:1680-1682`), containing only the process exit code; the reconciled
 generation is not returned to the caller (§7). In order:
 
-1. `scan_start` (`:1664`, the recency reference) and `wall_start` (`:1665`, behind
-   `--stats`); `config::load_or_create(config_path)?` (`:1525-1537``) — may create the
-   file.
-2. `intent` → `(root, full)` (`:88-92`). Rootless Full is `(None, true)` and
-   *never* consults a configured `scan.root`; `scan --known` is `(None, false)`;
-   `scan ROOT` is `(Some(root), false)`.
+1. `scan_start` (`:1694`, the recency reference), `wall_start` (`:1695`, behind
+   `--stats`), and `config::load_or_create(config_path)?` (`:1696`) — may create
+   the file.
+2. `intent` → `(root, full)` (`:1700-1713`). Rootless Full is `(None, true)` and
+   *never* consults a configured `scan.root`; `scan ROOT` is `(Some(root), false)`
+   with the root folded lexically through `cli::absolutize_root` (`:1710`).
 3. `policy::resolve(domain::ScanRequest { cli_root: root, full }, &c.scan)?`
-   (`:1543-1549``); `recency` bound at `:1447``.
-4. `IndicatifRenderer::new(!show, options.verbose)` (`:1570-1578``) where `show` =
-   `format == Human`
-   **and** `should_show_progress(no_progress)`; `observer.phase(Discovery)`
-   (`:1543-1549``).
+   (`:1716-1722`); `recency` bound at `:1723`.
+4. `IndicatifRenderer::new(!show, options.verbose)` (`:1729`) where `show` =
+   `format == Human` **and** `should_show_progress(no_progress)` (`:1727-1728`);
+   `observer.phase(Discovery)` (`:1733`).
 5. `discovery::discover_manifests_with_attribution(&policy, observer, stats)`
-   (`:1552-1556``); a discovery error clears the bars before escaping, otherwise
-   the drop would finish them into retained lines. `discovery_nanos += elapsed`
-   saturating (`:1570-1578``); `_resolution_elapsed` is measured at `:1514`` and
-   **discarded**.
+   (`:1741-1746`); a discovery error clears the bars before escaping
+   (`:1747-1750`), otherwise the drop would finish them into retained lines.
+   `full_traversal_complete` is derived at `:1754-1758`, and
+   `counters.discovery_nanos += elapsed` saturating at `:1760-1762`.
 6. `uncertainty` extracted by filtering `PermissionDenied | Metadata |
-   Vanished` (`:25-1591``); `manifests_found` set (`:44``).
-7. `observer.phase(Resolution)` (`:1504``) and
-   `workspace::resolve_workspaces(…)` with `SystemCargoRunner` (`:1752``),
-   mutating `counters` and `diagnostics`.
-8. State reconciliation (`:1646-1758``) — §7.
-9. `build_groups(&workspaces)` (`:1637``), `phase(Analysis)` (`:1638``),
-   `units_total(Analysis, groups.len())` (`:1772``).
-10. `clock_cutoff` via `checked_sub(recency)` (`:1938-1948`); a clock-overflow
-    error clears the bars before escaping, like the discovery error in step 5.
+   Vanished` (`:1763-1775`); `manifests_found` set (`:1778`).
+7. `observer.phase(Resolution)` (`:1780`) and
+   `workspace::resolve_workspaces(…)` with `SystemCargoRunner` (`:1783-1789`),
+   mutating `counters` and `diagnostics`; `counters.resolution_nanos` is
+   accumulated at `:1790-1796` and reported in `--stats`.
+8. State reconciliation (`:1797-1957`) — §7.
+9. `build_groups(&workspaces)` (`:1964`), `phase(Analysis)` (`:1965`),
+   `units_total(Analysis, groups.len())` (`:1966`).
+10. `clock_cutoff` via `checked_sub(recency)` (`:1968-1973`); a clock-overflow
+    error clears the bars before escaping (`:1973`), like the discovery error in
+    step 5.
 11. `analyze_groups(&workspaces, groups, scan_start, clock_cutoff, recency, …)`
-     (`:1786-1795``), mutating `counters` and `diagnostics`.
-12. `full_incomplete` (`:1961``); `domain::ScanReport` built (`main.rs:1977-1995`),
+     (`:1980-1989`), mutating `counters` and `diagnostics`.
+12. `full_incomplete` (`:1991`); `domain::ScanReport` built (`main.rs:1993-2011`),
     carrying `visited_entries` through.
-13. `phase(Reporting)` (`:1686``), `finish_and_clear()` (`:1687``), deferred state
-    notices (`:1691-1693``), **output always
-    emitted** (`:1696-1716``), then diagnostics to stderr (`:1720-1810``) and
-    `--stats` to stderr (`:1815-1832``).
+13. `phase(Reporting)` (`:2013`), `finish_and_clear()` (`:2014`), deferred state
+    notices (`:2018-2024`), **output always
+    emitted** (`:2026-2045`), then diagnostics to stderr (`:2049-2141`) and
+    `--stats` to stderr (`:2145-2162`).
 
 Cargo locate/metadata failures remain one diagnostic per manifest in the report
 and JSON. Human stderr groups identical bounded Cargo causes, shows at most three
@@ -412,9 +406,9 @@ diagnostics retain their own ten-item display cap. This is presentation only and
 does not alter scan coverage or cleanup eligibility.
 
 **That fan-out is now the verbose surface.** The one-line count
-(`:1850-1856``) prints on every non-log run, but the detail behind it — the
+(`:2049-2053`) prints on every non-log run, but the detail behind it — the
 grouped Cargo causes, the example paths, the non-Cargo lines — is gated on
-`options.verbose` (`:1858``) and is debugging information, not a result. The
+`options.verbose` (`:2057`) and is debugging information, not a result. The
 count line's wording did not change.
 
 **Step 2 deserves the emphasis.** Before M012A a rootless `scan` resolved through
@@ -422,23 +416,22 @@ count line's wording did not change.
 silently narrow the canonical reconciliation command — and, because reconciliation
 is the only thing that expires learned roots, could *forget* roots outside that
 one root. Configuration must not be able to do that to the one operation whose
-job is to decide what the whole machine looks like. `scan --known` survives as the
-read-only inventory over the maintenance scope, which is where a configured root
-still wins as an Explicit override (`src/policy.rs:30-42`). M014 did not
-re-open this: the Full intent is now reached only through an explicit `--all`,
-and the requirement is spelled out at `src/main.rs:1360-1363`.
+job is to decide what the whole machine looks like. A bounded `scan ROOT` is
+where a configured root still wins as an Explicit override
+(`src/policy.rs:30-42`), and the requirement is spelled out at
+`src/main.rs:1697-1699`.
 
-**Step 6, in detail.** `uncertainty` (`:1733-1745``) filters
+**Step 6, in detail.** `uncertainty` (`:1763-1775`) filters
 `PermissionDenied | Metadata | Vanished`, then `.filter_map(|d| d.path.clone())`.
 It reads `discovered.diagnostics`, the **pre-resolution** vector — *not* the
-`diagnostics` vec `resolve_workspaces` goes on to mutate at `:1753-1759`, so a
+`diagnostics` vec `resolve_workspaces` goes on to mutate at `:1783-1789`, so a
 permission/metadata diagnostic raised during `cargo metadata` resolution cannot
 reach `uncertainty` and cannot protect a learned root. And `filter_map`
 silently drops matching diagnostics carrying no path, so `uncertainty` is
 path-addressed only.
 
 **The filter is a `matches!` over three of the seven `DiagnosticCategory`
-variants, with no `_` arm** (`main.rs:1750-1757``). That is a live hazard: adding a
+variants, with no `_` arm** (`main.rs:1766-1773`). That is a live hazard: adding a
 fourth "something might be wrong here" category to
 `src/domain.rs:68-81` compiles cleanly and is *silently* excluded from
 `uncertainty`, so a newly-uncertain path would not protect a learned root and
@@ -457,15 +450,15 @@ production guard is untested at the integration level.
 
 ### Report emission is an explicit parameter, not a side effect
 
-`run_scan` takes `emit_report: EmitReport` (`src/main.rs:1668-2149`, passed at
-`:91`). The `Invocation::Scan` dispatch passes `EmitReport::Yes` (`:87-94`).
-Maintenance and Full cleanup dispatch to `run_cleanup` (`:95-100`), not
+`run_scan` takes `emit_report: EmitReport` (`src/main.rs:1684-2174`, passed at
+`:106`). The `Invocation::Scan` dispatch passes `EmitReport::Yes` (`:102-109`).
+Maintenance and Full cleanup dispatch to `run_cleanup` (`:110-115`), not
 `run_scan`; Full cleanup loads learned roots in `resolve_full_from_learned`
-(`:1022`) rather than running a Full scan.
+(`:1043`) rather than running a Full scan.
 
 `EmitReport::No` remains a possible parameter value and suppresses only report
-rendering if `run_scan` is called with it. Diagnostics (`:1986-1990`) and
-`--stats` (`:2105-2123`) still reach stderr, and reconciliation still runs
+rendering if `run_scan` is called with it. Diagnostics (`:2049-2141`) and
+`--stats` (`:2145-2162`) still reach stderr, and reconciliation still runs
 before report rendering. No current cleanup call site passes `EmitReport::No`,
 so Full cleanup has no intervening scan report to suppress.
 
@@ -493,7 +486,7 @@ variant; every cleanup spelling arrives as a `CleanupRequest` whose `scope`,
 `mode`, `selection` and `interactive` flag were resolved by `Cli::invocation`
 (`src/cli.rs:469-537`).
 
-**Mode** is taken straight from the request (`:336``). There is no mode-selection
+**Mode** is taken straight from the request (`:336`). There is no mode-selection
 logic left in this file — no `yes`/`dryrun` matching, no `let _ = dry_run;`
 discard, and no defaulting. That entire hazard is gone because the parse-time
 resolution is the only place that decides. `CleanMode` itself is
@@ -512,7 +505,7 @@ operation, not an error. `--dryrun` and `--yes` survive as hidden aliases
 (`src/cli.rs:204`) that map onto `Simulate` and the (now default) `Execute`
 respectively.
 
-**Root selection** is `resolve_cleanup_roots` (`:1121-1226`), matching on
+**Root selection** is `resolve_cleanup_roots` (`:1136-1242`), matching on
 `CleanupScope` — three arms, and *no error arm*, because M012A deleted the
 `"clean requires ROOT, --known, or --full"` case. Since C028 every arm
 classifies before collapsing, and automatic arms remember omissions and
@@ -520,33 +513,33 @@ convert uncertainty into a block rather than a fatal error:
 
 | Scope | Behaviour | Label |
 |---|---|---|
-| `Root(p)` (`:1129-1139`) | `cli::absolutize_root(p)` classified `Explicit`; any defect is fatal | `"explicit"` |
-| `Full` (`:1140`) | resolve from the **persisted** learned roots (`resolve_full_from_learned`, `:1022-1084`), verify each root's coverage (`verify_learned_roots`, `main.rs:1099`), then ask `policy::full_cleanup_roots` for a verdict (`:1081-1082`) | `"full"` |
-| `Maintenance` (`:1145-1224`) | configured `scan.root` takes the strict explicit path; otherwise raw Routine candidates (`policy::routine_cleanup_candidates`) classified `Automatic` | `"routine"` or `"explicit"` |
+| `Root(p)` (`src/main.rs:1156-1166`) | `cli::absolutize_root(p)` classified `Explicit`; any defect is fatal | `"explicit"` |
+| `Full` (`src/main.rs:1167`) | resolve from the **persisted** learned roots (`resolve_full_from_learned`, `src/main.rs:1043-1111`), verify each root's coverage (`verify_learned_roots`, `main.rs:1114`), then ask `policy::full_cleanup_roots` for a verdict (`src/main.rs:1108-1109`) | `"full"` |
+| `Maintenance` (`src/main.rs:1172-1254`) | configured `scan.root` takes the strict explicit path; otherwise raw Routine candidates (`policy::routine_cleanup_candidates`) classified `Automatic` | `"routine"` or `"explicit"` |
 
 ### The Full branch and the coverage boundary (M018)
 
-The `Full` arm (`:1140`) is one line; the work it used to do inline is now
-`resolve_full_from_learned` (`:1022-1084`), which does four things in order:
+The `Full` arm (`src/main.rs:1167`) is one line; the work it used to do inline is now
+`resolve_full_from_learned` (`src/main.rs:1043-1111`), which does four things in order:
 
-1. **Read the persisted learned state** (`:1027-1028`).
+1. **Read the persisted learned state** (`src/main.rs:1047-1048`).
    `full_reconciliation_prior(&loaded)` returns the prior generation and
    whether the stored state had to be replaced; roots whose directory is gone
-   are dropped (`:1045-1046`), so the in-memory state names only the roots
+   are dropped (`src/main.rs:1070-1085`), so the in-memory state names only the roots
    that still exist.
-2. **Verify each learned root's coverage** (`:1078`). The verification pass
-   (`verify_learned_roots`, `:1087`) measures **every** learned root as its
+2. **Verify each learned root's coverage** (`src/main.rs:1105`). The verification pass
+   (`verify_learned_roots`, `src/main.rs:1114`) measures **every** learned root as its
    own walk root — there is no platform walk whose completion could prove a
    root by definition, and no "only when the platform walk was incomplete"
    condition any more.
-3. **Ask the gate for a verdict** (`:1081-1082`):
+3. **Ask the gate for a verdict** (`src/main.rs:1108-1109`):
    `policy::full_cleanup_roots(1, Some(state), Some(coverage.as_slice()))` —
    the coverage slice is the third argument M018 added.
-4. **Turn the verdict into a scope** (`resolve_full_verdict`, `:990-1008`).
+4. **Turn the verdict into a scope** (`resolve_full_verdict`, `src/main.rs:1011-1029`).
 
 `resolve_full_verdict` is where the ADR 006 constraint is honoured, and it is
 worth reading closely. **Every** learned root — proven or not — is admitted as
-a cleanup **root** (`:996-1001`). Withholding an unproven root would narrow the
+a cleanup **root** (`src/main.rs:998-1003`). Withholding an unproven root would narrow the
 *discovery* universe: the other claimant of a shared output would never be
 seen, and those bytes would be promoted from `Shared` to `PrivateBounded`. The
 unproven root's workspaces are removed from the *candidate* set by the
@@ -556,43 +549,43 @@ discovery set.
 **The fail-closed condition is about the proof, not the admitted roots.** If
 the gate proved *no* root at all while there were roots to judge, the
 operation proves nothing, and exiting 0 with zero rows would be the M012A
-silent no-op. `zero_proven_block` (`:932-950`) builds the standard unproven-ownership scope block, and `resolved.blocked` is set from it (`:1005`).
+silent no-op. `zero_proven_block` (`src/main.rs:953-971`) builds the standard unproven-ownership scope block, and `resolved.blocked` is set from it (`src/main.rs:1026`).
 
-**The exit code says the boundary was incomplete** (`src/main.rs:966-978`):
+**The exit code says the boundary was incomplete** (`src/main.rs:977-994`):
 `cleanup_exit_code` returns 1 when any root was unproven, even when every
 root that *could* be proven was cleaned successfully. An unattended script
 must not read a partial Full cleanup as a complete one.
 
-**The unproven roots are disclosed, not hidden** (`:603-604`): one stderr line per root, naming the root and the reason, in every format except `log` — which carries only bounded `key=value` lines and no paths.
+**The unproven roots are disclosed, not hidden** (`src/main.rs:614-622`): one stderr line per root, naming the root and the reason, in every format except `log` — which carries only bounded `key=value` lines and no paths.
 
 Two details in the `Maintenance` arm are worth more than their line count.
 First, it does **not** keep only `ScanScope::Routine(roots)` and discard the rest
 — it maps every variant: `Routine` → raw-candidate admission, `Explicit` and
 `ExplicitRoots` → strict `"explicit"`, and `Global` → a hard
 `AppError::Config("maintenance scope resolved to a global scan, which is
-unreachable; refusing to treat it as an empty cleanup scope")` (`:1132-1138`).
+unreachable; refusing to treat it as an empty cleanup scope")` (`:1147-1153`).
 Discarding the configured root produced a bare maintenance run that reported a
 successful Explicit no-op it never performed; treating `Global` as "nothing to
 do" would fail open on a scope that covers the whole machine. Both are the right
 call.
 
-Second, **classification precedes collapse** (`admit_automatic`, `:1346-1417`):
-admitted paths only are collapsed (`:1198`), omissions are remembered for the
+Second, **classification precedes collapse** (`admit_automatic`, `:1362-1433`):
+admitted paths only are collapsed (`:1213`), omissions are remembered for the
 late pre-spawn recheck, and symlink/unreadable automatic roots become a
 whole-scope `ScopeBlock` carried on `ResolvedCleanup.blocked`
-(`:1235-1242`). A stale learned path therefore can no longer reach the
+(`:1251-1258`). A stale learned path therefore can no longer reach the
 engine's strict validation and abort the run — the C028 defect.
 
 **The working directory joins the Routine scope (ADR 009).** The
 `Maintenance` arm contributes the operator's position to the scope
-(`:1127-1138``): `working_directory_entries` (`:1250-1257``) turns the two roots
+(`:1142-1153`): `working_directory_entries` (`:1266-1273`) turns the two roots
 `workspace::working_directory_scope_roots` names — the enclosing workspace
 and the directory itself — into candidates carrying
 `RootProvenance::Operator`. `admit_automatic` classifies the Routine
-candidates **first**, then asks `working_directory_is_unreached` (`:1279-1286`)
+candidates **first**, then asks `working_directory_is_unreached` (`:1295-1302`)
 whether the Routine scope already reaches the operator's directory, and only
 then classifies the operator's candidates and *extends* the admitted set
-(`:17-1256``).
+(`:17-1272`).
 
 Two rules make that safe, and they are the whole of ADR 009.
 
@@ -616,27 +609,25 @@ Two rules make that safe, and they are the whole of ADR 009.
   and it has always carried the same hazard.
 
 The comparison is canonical-or-raw on both sides (`roots_are_related`,
-`:1289-1293``), so a symlinked prefix (macOS `/var` vs `/private/var`) can neither
+`:1305-1309`), so a symlinked prefix (macOS `/var` vs `/private/var`) can neither
 make two unrelated roots look related nor make related ones look unrelated.
 The decision is made against the **admitted** routine roots, so a root the
 maintainability rule refuses — an agent worktree, say — does not count as the
 Routine scope reaching the operator's directory.
 
 `clean ROOT` and `clean --full` are untouched: an explicit root keeps its own
-scope, and the JSON `scope` label stays `"routine"`. The read-only
-`scan --known` inventory applies the same rule (`src/main.rs:1381-1390`),
-because an inventory that described a smaller universe than the cleanup would
-not be an inventory of it.
+scope, and the JSON `scope` label stays `"routine"`. The read-only `scan ROOT`
+path walks only its explicit root and joins no operator root (`main.rs:1700-1723`).
 
-**Admission→validation race** (`run_engine_guarded`, `:845-921`): a fatal
-`InvalidRoot` over an *automatic* scope (`:872``) triggers one fresh
+**Admission→validation race** (`run_engine_guarded`, `:856-932`): a fatal
+`InvalidRoot` over an *automatic* scope (`:883`) triggers one fresh
 reclassification; only a now-proven-omittable offender rebuilds the universe from
-scratch (`:870-921``), anything else becomes a typed block (`:750-770``). Every
+scratch (`:881-932`), anything else becomes a typed block (`:761-781`). Every
 other error — and every error at all over an explicit scope — propagates
-unchanged through the catch-all arm at `:397``.
+unchanged through the catch-all arm at `:397`.
 
 **Omission diagnostics** are printed to stderr for every format except log
-(`:589-611``): policy groups them by typed omission reason and includes a count
+(`:589-615`): policy groups them by typed omission reason and includes a count
 plus at most three sanitized example paths (`src/policy.rs:167-211`); log mode
 carries only the count in its one line. Only the reasons the operator can act
 on are reported: a root omitted because it sits at a known-transient origin is
@@ -646,14 +637,14 @@ vanished, and a root that is no longer a directory, are reported. The full
 omission list remains available to the late pre-spawn premise recheck, and
 summarization does not mutate learned state, so a stale hint may be
 reconsidered on a later Routine invocation. A
-blocked automatic scope reports without traversing anything (`:394-503``,
-`Ok(1)`); an empty admitted set is the successful no-op (`:438-468``, `Ok(0)`).
+blocked automatic scope reports without traversing anything (`:394-503`,
+`Ok(1)`); an empty admitted set is the successful no-op (`:438-468`, `Ok(0)`).
 
-**Policy** (`:346-356``): `min_reclaimable_bytes` and `min_inactive_seconds`
+**Policy** (`:346-356`): `min_reclaimable_bytes` and `min_inactive_seconds`
 override cleanly (`Option`-on-scalar, so "unset" is distinguishable from "set
 to 0"). `include`/`exclude` are different — `Vec<String>`, and clap cannot
 distinguish "no `--include`" from "zero values", so **an empty CLI list falls
-back to the configured list** (`:329-338``). Consequence: **`--include`/`--exclude`
+back to the configured list** (`:329-338`). Consequence: **`--include`/`--exclude`
 cannot clear a configured list.** A user with `[cleanup.policy] exclude = ["**/target"]`
 who wants a one-off unfiltered run has no flag for it. Defensible — the empty
 list almost always means "I did not mention it", and treating it as "clear"
@@ -661,7 +652,7 @@ would be worse in the common case — but undocumented in `--help` and silently
 surprising when it bites. A `clear-include` flag pair would fix it without
 changing the default. Deliberate choice, not a defect.
 
-**Selector** (`:340-349``): `profile.map(…).or_else(|| package.map(…))` looks
+**Selector** (`:340-349`): `profile.map(…).or_else(|| package.map(…))` looks
 like silent-precedence, but **it is unreachable**. clap already enforces mutual
 exclusion: `src/cli.rs:143` gives `profile` `conflicts_with = "package"` and
 `src/cli.rs:145-151` gives `package` `conflicts_with = "profile"`; `src/cli.rs:1762-1773` asserts
@@ -669,9 +660,9 @@ the combined forms are `Err`. The `.or_else` is defensive dead code, and a user
 supplying both gets a clap usage error and exit 2 — correct, by a different
 mechanism than the expression suggests.
 
-**Empty-roots short circuit** (`:647-675``). If the admitted set is empty and no
+**Empty-roots short circuit** (`:658-686`). If the admitted set is empty and no
 block was raised, the pipeline stops before any Cargo invocation. The `CleanReport` literal
-(`:448-469``) names **every field explicitly** — M012A removed the
+(`:448-469`) names **every field explicitly** — M012A removed the
 `..Default::default()` spread, so a new `CleanReport` field is now a compile error
 here rather than a silent default. That is a real robustness gain and it is why
 the aggregate is still readable: `results`, `diagnostics`, `failed`, `mode`,
@@ -682,14 +673,14 @@ Vec::new()` even though `resolved.roots` is empty by construction — consistent
 not contradictory.
 
 `emit_cleanup` is called with a fixed `empty_note` and **`Ok(0)` at
-`:24-27``** — "nothing to do" is success.
+`:24-27`** — "nothing to do" is success.
 
 ### The `-i` selection step
 
-`resolve_candidate_selection` (`:755-812`) is new in M014 and is the only place
+`resolve_candidate_selection` (`:766-823`) is new in M014 and is the only place
 in `main.rs` that turns a *declared* selection into a *resolved* one.
 
-Without `-i` it is trivial: `request.selection.resolved()?` (`:596``). The
+Without `-i` it is trivial: `request.selection.resolved()?` (`:596`). The
 `CleanupSelection` enum (`src/cleanup.rs:56-87`) has four variants — `All`,
 `WorkingDirectory` (an **unresolved** anchor on the process working directory),
 `Ancestry(PathBuf)`, and `Roots(Vec<PathBuf>)` — and `resolved()`
@@ -706,9 +697,9 @@ invocation and `clean --known`), whose Routine scope spans the machine, and
 their own scope. `src/cli.rs:1393-1429` asserts exactly that split.
 
 **With `-i`**, three refusals happen *before* anything is spawned, in this
-order: the machine formats first (`:648-654`` — `--format json` and `--format log`
+order: the machine formats first (`:659-665` — `--format json` and `--format log`
 are automation contracts and cannot carry a terminal session), then the terminal
-precondition (`:657-666``), then the listing itself (`:630-637``). The ordering is
+precondition (`:668-677`), then the listing itself (`:641-648`). The ordering is
 deliberate and stated in the source: the listing is a full read-only resolution
 that spawns `cargo metadata` across every resolved root, and spending the
 operator's time and a process spawn on a run that was never going to happen is
@@ -716,15 +707,15 @@ worse than an early refusal.
 
 The listing goes through the *same*
 `cleanup::list_cleanup_candidates` pipeline the engine uses
-(`src/cleanup.rs:3414`), so the offered rows are the engine's own units. A
-blocked listing is refused outright (`:666-675``) — offering rows from an
+(`src/cleanup.rs:3451`), so the offered rows are the engine's own units. A
+blocked listing is refused outright (`:677-686`) — offering rows from an
 unproven universe would be the ADR 006 shape in a new costume. The session
 result maps to `SelectionOutcome::Chosen(Roots(..))`, `Cancelled`, or
-`NothingToClean` (`:819-832`). A cancellation is a deliberate operator
+`NothingToClean` (`:830-843`). A cancellation is a deliberate operator
 decision, not a failure: it prints a plain sentence to stderr and returns
-`Ok(0)` (`:513-520``). A scope that proved no cleanup unit is a plain negative
+`Ok(0)` (`:513-520`). A scope that proved no cleanup unit is a plain negative
 result, not a refusal: it prints `Nothing to clean.` on stdout and returns
-`Ok(0)` (`:521-529``).
+`Ok(0)` (`:521-529`).
 
 **The selection is a post-classification filter.** `resolve_cleanup_roots` and
 the engine's own `build_groups` still see the full Routine universe, so output
@@ -733,13 +724,13 @@ selection *before* classification would be the ADR 006 defect.
 
 ### Reporting
 
-**Reporting** (`:547-589``): `show` requires `format == Human` **and** a capable
-terminal (`:531-532``) — so progress is disabled for both JSON *and* log mode,
-which is what log mode wants; `wall_start` at `:502``; the engine call is
-`:500-512``; `renderer.finish_and_clear()` at `:513`` clears transient UI
+**Reporting** (`:547-589`): `show` requires `format == Human` **and** a capable
+terminal (`:531-532`) — so progress is disabled for both JSON *and* log mode,
+which is what log mode wants; `wall_start` at `:502`; the engine call is
+`:500-512`; `renderer.finish_and_clear()` at `:513` clears transient UI
 **before** the report, matching the scan ordering. It runs on the **failure**
 path too: the result is bound to `cleanup` and `finish_and_clear()` is called
-before the `?` (`:541-542``), because `BarState::drop` *finishes* a bar rather
+before the `?` (`:541-542`), because `BarState::drop` *finishes* a bar rather
 than clearing it, and a `?` that returned first left a retained bar line above
 the `cargo-cleanme: …` message.
 
@@ -752,18 +743,18 @@ contract test passes `--no-progress`. Pinning it needs a pty harness and a new
 dev-dependency. See
 `plans/closure/distribution-release-update/c023-status.md` §11.4.
 
-The state-generation `println!` (`:687-693`) is gated on **both** `format == Human`
+The state-generation `println!` (`:698-704`) is gated on **both** `format == Human`
 **and** `options.verbose` (`:590-592`), so it cannot corrupt JSON *or* a log line
 — and since M020 it does not print on the default human surface either. Which
 state generation the cleanup used is debugging information, not a result; it
 belongs to the verbose surface.
 
-`emit_cleanup` (`:1422-1471`) is the cleanup's format dispatch, and it has **two**
-human shapes (`:1245-1257``): the verbose one prints the `combined roots …`
-preamble (`:1249-1255``) and then the report, the quiet one prints the report
-alone (`:1259-1278``). The JSON and log branches are untouched by `--verbose`.
+`emit_cleanup` (`:1438-1487`) is the cleanup's format dispatch, and it has **two**
+human shapes (`:1261-1273`): the verbose one prints the `combined roots …`
+preamble (`:1265-1271`) and then the report, the quiet one prints the report
+alone (`:1275-1294`). The JSON and log branches are untouched by `--verbose`.
 
-**Exit code** (`:621-624``): `1` if `report.failed > 0 || report.scope_blocked.is_some()`.
+**Exit code** (`:632-635`): `1` if `report.failed > 0 || report.scope_blocked.is_some()`.
 `failed > 0` means at least one `CleanOutcome::Failed`, counted in
 `CleanReport::render` — the verbose shape's `failed` counter
 (`src/cleanup.rs:862-866`) and the quiet shape's (`src/cleanup.rs:707-708`), which
@@ -773,13 +764,13 @@ was attempted; the block is a typed `ScopeBlock` (`src/cleanup.rs:446-450`) whos
 `message` is what renders (`src/cleanup.rs:447-450`). Pinned by
 `tests/cli_contract.rs:735` (`Some(1)`, `scope_blocked == true`).
 
-**`--stats`** (`:696-716``) goes to **stderr** via `eprintln!`, consistent with
+**`--stats`** (`:707-727`) goes to **stderr** via `eprintln!`, consistent with
 `src/cli.rs:136-138`, and prints four counter strings plus mode and elapsed:
-`stats_line()` (`src/main.rs:713``), `timings_line()` (`src/main.rs:714``), `proof_stats_line()` (`src/main.rs:715``),
-`proof_timings_line()` (`:706``). The two `proof_*` lines are the point of the
-comment at `:589-590`` — "C003 §7.6: cleanup `--stats` must account for the
+`stats_line()` (`src/main.rs:724`), `timings_line()` (`src/main.rs:725`), `proof_stats_line()` (`src/main.rs:726`),
+`proof_timings_line()` (`:717`). The two `proof_*` lines are the point of the
+comment at `:589-590` — "C003 §7.6: cleanup `--stats` must account for the
 final ownership-universe proof work, not only the initial scan". The scan's
-`--stats` (`:2027-2044``) has no proof counters, correctly: a scan performs no
+`--stats` (`:2046-2063`) has no proof counters, correctly: a scan performs no
 proof. So the cleanup line is a superset and the C003 requirement is satisfied
 at this call site rather than inside `cleanup.rs`.
 
@@ -806,9 +797,9 @@ read as "system clean".
 
 **`main.rs` participates in the reporting, not the blocking.** The four
 synthesized `CleanReport` literals in this file — the blocked scope
-(`:448-473``), the empty-roots no-op (`:444-459``), and the two
-`run_engine_guarded` fallbacks (`:845-921`, `:845-921`) — all set
-`out_of_scope_unresolved: 0` (`:426-428``, `:450-452``, `:736-754``, `:792``). In the first two
+(`:448-473`), the empty-roots no-op (`:444-459`), and the two
+`run_engine_guarded` fallbacks (`:856-932`, `:856-932`) — all set
+`out_of_scope_unresolved: 0` (`:426-428`, `:450-452`, `:747-765`, `:803`). In the first two
 that is *true*: no traversal happened, so nothing was observed out of scope. In
 the `run_engine_guarded` fallbacks it is an **unmeasured** zero: the engine ran
 and returned `Err`, so its report — and any out-of-scope count it carried — was
@@ -819,7 +810,7 @@ does and does not claim.
 
 ## 6. Root resolution and collapse
 
-`collapse_roots` sits at **`src/main.rs:1573-1582`**, called from
+`collapse_roots` sits at **`src/main.rs:1589-1598`**, called from
 `admit_automatic` — after provenance admission, never before it. Its position
 is the C028 fix: classification must see the raw identities, because
 canonicalizing first would resolve a symlinked root into its target and admit
@@ -827,22 +818,22 @@ a real directory where a block belongs
 (`policy::routine_cleanup_candidates`, `src/policy.rs:637`).
 
 ```rust
-// collapse_roots — src/main.rs:1573-1582
+// collapse_roots — src/main.rs:1589-1598
 let mut roots: Vec<_> = roots
     .into_iter()
-    .map(|p| std::fs::canonicalize(&p).unwrap_or(p)).collect();   // :1346-1348
-roots.sort();                                                    // :1349
-roots.dedup();                                                   // :1350
-let mut collapsed: Vec<std::path::PathBuf> = Vec::new();          // :1351
+    .map(|p| std::fs::canonicalize(&p).unwrap_or(p)).collect();   // :1362-1364
+roots.sort();                                                    // :1365
+roots.dedup();                                                   // :1366
+let mut collapsed: Vec<std::path::PathBuf> = Vec::new();          // :1367
 for path in roots {
-    if !collapsed.iter().any(|parent| path.starts_with(parent)) {  // :1352-1354
+    if !collapsed.iter().any(|parent| path.starts_with(parent)) {  // :1368-1370
         collapsed.push(path);
     }
 }
 collapsed
 ```
 
-**Canonicalization is best-effort.** `unwrap_or(p)` (`:1348`) means a
+**Canonicalization is best-effort.** `unwrap_or(p)` (`:1364`) means a
 non-existent or unresolvable path passes through **unchanged** — but since
 C028 such a path never reaches this function through the automatic scopes:
 proven-absent roots were already omitted and uncertain ones already blocked,
@@ -851,12 +842,12 @@ The absolute-root invariant the cleanup boundary depends on is established
 *earlier*, by `absolutize_root` (`src/cli.rs:925-934`), and only for the
 explicit-`ROOT` source. For the other two sources the roots were admitted as
 real directories by classification (`src/policy.rs:271-273`), so in practice they
-resolve; the engine's own strict validation (`src/cleanup.rs:4027`) plus
-the admission→validation race defence (`run_engine_guarded`, `:845-921`)
+resolve; the engine's own strict validation (`src/cleanup.rs:4064`) plus
+the admission→validation race defence (`run_engine_guarded`, `:856-932`)
 cover the residual window.
 
 **The engine re-collapses, fail-closed.** `cleanup.rs` has its *own*
-`collapse_roots` (`src/cleanup.rs:4047-4058`), and it is the strict one: a
+`collapse_roots` (`src/cleanup.rs:4084-4095`), and it is the strict one: a
 canonicalize failure is an `InvalidRoot`, not a passthrough. So the permissive
 `unwrap_or` in `main.rs` is not the last word — the engine re-derives the
 canonical set and refuses to continue if a root stopped resolving between
@@ -864,7 +855,7 @@ admission and the collapse.
 
 **The sort is load-bearing, not cosmetic.** `PathBuf` ordering is component-wise
 and a parent always sorts before its children (`/a/b` < `/a/b/c`). The
-containment filter at `:17`` only works because of that: a child is tested only
+containment filter at `:17` only works because of that: a child is tested only
 after its parent has been visited and accepted. Remove the `sort()` and the same
 input in reverse order keeps *both* `/a` and `/a/b` — collapse silently stops
 collapsing. `collapse_learned_roots` argues the same case about its own sort
@@ -893,27 +884,27 @@ assertions in the C028 CLI contract tests
 (`tests/cli_contract.rs:4016-4425`); the admission-before-collapse ordering
 itself is pinned by
 `cleanup_candidates_preserve_symlinked_seed_identity_for_admission`
-(`src/policy.rs:1347`).
+(`src/policy.rs:1348`).
 
 ## 7. State reconciliation
 
-`src/main.rs:1781-1941` — the only genuinely intricate block, and where a
+`src/main.rs:1797-1957` — the only genuinely intricate block, and where a
 reviewer should spend the most time.
 
 ```rust
-let loaded_state = discovery_state::load_default();            // :1767
-if full { … } else if let Some(root) = &scoped_learn_root { … }  // :1773, :1884
+let loaded_state = discovery_state::load_default();            // :1783
+if full { … } else if let Some(root) = &scoped_learn_root { … }  // :1789, :1900
 ```
 
 There is no `state_reconciled` flag. It was removed when the failed-publish
 exit-code escalation was fixed; see "A failed publish no longer changes the
 exit code" below. Publication and reconciliation notices do not affect the
 exit status; traversal completeness still determines whether a Full scan
-returns 1 (`:2130-2133`). The `Reconciliation::Publish(next)` value remains
-local to this block (`:1819-1877`): `ScanOutcome` carries only `code`
-(`:1650-1652`), and no generation is handed to the caller. Full cleanup
+returns 1 (`:2155-2158`). The `Reconciliation::Publish(next)` value remains
+local to this block (`:1835-1893`): `ScanOutcome` carries only `code`
+(`:1666-1668`), and no generation is handed to the caller. Full cleanup
 resolves from persisted learned roots and verifies their coverage separately
-(`resolve_full_from_learned`, `:1022`).
+(`resolve_full_from_learned`, `:1033`).
 
 **Prior selection.** `full_reconciliation_prior` returns
 `Option<(DiscoveryState, bool)>` (`src/discovery_state.rs:54-61`): `Loaded(s)` →
@@ -921,14 +912,14 @@ resolves from persisted learned roots and verifies their coverage separately
 `RecoverableInvalid(_)` → `Some((default, true))` where the `bool` is
 `replacing_invalid`; `UnsupportedNewer` and `Unavailable` → `None`. The `None`
 case is the important safety choice: **state written by a newer binary, or
-simply unreadable, is never overwritten.** The `else` at `:1878-1883` records
+simply unreadable, is never overwritten.** The `else` at `:1894-1899` records
 a `{message}; Full state reconciliation was skipped` notice (fanned out to
 stderr after the progress clear), where
 `message` is `loaded_state.diagnostic()` (`src/discovery_state.rs:33-49`) with a
 generic fallback.
 
-**The join** (`:1529-1538`) maps canonicalized member manifest → workspace root;
-**observations** (`:1539-1541`) apply the same canonicalize-or-raw rule to each
+**The join** (`:1545-1554`) maps canonicalized member manifest → workspace root;
+**observations** (`:1555-1557`) apply the same canonicalize-or-raw rule to each
 discovered manifest, so the join succeeds whenever both sides are
 canonicalizable. `cargo metadata` reports absolute real paths and discovery
 manifests come from the walk, so both canonicalize to the same bytes in
@@ -940,9 +931,9 @@ narrower one. Note that such a record does **not** seed a learned root: only a
 Cargo-resolved workspace does (`src/discovery_state.rs:273-274`), so an
 unresolved manifest is inventory, never a cleanup candidate.
 
-**`complete`** (`:1797`) is true unless some diagnostic is `PlatformRoot` +
+**`complete`** (`:1813`) is true unless some diagnostic is `PlatformRoot` +
 `Error`. Since M018 it does not gate everything by itself: it selects the
-**reconciliation mode** (`:1803-1807`). A complete traversal is always
+**reconciliation mode** (`:1819-1823`). A complete traversal is always
 `ReconciliationMode::Complete`; an incomplete one takes the mode the *caller*
 passed in — and the only caller of `run_scan` is the read-only `scan`
 invocation (`src/main.rs:107`), which passes `IncompleteDiscard`.
@@ -953,49 +944,49 @@ traversal was incomplete")` before touching anything
 learned root and expires nothing (`src/discovery_state.rs:244`, `:248`), but
 nothing selects it from `main.rs` any more: the Full *cleanup* does not run a
 scan of its own — it resolves from the persisted learned roots
-(`resolve_full_from_learned`, `:1022-1084`) — so an incomplete reconciliation
+(`resolve_full_from_learned`, `:1033-1099`) — so an incomplete reconciliation
 never reaches the caller and the persisted state keeps describing the last
 complete reconciliation. That is the counterpart of `full_incomplete`
-at `:1961`, which recomputes the *same predicate* (`full_traversal_complete`)
+at `:1977`, which recomputes the *same predicate* (`full_traversal_complete`)
 for the exit code. Two identical expressions in one file; they could share a
 helper.
 
-**Publish** (`:1773-1882`): the match remains in `run_scan`, while the
+**Publish** (`:1789-1898`): the match remains in `run_scan`, while the
 `Reconciliation` type and `reconcile_full` are defined in `discovery_state.rs`
 (`src/discovery_state.rs:102-105`, `:227-244`). On
 `Reconciliation::Publish(next)` (`:103`), `next` stays local and roots proved
-absent are pruned (`:1825-1826`). Only `Complete` mode calls
-`discovery_state::publish(&next)` (`:1827-1841`; implementation at
+absent are pruned (`:1841-1842`). Only `Complete` mode calls
+`discovery_state::publish(&next)` (`:1843-1857`; implementation at
 `src/discovery_state.rs:640-645`); success may queue a replacement notice, and
 a failed save queues `discovery state was not saved: {error}` without changing
 the scan outcome. A non-Complete mode does not publish `next`; it retains the
-prior generation while separately handling roots proved absent (`:1842-1852`).
+prior generation while separately handling roots proved absent (`:1858-1868`).
 `NoPublication(reason)` queues `discovery state was not reconciled: {reason}`
 only when no learned roots are proved absent; otherwise it tries to persist only
-still-existing prior roots and notes absences only when verbose (`:1865-1876`).
-Queued notices are emitted after the progress clear (`:1986-1990`).
+still-existing prior roots and notes absences only when verbose (`:1881-1892`).
+Queued notices are emitted after the progress clear (`:2002-2006`).
 
 **There is no Routine-cleanup branch in `run_scan`.** Command dispatch calls
 `run_scan` for read-only scans (`:87-94`) and sends cleanup to `run_cleanup`
-(`:95-100`). The non-Full branch at `:1884-1926` is for bounded `scan ROOT`: it
+(`:95-100`). The non-Full branch at `:1900-1942` is for bounded `scan ROOT`: it
 builds observations, calls `discovery_state::reconcile_scoped`, and publishes
 the result. A failed save queues a warning but does not change the scan exit
 code. Routine and Full cleanup resolve roots through
-`resolve_cleanup_roots` (`:1121-1225`); Full cleanup loads persisted learned
-roots and verifies them in `resolve_full_from_learned` (`:1022`).
+`resolve_cleanup_roots` (`:1136-1241`); Full cleanup loads persisted learned
+roots and verifies them in `resolve_full_from_learned` (`:1033`).
 
 ### A failed publish no longer changes the exit code
 
-`src/main.rs:2145-2148` is the whole exit decision:
+`src/main.rs:2170-2173` is the whole exit decision:
 
 ```rust
 if full_incomplete {
-    return Ok(ScanOutcome { code: 1 });   // :2131
+    return Ok(ScanOutcome { code: 1 });   // :2156
 }
-Ok(ScanOutcome { code: 0 })               // :2133
+Ok(ScanOutcome { code: 0 })               // :2158
 ```
 
-`ScanOutcome` (`:1650-1652`) carries only the exit code: the in-memory generation no longer travels with the outcome, and the Full cleanup reads the persisted state instead.
+`ScanOutcome` (`:1666-1668`) carries only the exit code: the in-memory generation no longer travels with the outcome, and the Full cleanup reads the persisted state instead.
 
 **This was a real defect, and it is fixed.** The block previously read
 `if full_incomplete || (full && !state_reconciled) { return Ok(1); }`, so a
@@ -1010,12 +1001,12 @@ non-zero exit for a reason unrelated to what the scan found, and scripts gating
 on status reported a scan failure that did not happen.
 
 The `state_reconciled` flag is gone. A failed publish in the bounded-scan
-branch (`:1916-1921``) or Full reconciliation branch (`:1837-1840``) queues
+branch (`:1932-1937`) or Full reconciliation branch (`:1853-1856`) queues
 the same warning and leaves the exit code alone. A genuinely incomplete Full
-scan still exits `1`, via `full_incomplete` (`:1961`). Full cleanup does not
+scan still exits `1`, via `full_incomplete` (`:1977`). Full cleanup does not
 consume a `run_scan` generation: it resolves from persisted learned roots
-(`resolve_full_from_learned`, `:1022`) and proves coverage separately
-(`verify_learned_roots`, `:1087`; `policy::full_cleanup_roots`,
+(`resolve_full_from_learned`, `:1033`) and proves coverage separately
+(`verify_learned_roots`, `:1102`; `policy::full_cleanup_roots`,
 `src/policy.rs:569-618`).
 
 **M012A widened what `full` means, so this fix now protects more.** The Full
@@ -1024,17 +1015,17 @@ the persisted learned roots and runs no reconciliation of its own, so it cannot
 hit an unwritable state directory. The *only* way state can influence an exit
 code is through that one deliberate call site.
 
-### The bounded-scan branch (`:1884-1927`)
+### The bounded-scan branch (`:1900-1943`)
 
-The bounded `scan ROOT` branch (`:1885-1926`) loads the persisted prior state
-(`:1888-1889`), builds project observations (`:1893-1907`), and reconciles them
-through `discovery_state::reconcile_scoped` (`:1908-1915`). There, project
+The bounded `scan ROOT` branch (`:1901-1942`) loads the persisted prior state
+(`:1904-1905`), builds project observations (`:1909-1923`), and reconciles them
+through `discovery_state::reconcile_scoped` (`:1924-1931`). There, project
 records are updated (`src/discovery_state.rs:418-447`), learned roots are added
 or their `last_project_seen_at` timestamps refreshed
 (`src/discovery_state.rs:449-481`), and positively absent roots under the scope
 are dropped only when coverage is complete (`src/discovery_state.rs:483-487`).
-The reconciled state is published (`:1916-1921`); a publish failure queues
-`discovery state was not saved: {error}` for stderr (`:1918-1920`) and changes
+The reconciled state is published (`:1932-1937`); a publish failure queues
+`discovery state was not saved: {error}` for stderr (`:1934-1936`) and changes
 nothing else.
 
 **The asymmetry.** It is not true that this branch only ever *touches*
@@ -1048,7 +1039,7 @@ unchanged (`src/discovery_state.rs:394-400`).
 **Which scans reach it.** Only an explicit bounded `scan ROOT` reaches this
 branch. A Full read-only scan takes the preceding reconciliation branch;
 Routine and Full cleanup go through `run_cleanup` and
-`resolve_cleanup_roots` instead (`main.rs:110-115`, `:1121-1225`).
+`resolve_cleanup_roots` instead (`main.rs:110-115`, `:1136-1241`).
 
 **`starts_with` is un-canonicalized.** `project` comes from `cargo metadata`;
 `root.path` is canonicalized from when it was learned
@@ -1057,7 +1048,7 @@ workspace root reached through a symlink fail to match — a **missed touch**, s
 `last_project_seen_at` goes stale and the root eventually ages out of the
 Routine candidate set (`src/policy.rs:654-659`). Self-limiting: the root is
 dropped from Routine scope, not deleted, and a later Full scan re-learns it.
-`main.rs` canonicalizes deliberately in the Full branch (`:1543-1549``, `:1570-1578``) and
+`main.rs` canonicalizes deliberately in the Full branch (`:1559-1565`, `:1586-1594`) and
 not here. Small, real, one-sided in severity.
 
 **No duplicate-publication exposure.** `manifests` is sorted and deduped by
@@ -1076,14 +1067,14 @@ contract; see [10-reporting §7](10-reporting.md).
 
 | Path | Human | JSON | Log |
 |---|---|---|---|
-| scan | `report::render(&mut report, &human)` `:1804-1805`` | `to_string(output::scan(&report, scope))` `:1792-1797`` | `output::log::scan(&report, scope, full_incomplete)` `:1798-1802`` |
-| cleanup | **two human shapes**: the verbose one prints the `combined roots …` preamble and then the report `:274-1331``; the quiet one prints the report alone `:1288-1289`` | `to_string(output::cleanup(&report, scope, gen))` `:1295-1301`` | `output::log::cleanup(&report, scope)` `:1232-1235`` |
-| cleanup, empty roots | the fixed note `:1237`` | the all-fields-explicit report `:444-459`` | same call, via `emit_cleanup` `:1448-1449`` |
-| cleanup, nothing to report | `Nothing to clean.` `:1259-1278`` | same call, via `emit_cleanup` `:1438-1444`` | same call, via `emit_cleanup` `:1448-1449`` |
-| update | three literal shapes `:225-235`` | `update_json_stream(&plan, dry_run)` `:210-215`` | `output::log::update(...)` `:215-224`` |
-| update, already current | `:147`` | `serde_json::json!` document `:119-134`` | `output::log::update(...)` `:134-142` |
-| update, newer than published | `:188`` | `serde_json::json!` document `:170-185`` | `output::log::update(...)` `:175-183` |
-| config | `println!` only `:244``, `:252``, `:289`` | **rejected** → exit 2 `:229-233`` | `output::log::config(action)` `:242``, `:250``, `:287`` |
+| scan | `report::render(&mut report, &human)` `:1820-1821` | `to_string(output::scan(&report, scope))` `:1808-1813` | `output::log::scan(&report, scope, full_incomplete)` `:1814-1818` |
+| cleanup | **two human shapes**: the verbose one prints the `combined roots …` preamble and then the report `:274-1347`; the quiet one prints the report alone `:1304-1305` | `to_string(output::cleanup(&report, scope, gen))` `:1311-1317` | `output::log::cleanup(&report, scope)` `:1248-1251` |
+| cleanup, empty roots | the fixed note `:1253` | the all-fields-explicit report `:444-459` | same call, via `emit_cleanup` `:1464-1465` |
+| cleanup, nothing to report | `Nothing to clean.` `:1275-1294` | same call, via `emit_cleanup` `:1454-1460` | same call, via `emit_cleanup` `:1464-1465` |
+| update | three literal shapes `:225-235` | `update_json_stream(&plan, dry_run)` `:210-215` | `output::log::update(...)` `:215-224` |
+| update, already current | `:147` | `serde_json::json!` document `:119-134` | `output::log::update(...)` `:134-142` |
+| update, newer than published | `:188` | `serde_json::json!` document `:170-185` | `output::log::update(...)` `:175-183` |
+| config | `println!` only `:244`, `:252`, `:289` | **rejected** → exit 2 `:229-233` | `output::log::config(action)` `:242`, `:250`, `:287` |
 | fatal error | `cargo-cleanme: {e}` `:33` | none — stderr + exit 2 `:35` | `output::log::fatal(op, code)` `:28-31` |
 
 ### `--verbose` reshapes the human column only
@@ -1093,19 +1084,19 @@ contract; see [10-reporting §7](10-reporting.md).
 subcommand honours it and it may appear before or after the subcommand name. It
 reaches this file as the fourth field of `RunOptions` (`:66-72`), set from
 `cli.verbose` at `:79`, and it is consumed only where a surface is chosen: the
-two human render call sites (`:1419-1422``, `:1714``), the progress renderer (`:490-494``,
-`:621``, `:1453-1456``), and the two stderr gates described below.
+two human render call sites (`:1435-1438`, `:1730`), the progress renderer (`:490-494`,
+`:632`, `:1469-1472`), and the two stderr gates described below.
 
 **It selects a rendering shape, not an operation.** The two human shapes are
 produced by `report::HumanOptions` (`src/report.rs:9`), built by
-`human_options` (`:1484-1493`): verbose → `HumanOptions::verbose()`,
+`human_options` (`:1500-1509`): verbose → `HumanOptions::verbose()`,
 otherwise → `HumanOptions::quiet(roots)` with the roots the report may spell
-paths relative to. Those roots come from `human_cleanup_roots` (`:1499-1505`)
-and `human_scan_roots` (`:1508-1523`); the cleanup helper keeps a **Full**
+paths relative to. Those roots come from `human_cleanup_roots` (`:1515-1521`)
+and `human_scan_roots` (`:1524-1539`); the cleanup helper keeps a **Full**
 cleanup's paths absolute, because a Full cleanup has no single root to be
 relative to, and the scan helper gives **no** roots for a `Global` scan,
 because a relative path under `/` would be a lie. `absolutize_for_display`
-(`:1538-1541``) is the other half: the scope keeps the root as the operator
+(`:1554-1557`) is the other half: the scope keeps the root as the operator
 spelled it (`scan .`), so the base has to be absolutised before a relative path
 can be taken against it.
 
@@ -1119,9 +1110,9 @@ pinned end to end by
 flag and compares stdout and the status.
 
 **Two stderr surfaces moved under the flag.** The cleanup's
-`state generation last_full_at=…` line (`:513-520``) and the scan's
-per-diagnostic fan-out (`:1780-1857``) are now verbose-only; the scan's
-one-line diagnostic count (`:1772-1778``) still prints on every non-log run, and
+`state generation last_full_at=…` line (`:513-520`) and the scan's
+per-diagnostic fan-out (`:1796-1873`) are now verbose-only; the scan's
+one-line diagnostic count (`:1788-1794`) still prints on every non-log run, and
 its wording did not change. Both moved surfaces were debugging information
 printed on the default surface, which is the shape M020 removed.
 
@@ -1140,10 +1131,10 @@ more here than a `config` invocation that happens to work.
 
 ### The `scope` label is derived from the resolved policy, not the flags
 
-`scope_label` (`:1621-1627`) matches on `ScanScope` — `Global` → `"full"`,
+`scope_label` (`:1637-1643`) matches on `ScanScope` — `Global` → `"full"`,
 `Explicit`/`ExplicitRoots` → `"explicit"`, `Routine` → `"routine"` — and is called
-with `policy.scope` (`:1713``, `:1720``), which `policy::resolve` returned at
-`:1435-1441``.
+with `policy.scope` (`:1729`, `:1736`), which `policy::resolve` returned at
+`:1451-1457`.
 
 This was a real contract bug and it is fixed. The previous code derived the label
 from `full` and `root.is_some()`; mechanism is in
@@ -1153,7 +1144,7 @@ that `scan` and `cleanup` now share one label vocabulary — `full`, `explicit`,
 
 ### `state generation last_full_at=` goes to stdout
 
-`src/main.rs:695-703` guards it to human format **and** to `--verbose`, then
+`src/main.rs:706-714` guards it to human format **and** to `--verbose`, then
 writes it with `stdout_line` — **stdout**, not stderr — so it cannot corrupt JSON
 *or* a log line, and since M020 it does not print by default. But
 it is machine-adjacent metadata interleaved into a human report, on exactly the
@@ -1166,7 +1157,7 @@ consumer cannot recover it at all.
 
 ### Serialization failure
 
-Two sites, inconsistent: `:1705-1709`` and `:1228-1234`` map to
+Two sites, inconsistent: `:1721-1725` and `:1244-1250` map to
 `AppError::Config(format!("cannot serialize JSON report: {e}"))`, which is the
 wrong *variant* — the user sees `cargo-cleanme: configuration error: cannot
 serialize JSON report: …`, sending them to `config.toml` when the fault is in
@@ -1205,26 +1196,26 @@ version bump.
 
 **Confirmed.** `CleanReport::render` takes `&self` (`src/cleanup.rs:641`) and
 therefore **cannot** reorder its own data. Since M020 it is also a **dispatcher**:
-it picks `render_verbose` (`:866-870``) or `render_quiet` (`:727``) from
-`options.verbose` (`:691-693``). Each shape builds its own local
+it picks `render_verbose` (`:877-881`) or `render_quiet` (`:738`) from
+`options.verbose` (`:702-704`). Each shape builds its own local
 `ordered: Vec<&CleanResult>` — the quiet one at `src/cleanup.rs:660`, the
-verbose one at `:934`` — sorts by `before_bytes` descending with a
+verbose one at `:945` — sorts by `before_bytes` descending with a
 `display_path` ascending tie-break (`cleanup.rs:1048-1053` and `cleanup.rs:1243-1248`), and iterates
-*that* (`:749-760`` and `:923-931``). `output::cleanup` takes `&CleanReport`
+*that* (`:760-771` and `:934-942`). `output::cleanup` takes `&CleanReport`
 (`src/output.rs:174-175`) and iterates `report.results` in **original insertion
 order** (`src/output.rs:180-202`) with no sort at all.
 
 So JSON `units[]` and the human unit rows are in different orders whenever
 insertion order is not already size-descending, and a consumer matching the two
 positionally or diffing them sees spurious differences. The paths never
-co-execute (`emit_cleanup` branches at `src/main.rs:1449`/`src/main.rs:1473`), so no test can observe
+co-execute (`emit_cleanup` branches at `src/main.rs:1465`/`src/main.rs:1489`), so no test can observe
 it, and `tests/cli_contract.rs` only ever indexes `units[0]` — order-independent
 in its fixtures.
 
 The **scan** side is the opposite and self-consistent: `report::render` takes
-`&mut ScanReport` (`src/report.rs:129`) and sorts `report.groups` **in place**
-(`src/report.rs:130-134`), which `run_scan` relies on by passing `&mut report`
-(`:1715``). The asymmetry between the two `render` signatures — `&self` + local
+`&mut ScanReport` (`src/report.rs:139`) and sorts `report.groups` **in place**
+(`src/report.rs:140-144`), which `run_scan` relies on by passing `&mut report`
+(`:1731`). The asymmetry between the two `render` signatures — `&self` + local
 copy for cleanup, `&mut self` + in-place sort for scan — is the root of the
 finding. The M020 change widened it: the cleanup surface now has **two** shapes
 and each carries its own copy of the ordering logic, so the divergence is
@@ -1234,58 +1225,58 @@ reproduced twice on the human side and still once on the JSON side.
 
 **Is the exit code consistent? Mostly.** 1 = "ran, partially failed",
 2 = "could not run". Two known outliers: `config edit` is the deliberate one,
-collapsing an arbitrary editor status into 1 (`:292``, pinned by
+collapsing an arbitrary editor status into 1 (`:292`, pinned by
 `tests/cli_contract.rs:1106`); and `update` cannot express partial failure at
 all. M012A added a third, also deliberate: `clean --full` on an incomplete scan is 2
-(`:975-989``).
+(`:986-1000`).
 
 **Can a command return 0 while having printed to stderr? Yes, routinely.**
 
 | stderr message | Line | Exit effect |
 |---|---:|---|
-| `N filesystem diagnostics; rerun with a bounded root if needed` | `:1772-1778`` | **none** — a scan full of `PlatformRoot` errors still exits 0 |
-| the diagnostic detail behind that count (grouped Cargo causes, example paths, non-Cargo lines) | `:1780-1857`` — **`--verbose` only** since M020 | none |
-| `scan stats: …` | `:1862-1869` | none (opt-in) |
+| `N filesystem diagnostics; rerun with a bounded root if needed` | `:1788-1794` | **none** — a scan full of `PlatformRoot` errors still exits 0 |
+| the diagnostic detail behind that count (grouped Cargo causes, example paths, non-Cargo lines) | `:1796-1873` — **`--verbose` only** since M020 | none |
+| `scan stats: …` | `:1878-1885` | none (opt-in) |
 | `cleanup stats: …` | `:513-526` | none (opt-in) |
-| `discovery state was not saved: {error}` - **bounded scan** | `:1916-1921`` | **none** |
-| `{warning}; using seed/configured Routine roots` (from policy) | `src/policy.rs:681`, `src/main.rs:1070` | none |
-| `replaced unusable discovery state after successful Full reconciliation` | `:1701-1703` | none (a *success* notice) |
-| `discovery state was not reconciled: {reason}` | `:1865-1870` | **none** (fixed; see §7) |
-| `discovery state was not saved: {error}` - **Full** | `:1837-1840` | **none** (fixed; see §7) |
-| `{message}; Full state reconciliation was skipped` | `:1878-1882` | **none** |
-| `editor exited with {status}; …` | `:267-270`` | **→ 1** (not the editor's code) |
-| `cannot launch editor {program}: {e}` | `:274-921`` | → 2 |
-| `interactive selection cancelled; no cleanup commands were run` | `:614-617` | none (`Ok(0)`) |
-| `discovery state was not saved; cleaning the in-memory learned roots only` | `:1049` | none (Full cleanup proceeds from the loaded learned roots; the failed save only prevents persisting the removal of absent roots) |
+| `discovery state was not saved: {error}` - **bounded scan** | `:1932-1937` | **none** |
+| `{warning}; using seed/configured Routine roots` (from policy) | `src/policy.rs:682`, `src/main.rs:1085` | none |
+| `replaced unusable discovery state after successful Full reconciliation` | `:1717-1719` | none (a *success* notice) |
+| `discovery state was not reconciled: {reason}` | `:1881-1886` | **none** (fixed; see §7) |
+| `discovery state was not saved: {error}` - **Full** | `:1853-1856` | **none** (fixed; see §7) |
+| `{message}; Full state reconciliation was skipped` | `:1894-1898` | **none** |
+| `editor exited with {status}; …` | `:267-270` | **→ 1** (not the editor's code) |
+| `cannot launch editor {program}: {e}` | `:274-932` | → 2 |
+| `interactive selection cancelled; no cleanup commands were run` | `:618-621` | none (`Ok(0)`) |
+| `discovery state was not saved; cleaning the in-memory learned roots only` | `:1061` | none (Full cleanup proceeds from the loaded learned roots; the failed save only prevents persisting the removal of absent roots) |
 
-Failed-save warnings in the Full reconciliation branch (`:1837-1840`) and the
-bounded-scan branch (`:1918-1920`) do not change the exit code. Their load-failure
+Failed-save warnings in the Full reconciliation branch (`:1853-1856`) and the
+bounded-scan branch (`:1934-1936`) do not change the exit code. Their load-failure
 notices differ: Full reconciliation queues `{message}; Full state reconciliation
-was skipped` (`:1878-1882`), while bounded scan queues `{message}; bounded scan
-could not update learned roots` (`:1922-1926`). Full cleanup is separate; if
+was skipped` (`:1894-1898`), while bounded scan queues `{message}; bounded scan
+could not update learned roots` (`:1938-1942`). Full cleanup is separate; if
 persisting removal of absent learned roots fails, it warns and continues from the
-loaded learned roots (`:1046-1049`).
+loaded learned roots (`:1058-1061`).
 
 **Can `run_scan` be reached twice in one process?** No. The `Invocation` arms are
 mutually exclusive, and the Cleanup arm is the only caller of `run_scan` from
 inside `run`, calling it once (`:73`). So the "re-scoped totals" comment at
-`:1757-1759`` describes the phase sequence *within* one call, not a second call.
+`:1773-1775` describes the phase sequence *within* one call, not a second call.
 There is no double-initialised renderer, no global state, no `static mut` in the
-file — the renderer is a plain local (`:4`` for cleanup, `:1390`` for scan) whose
-`finish_and_clear()` runs once (`:1984``, `:520``) before the report, failure path
+file — the renderer is a plain local (`:4` for cleanup, `:1406` for scan) whose
+`finish_and_clear()` runs once (`:2000`, `:520`) before the report, failure path
 included.
 
 **Is `checked_sub` the only overflow guard? Yes, in this file.** `scan_start`
-(`:1525-1537``) is used unguarded at `:1657`` and guarded at `:1672-1679`` (§4).
+(`:1541-1553`) is used unguarded at `:1673` and guarded at `:1688-1695` (§4).
 
 **Config directory read-only.** Only *creation* fails. `load_or_create`
-(`:1502``, `:335``) calls `create_initial` (`:471``), which does
+(`:1518`, `:335`) calls `create_initial` (`:471`), which does
 `fs::create_dir_all(parent)?` (`src/config.rs:373-377`) → `AppError::Io` via
 `#[from]` (`src/error.rs:9`) → exit 2. If the file exists and is readable, `load`
 performs no writes and everything works. Scope: `scan`, bare invocation,
 `clean …`, `config show` and `config edit` all exit 2; `config path` works
-(resolves without touching the FS, `:240-246``) and `update` works (never loads
-config, `:102``). `--config /other/path.toml` is the documented escape hatch
+(resolves without touching the FS, `:240-246`) and `update` works (never loads
+config, `:102`). `--config /other/path.toml` is the documented escape hatch
 (`src/cli.rs:39-40`).
 
 **Can `process::exit` truncate buffered stdout? No.** `main` calls
@@ -1308,8 +1299,8 @@ those helpers rather than `print!`.
 
 **Can the maintenance scope ever get *narrower* because of ADR 009? No.** The
 working directory's roots are added to the admitted routine roots
-(`:1188-1197``), never substituted for them, and they join only when the Routine
-scope does not already reach the operator's directory (`:1159-1166``). A wider
+(`:1203-1212`), never substituted for them, and they join only when the Routine
+scope does not already reach the operator's directory (`:1174-1181`). A wider
 universe can only reclassify `shared` bytes to `private`; the reverse — the
 only direction that could turn an unproven shared output into something the
 engine would delete — is unreachable by construction. The mutation that made
@@ -1321,34 +1312,34 @@ bounded-sweep test.
 It resolves roots, merges policy, chooses a mode, calls the engine, and renders.
 Every destructive decision — ownership proof, authorization, recency, and the
 `cargo clean` invocation itself — happens inside `cleanup.rs` behind
-`clean_with_roots_policy_selector_guarded` (`:857``). The most consequential
+`clean_with_roots_policy_selector_guarded` (`:868`). The most consequential
 thing `main.rs` does is *choose what to pass*: a wrong root, a wrong mode, or a
 wrong `selected_roots` label is a correctness defect here and a safety defect
 only if `cleanup.rs` trusts it, which it does not (it re-proves every candidate).
-That separation is the reason this file can be 2678 lines of thinly tested
+That separation is the reason this file can be 2754 lines of thinly tested
 composition.
 
 ## 10. Testing
 
-**`src/main.rs` has thirteen inline tests.** Verified:
-`grep -cE '#\[cfg(test)\]|#\[test\]' src/main.rs` → `14`, which is the thirteen
+**`src/main.rs` has fourteen inline tests.** Verified:
+`grep -cE '#\[cfg(test)\]|#\[test\]' src/main.rs` → `15`, which is the fourteen
 `#[test]` functions plus the one `#[cfg(test)]` module attribute. The
-`#[cfg(test)] mod tests` block opens at `:2151`; the thirteen cases pin the
+`#[cfg(test)] mod tests` block opens at `:2176-2177`; the fourteen cases pin the
 orchestrator's own decisions — the interactive surface's three endings, the
 report verdict (`Nothing to clean.`), and, since M018, the coverage gate: a
 completed platform walk needs no verification pass, a Full cleanup that proved
 nothing blocks instead of exiting zero, an unproven root is admitted as a
 *root* and excluded only as a *candidate*, a gate that proved nothing blocks
 even though the roots are admitted, and an unproven learned root makes the
-exit code non-zero. The `use` statements at `main.rs:1675-1676` are
+exit code non-zero. The `use` statements at `main.rs:1691-1692` are
 ordinary function-scoped production imports inside `run_scan` — a common
 source of the opposite impression. The same grep on the two output
-modules: `src/main.rs` **13**, `src/output.rs` **28** (2 in `path_tests`,
+modules: `src/main.rs` **14**, `src/output.rs` **28** (2 in `path_tests`,
 5 in `writer_tests` (`src/output.rs:373-412`), 19 inside `pub mod log`
 (`src/output.rs:630-1108`), and 4 in `update_tests`
-(`src/output.rs:1151-1272`)), and `src/report.rs` **12** — the `#[test]`
-function counts are 13, 28 and 12 respectively, and the report module's inline
-suite runs `src/report.rs:172-406`.
+(`src/output.rs:1151-1272`)), and `src/report.rs` **13** — the `#[test]`
+function counts are 14, 28 and 13 respectively, and the report module's inline
+suite runs `src/report.rs:181-454`.
 See [10-reporting §10](10-reporting.md) for the log tests and what they leave
 uncovered.
 
@@ -1359,7 +1350,7 @@ documents the binary hand-builds for the benign `update` outcomes
 (`src/main.rs:145-167`). Those are the same shape as the envelope
 they imitate, written in the one file whose inline tests do not reach them.
 
-### `tests/cli_contract.rs` — 5420 lines, 87 tests
+### `tests/cli_contract.rs` — 5589 lines, 89 tests
 
 Drives `env!("CARGO_BIN_EXE_cargo-cleanme")` as a subprocess and asserts on
 status, stdout and stderr. The pre-M012A tests survived; M012A, M012B, M014 and
@@ -1368,60 +1359,60 @@ changed. Verified line numbers:
 
 | Test | Line | What it pins about `main.rs` |
 |---|---:|---|
-| `the_staged_binary_is_the_external_subcommand_cargo_will_run` | 75 | `cargo cleanme --version` (external) byte-identical to direct — i.e. the argv normalization in `parse_normalized` (`:16`) is correct; plus a premise guard that the staged binary is the one Cargo resolves |
-| `cargo_external_subcommand_help_matches_direct_help` | 115 | `--help` exits 0, identical both forms |
-| `cargo_external_config_edit_help_matches_direct` | 149 | `config edit --help` exits 0, identical both forms |
-| `json_scan_is_one_versioned_document_and_stats_stay_on_stderr` | 468 | `schema_version == 1`, `operation == "scan"`, `scope == "explicit"`; **`plain.stdout == with_stats.stdout`** — `--stats` cannot perturb stdout; stderr contains `scan stats:`; **exactly one `\n`** |
-| `json_scope_label_follows_the_resolved_scope_not_the_cli_flags` | 510 | a **configured** `scan.root` under `scan --known` reports `"explicit"` — the regression for the flag-derived label (§8) |
-| `scan_scope_conflicts_are_rejected_before_any_traversal` | 960 | parser-level rejection, asserted on clap's conflict error rather than "the command failed" |
-| `json_cleanup_emits_the_requested_mode_and_machine_summary` | 992 | `schema_version == 1`, `operation == "clean"`, `mode == "simulate"` (`--dryrun` → `CleanMode::Simulate`), `summary.simulated == 0`, one `\n` |
-| `json_scope_block_is_emitted_with_nonzero_exit_status` | 1031 | **`status.code() == Some(1)`** with `result.scope_blocked == true` — pins the `:665-669`` exit rule |
-| `json_unattended_yes_executes_through_cargo_and_emits_typed_result` | 782 (`#[cfg(unix)]`) | six invocations against a `/bin/sh` cargo stub: `summary.cleaned == 1`, `units[0].reason_code == "cleaned"`, `selector_kind/value == "profile"/"dev"`; `before_bytes` and `selector_estimate_bytes` both `null` under a selector while `output_union_before_bytes >= 4096`; `units[0].outcome == "simulated"` under `--dryrun`; `reason_code == "selector_unsupported"` + `policy_disposition == "selector_estimate_unavailable"`; `selector_kind == "package"` with `fixture@0.1.0` |
-| `config_edit_uses_fake_editor_process_and_keeps_invalid_edits` | 1473 | **`status.code() == Some(1)`** — the editor status is reported in prose and collapsed to 1 (`:296``); an invalid edit exits non-zero with `is invalid` in stderr and leaves the bad content in place |
-| `working_directory_anchor_selects_without_narrowing_the_ownership_universe` | 1845 | the M014/ADR 006 anchor: selection narrows, the ownership universe does not |
-| `interactive_without_a_terminal_is_a_usage_error_that_names_the_reason` | 1901 | the terminal precondition is checked before the listing (`:644-653``) |
-| `interactive_refuses_the_machine_output_formats` | 1938 | `--format json`/`--format log` are refused for `-i` (`:596-602``) |
-| `interactive_dry_run_still_requires_a_terminal` | 1990 | the refusal is a property of the *session*, not of the mode |
-| `bare_invocation_executes_routine_cleanup_and_is_not_a_scan` | 2008 | **the M012A default.** `operation == "clean"`, `units` is an array where a scan would have `groups`, `mode == "execute"`, `scope == "explicit"`, and — the discriminating assertion — `clean_calls() == 1` with the artifact gone |
-| `bare_dry_run_simulates_with_zero_cargo_clean_processes` | 2045 | `mode == "simulate"`, `simulated == 1 && cleaned == 0`, **`clean_calls() == 0`**, artifact still present, and Cargo *was* used for resolution — so this is a simulation, not a skip |
-| `bare_cleanup_with_no_known_roots_is_a_successful_no_op` | 2269 | exit 0, `scope == "routine"`, `mode == "execute"`, `units == []` — the `:647-675`` short circuit through the binary |
-| `bare_cleanup_with_unresolved_ownership_blocks_and_runs_no_cargo_clean` | 2309 | blocked bare invocation, exit 1, no `cargo clean` |
-| `blocked_human_cleanup_report_names_manifests_and_json_stays_one_object` | 2349 | the blocked-scope human surface and the one-document JSON surface coexist |
-| `advanced_cleanup_defaults_to_execute_and_cargo_preview_is_explicit` | 2526 | `clean ROOT` with no mode flag executes; `--cargo-preview` gives `mode == "preview"` |
-| `hidden_compatibility_aliases_map_exactly_to_the_canonical_modes` | 2584 | `--dryrun`/`--yes` map onto `Simulate`/default `Execute` |
-| `every_accepted_simulation_spelling_reaches_simulate_and_spawns_no_cargo_clean` | 2637 | six accepted `--dry-run` spellings, none of which spawns `cargo clean` |
-| `known_scan_resolves_routine_without_a_configured_root_and_explicit_with_one` | 2831 | `scan --known` is `routine` with no configured root, `explicit` with one |
-| `json_scan_within_an_empty_root_is_a_successful_zero_result_report` | 2987 | the bounded-zero-result scan document |
-| `log_mode_routine_execute_is_one_bounded_line_and_a_silent_stderr` … `log_is_an_explicit_value_and_invalid_formats_still_fail_closed` | 2632-3081 | the M012B log cases, via a shared `assert_bounded_log_line` (`tests/cli_contract.rs:3012`): one line, bounded, silent stderr; `simulate` vs `preview` distinguishable; blocked carries a typed reason and exit 1; failed cleanup is `status=failed`; zero-result maintenance is `status=ok`; scan reports the resolved scope; `--stats` stays opt-in on stderr and leaves the one line alone; the human diagnostic fan-out is suppressed; a fatal error is **one bounded stderr line and empty stdout**, exit 2, carrying a typed code and *not* the config path or parse error; JSON and human are unchanged by log mode's existence; an unknown format still fails closed |
-| `scan_emits_exactly_one_json_document` | 3577 | the one-document-per-invocation invariant, and — at source-text level only — that the `EmitReport` guard still exists (§4) |
+| `the_staged_binary_is_the_external_subcommand_cargo_will_run` | 89 | `cargo cleanme --version` (external) byte-identical to direct — i.e. the argv normalization in `parse_normalized` (`:17`) is correct; plus a premise guard that the staged binary is the one Cargo resolves |
+| `cargo_external_subcommand_help_matches_direct_help` | 129 | `--help` exits 0, identical both forms |
+| `cargo_external_config_edit_help_matches_direct` | 163 | `config edit --help` exits 0, identical both forms |
+| `json_scan_is_one_versioned_document_and_stats_stay_on_stderr` | 482 | `schema_version == 1`, `operation == "scan"`, `scope == "explicit"`; **`plain.stdout == with_stats.stdout`** — `--stats` cannot perturb stdout; stderr contains `scan stats:`; **exactly one `\n`** |
+| `json_scope_label_follows_the_resolved_scope_not_the_cli_flags` | 524 | a **configured** `scan.root` is not consulted by a bare `scan`, which parses as `ScanIntent::Full`; a CLI root reports `"explicit"` — the regression for the flag-derived label (§8) |
+| `removed_scan_selectors_are_rejected_before_any_traversal` | 975 | `scan --all` / `--full` / `--known` are clap-level rejections, asserted on the parse error rather than "the command failed" |
+| `json_cleanup_emits_the_requested_mode_and_machine_summary` | 1008 | `schema_version == 1`, `operation == "clean"`, `mode == "simulate"` (`--dryrun` → `CleanMode::Simulate`), `summary.simulated == 0`, one `\n` |
+| `json_scope_block_is_emitted_with_nonzero_exit_status` | 1047 | **`status.code() == Some(1)`** with `result.scope_blocked == true` — pins the `:665` exit rule |
+| `json_unattended_yes_executes_through_cargo_and_emits_typed_result` | 1094 (`#[cfg(unix)]`) | six invocations against a `/bin/sh` cargo stub: `summary.cleaned == 1`, `units[0].reason_code == "cleaned"`, `selector_kind/value == "profile"/"dev"`; `before_bytes` and `selector_estimate_bytes` both `null` under a selector while `output_union_before_bytes >= 4096`; `units[0].outcome == "simulated"` under `--dryrun`; `reason_code == "selector_unsupported"` + `policy_disposition == "selector_estimate_unavailable"`; `selector_kind == "package"` with `fixture@0.1.0` |
+| `config_edit_uses_fake_editor_process_and_keeps_invalid_edits` | 1489 | **`status.code() == Some(1)`** — the editor status is reported in prose and collapsed to 1 (`:302-304`); an invalid edit exits non-zero with `is invalid` in stderr and leaves the bad content in place |
+| `working_directory_anchor_selects_without_narrowing_the_ownership_universe` | 1861 | the M014/ADR 006 anchor: selection narrows, the ownership universe does not |
+| `interactive_without_a_terminal_is_a_usage_error_that_names_the_reason` | 1917 | the terminal precondition is checked before the listing (`:424-433`) |
+| `interactive_refuses_the_machine_output_formats` | 1954 | `--format json`/`--format log` are refused for `-i` (`:412-417`) |
+| `interactive_dry_run_still_requires_a_terminal` | 2006 | the refusal is a property of the *session*, not of the mode |
+| `bare_invocation_executes_routine_cleanup_and_is_not_a_scan` | 2024 | **the M012A default.** `operation == "clean"`, `units` is an array where a scan would have `groups`, `mode == "execute"`, `scope == "explicit"`, and — the discriminating assertion — `clean_calls() == 1` with the artifact gone |
+| `bare_dry_run_simulates_with_zero_cargo_clean_processes` | 2061 | `mode == "simulate"`, `simulated == 1 && cleaned == 0`, **`clean_calls() == 0`**, artifact still present, and Cargo *was* used for resolution — so this is a simulation, not a skip |
+| `bare_cleanup_with_no_known_roots_is_a_successful_no_op` | 2287 | exit 0, `scope == "routine"`, `mode == "execute"`, `units == []` — the `:667-694` short circuit through the binary |
+| `bare_cleanup_with_unresolved_ownership_blocks_and_runs_no_cargo_clean` | 2327 | blocked bare invocation, exit 1, no `cargo clean` |
+| `blocked_human_cleanup_report_names_manifests_and_json_stays_one_object` | 2367 | the blocked-scope human surface and the one-document JSON surface coexist |
+| `advanced_cleanup_defaults_to_execute_and_cargo_preview_is_explicit` | 2552 | `clean ROOT` with no mode flag executes; `--cargo-preview` gives `mode == "preview"` |
+| `hidden_compatibility_aliases_map_exactly_to_the_canonical_modes` | 2610 | `--dryrun`/`--yes` map onto `Simulate`/default `Execute` |
+| `every_accepted_simulation_spelling_reaches_simulate_and_spawns_no_cargo_clean` | 2663 | six accepted `--dry-run` spellings, none of which spawns `cargo clean` |
+| `a_relative_root_names_the_same_directory_in_the_scan_and_the_cleanup_path` | 2861 | the two spellings of one relative root agree across the scan and cleanup paths |
+| `json_scan_within_an_empty_root_is_a_successful_zero_result_report` | 2946 | the bounded-zero-result scan document |
+| `log_mode_routine_execute_is_one_bounded_line_and_a_silent_stderr` … `log_is_an_explicit_value_and_invalid_formats_still_fail_closed` | 3052-3465 | the M012B log cases, via a shared `assert_bounded_log_line` (`tests/cli_contract.rs:3012`): one line, bounded, silent stderr; `simulate` vs `preview` distinguishable; blocked carries a typed reason and exit 1; failed cleanup is `status=failed`; zero-result maintenance is `status=ok`; scan reports the resolved scope; `--stats` stays opt-in on stderr and leaves the one line alone; the human diagnostic fan-out is suppressed; a fatal error is **one bounded stderr line and empty stdout**, exit 2, carrying a typed code and *not* the config path or parse error; JSON and human are unchanged by log mode's existence; an unknown format still fails closed |
+| `scan_emits_exactly_one_json_document` | 3508 | the one-document-per-invocation invariant, and — at source-text level only — that the `EmitReport` guard still exists (§4) |
 | `the_json_update_branch_prints_only_the_tested_seam` | 3729 | reads `src/main.rs` as text and asserts `run_update` has exactly one `write_stdout(` and that it calls `update_json_stream` (§8) |
-| `stale_learned_root_is_omitted_and_bare_routine_execute_cleans_the_sibling` | 4089 | C028 premise-negative regression, direct and staged-plugin: exit 0, `scope == "routine"`, `cleaned == 1`, one Cargo clean, stale path absent from `selected_roots` |
-| `stale_learned_root_simulate_agrees_with_execute_and_spawns_no_cargo_clean` | 4145 | C028 Simulate/Execute parity: `simulated == 1`, zero clean spawns, artifact kept |
-| `missing_explicit_roots_stay_fatal_with_zero_cargo_clean_spawns` | 4218 | C028 negative control: missing configured `scan.root` and missing `clean ROOT` both exit 2 with zero spawns |
-| `all_automatic_roots_missing_is_a_successful_empty_no_op` | 4258 | C028: all-missing automatic scope exits 0 with `units == []` and zero spawns of any kind |
-| `automatic_file_root_is_omitted_and_symlink_root_blocks_without_traversal` | 4285 | C028 decision table at the CLI: file omitted (sibling cleaned), symlink-to-dir and broken link block with exit 1 and zero metadata calls |
-| `out_of_anchor_poison_does_not_block_bare_routine_cleanup` | 4361 | **ADR 007.** A poisoned learned root *outside* the anchor does not block: exit 0, `cleaned == 1`, `scope_blocked == false`, one Cargo clean, and the poison is counted in the machine summary |
-| `unreadable_automatic_root_blocks_instead_of_omitting` | 4400 | C028: `0o000` automatic root blocks with exit 1; premise-checked skip when the process can still read (e.g. root) |
-| `incomplete_discovery_reports_actual_resolution_counts_and_spawns_no_clean` | 4433 | **ADR 007, in-boundary.** An unreadable in-boundary root blocks with exit 1 and *real* resolution counts (`discovered_manifests == 1`, `resolved_workspaces == 1`, `units_considered == 1`) — the block is not allowed to report zero |
-| `stale_and_blocked_automatic_roots_keep_the_bounded_log_contract` | 4469 | C028 machine contract: one bounded ASCII log line, no paths, exit 0 on omission and `status=blocked` with exit 1 on the symlink block |
-| `json_format_config_is_rejected_not_emitted_as_non_json` | 4504 | `--format json config path/show` exits 2, names the unsupported combination, and puts **no** JSON on stdout (§8) |
+| `stale_learned_root_is_omitted_and_bare_routine_execute_cleans_the_sibling` | 4018 | C028 premise-negative regression, direct and staged-plugin: exit 0, `scope == "routine"`, `cleaned == 1`, one Cargo clean, stale path absent from `selected_roots` |
+| `stale_learned_root_simulate_agrees_with_execute_and_spawns_no_cargo_clean` | 4074 | C028 Simulate/Execute parity: `simulated == 1`, zero clean spawns, artifact kept |
+| `missing_explicit_roots_stay_fatal_with_zero_cargo_clean_spawns` | 4147 | C028 negative control: missing configured `scan.root` and missing `clean ROOT` both exit 2 with zero spawns |
+| `all_automatic_roots_missing_is_a_successful_empty_no_op` | 4187 | C028: all-missing automatic scope exits 0 with `units == []` and zero spawns of any kind |
+| `automatic_file_root_is_omitted_and_symlink_root_blocks_without_traversal` | 4214 | C028 decision table at the CLI: file omitted (sibling cleaned), symlink-to-dir and broken link block with exit 1 and zero metadata calls |
+| `out_of_anchor_poison_does_not_block_bare_routine_cleanup` | 4290 | **ADR 007.** A poisoned learned root *outside* the anchor does not block: exit 0, `cleaned == 1`, `scope_blocked == false`, one Cargo clean, and the poison is counted in the machine summary |
+| `unreadable_automatic_root_blocks_instead_of_omitting` | 4329 | C028: `0o000` automatic root blocks with exit 1; premise-checked skip when the process can still read (e.g. root) |
+| `incomplete_discovery_reports_actual_resolution_counts_and_spawns_no_clean` | 4362 | **ADR 007, in-boundary.** An unreadable in-boundary root blocks with exit 1 and *real* resolution counts (`discovered_manifests == 1`, `resolved_workspaces == 1`, `units_considered == 1`) — the block is not allowed to report zero |
+| `stale_and_blocked_automatic_roots_keep_the_bounded_log_contract` | 4398 | C028 machine contract: one bounded ASCII log line, no paths, exit 0 on omission and `status=blocked` with exit 1 on the symlink block |
+| `json_format_config_is_rejected_not_emitted_as_non_json` | 4433 | `--format json config path/show` exits 2, names the unsupported combination, and puts **no** JSON on stdout (§8) |
 
 ### `tests/end_to_end.rs` — 840 lines, 4 tests
 
-`end_to_end_reports_only_inactive_artifact_projects` (`tests/end_to_end.rs:114``) does *not* invoke
+`end_to_end_reports_only_inactive_artifact_projects` (`tests/end_to_end.rs:114`) does *not* invoke
 the binary; it drives the library directly with a fake `CargoRunner` through
 `policy::resolve` → `discovery` → `resolve_workspaces` → `build_groups` →
 `analyze_groups` → `report::render`, reproducing `run_scan`'s sequence by hand.
 `a_literal_ignored_ancestor_yields_one_workspace_while_an_explicit_root_yields_two`
-(`:276-283``) drives the same helper over two scopes and asserts the
+(`:285`) drives the same helper over two scopes and asserts the
 ignore/unignore literal-path behaviour end to end.
 
 **The previous revision's claim that "every end-to-end case here is scan-side" is
 no longer true.** Two cleanup-side cases landed with the destructive-safety
 work: `a_neighbouring_projects_sources_inside_a_covering_output_root_are_never_cleaned`
-(`:975-989``) — the 0.2.0 defect, reproduced against a covering output root — and
+(`:590`) — the 0.2.0 defect, reproduced against a covering output root — and
 `an_unrelated_sibling_workspace_stays_eligible_alongside_a_dangerous_one`
-(`:1045``), which asserts the safe sibling is still cleaned next to it. These
+(`:772`), which asserts the safe sibling is still cleaned next to it. These
 drive `cleanup::clean_with_roots_policy_selector` directly, not through
 `main.rs`.
 
@@ -1429,8 +1420,8 @@ drive `cleanup::clean_with_roots_policy_selector` directly, not through
 
 (Cargo compiles only top-level `tests/*.rs`; each suite pulls it in with
 `mod common;`.) Five fixture helpers: `set_path_modified` (`tests/common/mod.rs:24`), `backdate_file`
-(`tests/common/mod.rs:98``), `inactive_project` (`tests/common/mod.rs:111``), `write_fake_cargo` (`tests/common/mod.rs:173``), and `cargo_calls`
-(`tests/common/mod.rs:280``). It asserts nothing about the binary.
+(`tests/common/mod.rs:98`), `inactive_project` (`tests/common/mod.rs:111`), `write_fake_cargo` (`tests/common/mod.rs:173`), and `cargo_calls`
+(`tests/common/mod.rs:280`). It asserts nothing about the binary.
 
 ### What is well pinned, and what is not
 
@@ -1467,12 +1458,12 @@ how the `scope`-label bug survived a suite that *did* assert `scope` (§8).
 
 | Orchestration decision | Coverage |
 |---|---|
-| one JSON document on stdout for `clean --full` | **not directly tested for cleanup** — Full cleanup dispatches to `run_cleanup` and resolves persisted learned roots (`src/main.rs:110-115`, `main.rs:1032`); it does not call `run_scan` or use `EmitReport::No`. `tests/cli_contract.rs:3116` asserts one document for a scan and the *existence* of the `enum EmitReport` guard (`tests/cli_contract.rs:3145-3148`), not Full-cleanup output |
-| `clean --full` fail-closed on an incomplete scan (`:809-811`) | **live-evidenced in both directions; the bounded automated case is still open** — `policy::full_cleanup_roots` (`src/policy.rs:569-593`) refuses a non-zero reconciliation code (`src/policy.rs:569-574`) or a missing generation (`src/policy.rs:1306-1312`), pinned by `full_cleanup_consumes_only_a_fresh_in_memory_generation` (`src/policy.rs:1334`). **Two live runs exist.** The 2026-10-21 run (the 0.2.10 binary, a non-root Linux host) exercised the **refusal**: exit `2`, empty stdout, and 128 permission-denied traversal errors under `/` (ADR 008's acceptance record). The 2026-12-08 run (the 0.2.15 binary, a non-root macOS host) exercised the **success**: exit `0`, `scope_blocked` false, 1,632 manifests discovered, 641 workspaces resolved, 311 diagnostics, five units considered, four cleaned (120,657,907,712 bytes observed, 112.37 GiB) and one skipped `skipped_safety`, with 309 unresolved participants reported and **none** of them permission-denied. The two differ because the first was made before M018 implemented ADR 008 §5, which moved the Full cleanup's proof boundary from the platform root to the learned root. The refusal path is still uncovered by a case whose code comes from a real traversal rather than a literal; that is ADR 008 evidence item 2, carried by M018 |
-| Exit code when a **Full** publish fails | **not directly tested; follows from the code path**: a failed save queues only a warning (`:1862-1865`); `ScanOutcome` contains only the code (`:1650-1652`) and the exit decision uses Full traversal completeness (`:2130-2133`) |
+| one JSON document on stdout for `clean --full` | **not directly tested for cleanup** — Full cleanup dispatches to `run_cleanup` and resolves persisted learned roots (`src/main.rs:110-115`, `main.rs:1043`); it does not call `run_scan` or use `EmitReport::No`. `tests/cli_contract.rs:3116` asserts one document for a scan and the *existence* of the `enum EmitReport` guard (`tests/cli_contract.rs:3145-3148`), not Full-cleanup output |
+| `clean --full` fail-closed on an incomplete scan (`src/main.rs:1105-1110`) | **live-evidenced in both directions; the bounded automated case is still open** — `policy::full_cleanup_roots` (`src/policy.rs:569-618`) refuses a missing generation with exit 2 (`src/policy.rs:574-580`) and on a non-zero reconciliation code without coverage marks each root unproven (`src/policy.rs:586-611`), which `cleanup_exit_code` turns into exit 1 (`src/main.rs:977-994`), pinned by `full_cleanup_consumes_only_a_fresh_in_memory_generation` (`src/policy.rs:1307-1339`). **Two live runs exist.** The 2026-10-21 run (the 0.2.10 binary, a non-root Linux host) exercised the **refusal**: exit `2`, empty stdout, and 128 permission-denied traversal errors under `/` (ADR 008's acceptance record). The 2026-12-08 run (the 0.2.15 binary, a non-root macOS host) exercised the **success**: exit `0`, `scope_blocked` false, 1,632 manifests discovered, 641 workspaces resolved, 311 diagnostics, five units considered, four cleaned (120,657,907,712 bytes observed, 112.37 GiB) and one skipped `skipped_safety`, with 309 unresolved participants reported and **none** of them permission-denied. The two differ because the first was made before M018 implemented ADR 008 §5, which moved the Full cleanup's proof boundary from the platform root to the learned root. The refusal path is still uncovered by a case whose code comes from a real traversal rather than a literal; that is ADR 008 evidence item 2, carried by M018 |
+| Exit code when a **Full** publish fails | **not directly tested; follows from the code path**: a failed save queues only a warning (`src/main.rs:1946-1951`); `ScanOutcome` contains only the code (`src/main.rs:1680-1682`) and the exit decision uses Full traversal completeness (`src/main.rs:1991`, `:2170-2173`) |
 | bounded-scan-vs-Full failed-save divergence | **none**: both queue the same warning and leave the exit code alone; no paired test asserts this |
-| `--stats` **content** | partial — the cleanup line's four counter strings (`:515-518``) are never asserted |
-| `collapse_roots` | **indirect** — private to this file, so the nest-collapse property is asserted through admitted-root CLI envelopes (`tests/cli_contract.rs:4016-4425`) and the admission-before-collapse ordering through `cleanup_candidates_preserve_symlinked_seed_identity_for_admission` (`src/policy.rs:1347`) |
+| `--stats` **content** | partial — the cleanup line's four counter strings (`src/main.rs:724-727`) are never asserted |
+| `collapse_roots` | **indirect** — private to this file, so the nest-collapse property is asserted through admitted-root CLI envelopes (`tests/cli_contract.rs:4016-4425`) and the admission-before-collapse ordering through `cleanup_candidates_preserve_symlinked_seed_identity_for_admission` (`src/policy.rs:1348`) |
 | Root-source precedence | only via clap's conflict declarations (`src/cli.rs:125-128`) and the `invocation()` unit tests — the parse-level guarantee plus a pure mapping, but not the runtime `resolve_cleanup_roots` selection |
 | `state generation last_full_at=` on stdout | **none** — no test runs cleanup with a `Some` generation in verbose human format |
 | Human vs JSON cleanup **ordering** | **none** — never co-executed; every assertion indexes `units[0]` |
@@ -1499,18 +1490,18 @@ to a module are the ones with no coverage.
 ## 11. Review checklist
 
 1. **The `out_of_scope_unresolved` zeros in `main.rs` are unmeasured in two of
-   four sites.** `src/main.rs:746-764` and `:800-802` build a `CleanReport` after the
+   four sites.** `src/main.rs:913-920` and `:925-937` build a `CleanReport` after the
    engine returned `Err`, so the engine's own out-of-scope count was discarded
    and the field is set to 0. The human report then says nothing about
    out-of-scope poison on a path that *did* traverse. The other two sites
-   (`:543`, `:450-452`) are correct — no traversal happened. The JSON envelope has
+   (`src/main.rs:656-664`, `src/main.rs:675-694`) are correct — no traversal happened. The JSON envelope has
    no such field either way (`src/output.rs:49-68`), which is the sibling
    finding tracked in [10-reporting §11](10-reporting.md) item 16 / G4; this
    item is the `main.rs`-side half of it, and the two are complementary rather
    than duplicate. Decide whether the two `run_engine_guarded` fallbacks should
    carry the engine's count, or whether "not measured" should render as "not
    measured" rather than as 0.
-2. **The uncertainty filter has no `_` arm** (`src/main.rs:1747-1759`). It
+2. **The uncertainty filter has no `_` arm** (`src/main.rs:1763-1775`). It
    matches three of the seven `DiagnosticCategory` variants
    (`src/domain.rs:68-78`) by `matches!`, so a newly-added category is
    *silently* excluded from `uncertainty` and the exclusion reads as deliberate.
@@ -1523,15 +1514,15 @@ to a module are the ones with no coverage.
    machine contract for the seam; the two hand-built documents are in the one
    file with no tests. Moving them into `output.rs` would close the gap without
    a version bump.
-4. **`config --format json` is a hard rejection** (`:240-244``) and
-   `config --format log` withholds the path and the TOML text (`:249-265``). Both
+4. **`config --format json` is a hard rejection** (`:240-244`) and
+   `config --format log` withholds the path and the TOML text (`:249-265`). Both
    are deliberate. Confirm that an operator who scripts
    `cargo cleanme --format json config path` understands the exit 2 to be a
    *usage* rejection rather than a broken tool, and consider whether
    `config path` — a pure path lookup with no content to leak — should be
    allowed in JSON mode.
-5. **`config edit` collapses the editor's status to 1** (`:296``), and the
-   editor's own code appears only in prose (`:267-270``). The 0/1/2 contract is
+5. **`config edit` collapses the editor's status to 1** (`:296`), and the
+   editor's own code appears only in prose (`:267-270`). The 0/1/2 contract is
    now uniform, which is the right call; confirm no consumer was relying on the
    old passthrough (`tests/cli_contract.rs:1106` now pins `Some(1)`).
 6. **Bare invocation deletes bytes.** `src/cli.rs:330-336` makes a no-subcommand
@@ -1544,7 +1535,7 @@ to a module are the ones with no coverage.
    and that `--all` is the full read-only machine reconciliation
    (`src/cli.rs:115-118`), and the manpage is rendered from that same text, so
    the two cannot drift apart again. The remaining drift is in the comment at
-   `src/main.rs:1360` ("Rootless `scan` is Full"), a reader-visible falsehood
+   `src/main.rs:1376` ("Rootless `scan` is Full"), a reader-visible falsehood
    about a *safety-relevant* spelling.
 7. **`process::exit` and buffered stdout.** `src/main.rs:22`/`:36` skip
    destructors; safety comes from the explicit write+flush helpers
@@ -1565,44 +1556,44 @@ to a module are the ones with no coverage.
 9. **stdout/stderr interleaving.** `src/main.rs:508-515` puts
    `state generation last_full_at=` on stdout, against the project's own rule
    (stdout = report, stderr = diagnostic). Human-only **and** `--verbose`-only
-   today (`:607-609` gates on both), and log mode cannot see the generation at
-   all; a landmine if `:668` is ever relaxed.
-10. **Serialization errors use the wrong variant.** `src/main.rs:1764` and `:1228-1234`
+   today (`:611-613` gates on both), and log mode cannot see the generation at
+   all; a landmine if `:679` is ever relaxed.
+10. **Serialization errors use the wrong variant.** `src/main.rs:1468-1473` and `:2029-2034`
     produce `configuration error: cannot serialize JSON report: …`, sending the
     user to `config.toml` when the fault is in report serialization
-    (`src/config.rs:474-476` does the same). The third site that omitted the
+    (`src/config.rs:477-478` does the same). The third site that omitted the
     prefix was removed with the old empty-roots branch (§8), so this is now the
     only inconsistency left.
-11. **Redundant root echo.** `src/main.rs:1273-1292` and `src/cleanup.rs:1226-1236`
+11. **Redundant root echo.** `src/main.rs:1289-1308` and `src/cleanup.rs:1226-1236`
     print the same root list, in two formats, as the first two lines of a human
     `clean` report (`selected_roots` is `roots.clone()`,
-    `src/cleanup.rs:2364`). **M020 moved both under `--verbose`**, so the default
+    `src/cleanup.rs:2365`). **M020 moved both under `--verbose`**, so the default
     surface no longer echoes the roots at all — the redundancy survives only on
     the verbose surface.
 12. **Human/JSON cleanup ordering divergence.** `src/cleanup.rs:794-800` sorts a
     *local* vec that `output::cleanup` (`src/output.rs:180-202`) never sees, so
     JSON `units[]` is insertion-ordered while human rows are size-descending. The
     quiet shape carries its own copy of the same sort (`src/cleanup.rs:618-639`).
-    The scan side is self-consistent (`src/report.rs:119-123` sorts in place).
+    The scan side is self-consistent (`src/report.rs:129-133` sorts in place).
     Confirm the projections are not expected to agree positionally.
 13. **`--include`/`--exclude` cannot clear a configured list.**
     `src/main.rs:353-362` falls back to config on an empty CLI vec. Deliberate
     but undocumented; clearing needs a distinct flag, not a reinterpretation of
     the empty list.
 14. **`collapse_roots` canonicalization is best-effort.**
-    `src/main.rs:1573` uses `unwrap_or(p)`, so a missing or unresolvable root
+    `src/main.rs:1589` uses `unwrap_or(p)`, so a missing or unresolvable root
     passes through unvalidated. The engine's own `collapse_roots`
-    (`src/cleanup.rs:4047`) is the fail-closed one and is what actually
+    (`src/cleanup.rs:4084`) is the fail-closed one and is what actually
     guards the boundary. Confirm the permissive version in `main.rs` is
-    understood to be a *pre*-pass, and that the `sort()` at `src/main.rs:1340` is
-    understood to be *required* by the containment filter at `:1475`.
-15. **Explicit `ROOT` skips `policy::resolve`.** `src/main.rs:1002-1023` never
-    calls it (only `Maintenance` does, `:1145`), so the exists/is-a-directory/
+    understood to be a *pre*-pass, and that the `sort()` at `src/main.rs:1356` is
+    understood to be *required* by the containment filter at `:1491`.
+15. **Explicit `ROOT` skips `policy::resolve`.** `src/main.rs:1013-1034` never
+    calls it (only `Maintenance` does, `:1160`), so the exists/is-a-directory/
     is-not-a-symlink checks at `src/policy.rs:32-41` never run for `clean ROOT` —
     a promise `src/cli.rs:724-726` makes while naming a different layer. The
-    engine's own validation (`src/cleanup.rs:4027`) is what actually holds
+    engine's own validation (`src/cleanup.rs:4064`) is what actually holds
     the line there.
-16. **`main.rs` is almost untested.** Thirteen inline tests here; 28 in `output.rs`; 12 in
+16. **`main.rs` is almost untested.** Fourteen inline tests here; 28 in `output.rs`; 13 in
     `report.rs`. The machine contract *is* pinned by `tests/cli_contract.rs`
     (§10), so the gap is specifically the *orchestration* decisions — which arm a
     given invocation reaches, what report the `clean --full` cleanup writes, and

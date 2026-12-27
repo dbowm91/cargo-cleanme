@@ -287,6 +287,39 @@ def check(release: str, smoke: str) -> list[str]:
     return problems
 
 
+def strip_shell_comments(text: str) -> str:
+    """Blank shell comments while preserving line numbers.
+
+    Both the find-failure scan and the explicit-marker checks read code, not
+    comments: a marker that exists only in a comment cannot make a failed
+    residue check look guarded.
+    """
+    lines: list[str] = []
+    for line in text.splitlines():
+        quote: str | None = None
+        escaped = False
+        cut = len(line)
+        for index, char in enumerate(line):
+            if escaped:
+                escaped = False
+                continue
+            if char == "\\" and quote != "'":
+                escaped = True
+                continue
+            if quote is not None:
+                if char == quote:
+                    quote = None
+                continue
+            if char in ("'", '"'):
+                quote = char
+                continue
+            if char == "#" and (index == 0 or line[index - 1].isspace()):
+                cut = index
+                break
+        lines.append(line[:cut])
+    return "\n".join(lines)
+
+
 def check_rehearsal(rehearsal: str) -> list[str]:
     """The rehearsal's residue checks must fail closed when find cannot run.
 
@@ -295,14 +328,13 @@ def check_rehearsal(rehearsal: str) -> list[str]:
     failure explicitly and fail with a named message.
     """
     problems: list[str] = []
-    for line_number, line in enumerate(rehearsal.splitlines(), 1):
-        if line.lstrip().startswith("#"):
-            continue
-        if "find " in line and "|| true" in line:
+    code = strip_shell_comments(rehearsal)
+    for line_number, line in enumerate(code.splitlines(), 1):
+        if "find " in line and re.search(r"\|\|\s*true\b", line):
             problems.append(
                 f"post-release-smoke.sh line {line_number} hides a find failure with || true"
             )
-    if "if ! unexpected=$(find" not in rehearsal or "if ! staging_residue=$(find" not in rehearsal:
+    if "if ! unexpected=$(find" not in code or "if ! staging_residue=$(find" not in code:
         problems.append(
             "post-release-smoke.sh does not capture both residue find failures explicitly"
         )
@@ -310,7 +342,7 @@ def check_rehearsal(rehearsal: str) -> list[str]:
         "could not inspect $SELF_DIR for residue",
         "could not inspect $WORK/tmp for updater staging residue",
     ):
-        if marker not in rehearsal:
+        if marker not in code:
             problems.append(
                 "post-release-smoke.sh does not fail explicitly when the residue "
                 f"check cannot run ({marker})"
@@ -362,6 +394,13 @@ def self_test() -> int:
         True,
     )
     expect(
+        "a residue check that hides find failure with compact ||true is rejected",
+        check_rehearsal(
+            rehearsal + "\nprobe=$(find /tmp -name x 2>/dev/null ||true)\n"
+        ),
+        True,
+    )
+    expect(
         "a residue check without an explicit find-failure message is rejected",
         check_rehearsal(
             rehearsal.replace(
@@ -371,6 +410,22 @@ def self_test() -> int:
             )
         ),
         True,
+    )
+    expect(
+        "a residue failure message mentioned only in a comment is rejected",
+        check_rehearsal(
+            rehearsal.replace(
+                'fail "could not inspect $SELF_DIR for residue (find failed)"',
+                '# fail "could not inspect $SELF_DIR for residue (find failed)"',
+                1,
+            )
+        ),
+        True,
+    )
+    expect(
+        "a commented-out find || true line is not treated as a hiding check",
+        check_rehearsal(rehearsal + "\n# probe=$(find /tmp -name x || true)\n"),
+        False,
     )
     expect(
         "a dropped target is rejected",
