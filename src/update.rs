@@ -1277,6 +1277,15 @@ impl CandidateValidator for RetryingCandidateValidator<'_> {
     }
 }
 
+/// Format a failed-cleanup warning with human-unsafe characters escaped.
+fn staging_cleanup_warning(staging: &Path, detail: &str) -> String {
+    let message = format!(
+        "cargo-cleanme: staging directory {} could not be removed after a failed update: {detail}",
+        staging.display()
+    );
+    crate::report::escape_path_text(&message).into_owned()
+}
+
 fn execute(
     environment: &dyn UpdateEnvironment,
     plan: &UpdatePlan,
@@ -1445,10 +1454,7 @@ fn execute(
         // staging cleanup must not be swallowed silently either.
         Err(error) => {
             if let Err(detail) = cleanup {
-                crate::output::stderr_line(&format!(
-                    "cargo-cleanme: staging directory {} could not be removed after a failed update: {detail}",
-                    staging.display()
-                ));
+                crate::output::stderr_line(&staging_cleanup_warning(&staging, &detail));
             }
             return Err(error);
         }
@@ -3268,5 +3274,23 @@ mod tests {
             asset_for_target(target).is_some(),
             "{target} has no contracted asset"
         );
+    }
+
+    #[test]
+    fn staging_cleanup_warning_escapes_path_and_detail() {
+        let warning = staging_cleanup_warning(
+            Path::new("/tmp/\u{1b}stage\u{202e}"),
+            "cleanup failed\nnext line",
+        );
+        assert!(
+            warning.starts_with("cargo-cleanme: staging directory "),
+            "the warning keeps its human prefix: {warning:?}"
+        );
+        assert!(warning.contains("\\u{1b}"), "{warning:?}");
+        assert!(warning.contains("\\u{202e}"), "{warning:?}");
+        assert!(warning.contains("\\u{a}"), "{warning:?}");
+        assert!(!warning.contains('\u{1b}'), "{warning:?}");
+        assert!(!warning.contains('\u{202e}'), "{warning:?}");
+        assert_eq!(warning.lines().count(), 1, "{warning:?}");
     }
 }

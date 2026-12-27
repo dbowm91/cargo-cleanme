@@ -3158,8 +3158,7 @@ fn cleanup_dispatch_phase(
                     // the pending-output gate immediately before this first
                     // spawn too. A refusal here ran no Cargo command, so it is
                     // a skipped row rather than a failed one.
-                    if target_dir.exists()
-                        && let Err(failure) = recheck_pending_output(target_dir, recency_seconds)
+                    if let Err(failure) = recheck_shared_output(target_dir, &proof, recency_seconds)
                     {
                         push_skipped_cleanup_result(
                             report,
@@ -5232,6 +5231,30 @@ fn recheck_pending_output(target: &Path, recency_seconds: u64) -> Result<(), Pro
             CleanupReasonCode::SkippedActive,
             "pending output became active",
         ));
+    }
+    Ok(())
+}
+
+/// Recheck every output root the shared (index 0) invocation removes.
+///
+/// The shared invocation pins both `CARGO_TARGET_DIR` and
+/// `CARGO_BUILD_BUILD_DIR`, so a distinct build directory is removed with the
+/// target even when the build path is not a covering root. Re-run the
+/// pending-output gate for each existing path before the first spawn so a
+/// post-proof change to either directory refuses the whole unit.
+fn recheck_shared_output(
+    primary: &Path,
+    proof: &ExecutionProof,
+    recency_seconds: u64,
+) -> Result<(), ProofFailure> {
+    if primary.exists() {
+        recheck_pending_output(primary, recency_seconds)?;
+    }
+    if let Some(build) = proof.build.as_deref()
+        && build != primary
+        && build.exists()
+    {
+        recheck_pending_output(build, recency_seconds)?;
     }
     Ok(())
 }
@@ -14589,6 +14612,73 @@ mod tests {
         assert!(
             runner.clean_calls().is_empty(),
             "no cargo clean may start once the first spawn recheck refuses"
+        );
+        assert!(cleaned.is_empty());
+        assert_eq!(report.results.len(), 1);
+        assert_eq!(report.results[0].outcome, CleanOutcome::Skipped);
+        assert_eq!(
+            report.results[0].reason_code,
+            CleanupReasonCode::SkippedActive
+        );
+    }
+
+    /// The shared invocation removes a distinct build directory as well as
+    /// the target, so the index-0 gate must recheck both after proof.
+    #[test]
+    fn first_spawn_rechecks_a_distinct_build_directory_and_skips_when_it_became_active() {
+        let d = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(d.path()).unwrap();
+        let root = ws_root(&base, "ws");
+        let target = cargo_output(&root.join("target"), 4096);
+        let build = cargo_output(&root.join("build"), 4096);
+        backdate(&root, SystemTime::now() - Duration::from_secs(7200));
+        let unit = single_target_unit(&root, &target, 4096);
+        let mut proof = single_target_proof(&root, &target, 4096);
+        proof.build = Some(build.clone());
+        proof.frozen_env = vec![
+            (
+                std::ffi::OsString::from("CARGO_TARGET_DIR"),
+                target.as_os_str().to_owned(),
+            ),
+            (
+                std::ffi::OsString::from("CARGO_BUILD_BUILD_DIR"),
+                build.as_os_str().to_owned(),
+            ),
+        ];
+        let future = SystemTime::now() + Duration::from_secs(3600);
+        fs::File::options()
+            .write(true)
+            .open(build.join("artifact.bin"))
+            .unwrap()
+            .set_modified(future)
+            .unwrap();
+
+        let runner = FakeCleanupRunner::new(&root, &target, 1);
+        let observer = NoopObserver;
+        let premise: Option<AdmissionPremise> = None;
+        let selector: Option<CleanupSelector> = None;
+        let mut report = empty_report_over("/work");
+        let mut counters = ScanCounters::default();
+        let mut cleaned = Vec::new();
+        let outcome = cleanup_dispatch_phase(
+            &unit,
+            proof,
+            CleanMode::Execute,
+            3600,
+            &premise,
+            &[],
+            &selector,
+            &runner,
+            &observer,
+            crate::progress::ScanPhase::CleanupExecute,
+            &mut report,
+            &mut counters,
+            &mut cleaned,
+        );
+        assert!(matches!(outcome, PhaseOutcome::Skipped));
+        assert!(
+            runner.clean_calls().is_empty(),
+            "no cargo clean may start once the distinct build recheck refuses"
         );
         assert!(cleaned.is_empty());
         assert_eq!(report.results.len(), 1);

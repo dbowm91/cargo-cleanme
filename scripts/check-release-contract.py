@@ -161,6 +161,51 @@ def top_level_permissions(workflow: str) -> str:
     return match.group(1) if match else ""
 
 
+def job_level_write_jobs(workflow: str) -> list[str]:
+    """Job ids whose job-level `permissions:` block requests a write scope."""
+    writers: list[str] = []
+    for job, body in job_blocks(workflow).items():
+        lines = body.splitlines()
+        index = 1  # skip the job's own header line
+        while index < len(lines):
+            match = re.match(r"^    permissions:\s*(.*)$", lines[index])
+            if match is None:
+                index += 1
+                continue
+            inline = match.group(1).strip()
+            if inline.startswith("#"):
+                inline = ""
+            if inline:
+                if inline == "write-all" or re.search(
+                    r"(?:^|[{,\s])[A-Za-z_-]+:\s*[\"']?(?:write|write-all)[\"']?(?:\s|,|}|$)",
+                    inline,
+                ):
+                    writers.append(job)
+                    break
+                index += 1
+                continue
+            index += 1
+            while index < len(lines):
+                child = lines[index]
+                if not child.strip() or child.lstrip().startswith("#"):
+                    index += 1
+                    continue
+                child_match = re.match(
+                    r"^      ([A-Za-z_-]+):\s*[\"']?([A-Za-z-]+)[\"']?(?:\s|$)",
+                    child,
+                )
+                if child_match is None:
+                    break
+                if child_match.group(2) == "write":
+                    writers.append(job)
+                    break
+                index += 1
+            if job in writers:
+                break
+        # End of the job's lines; move to the next job.
+    return writers
+
+
 USES_LINE = re.compile(
     r'^\s*(?:-\s*)?uses:\s*"?([^"@\s]+)@([^"\s]+)"?\s*(?:#\s*(.*))?$'
 )
@@ -171,6 +216,7 @@ def check_workflow_action_pinning(
     *,
     require_version_comments: bool = True,
     allow_write: bool = False,
+    allow_job_write: bool = False,
 ) -> list[str]:
     """Every action must be SHA-pinned, under an explicit top-level token scope.
 
@@ -184,7 +230,10 @@ def check_workflow_action_pinning(
     fail `eggpack ci check`. `validate-staged-release.yml` deliberately holds
     `contents: write` (GitHub serves draft releases only to identities with
     push access), so its call passes `allow_write=True`; every other workflow is
-    read-only at the top level.
+    read-only at the top level. A read-only workflow may not grant job-level
+    write scope either; the generated release workflow is the documented
+    exception because `check_workflow_cannot_publish` constrains its staging
+    writer, so its call passes `allow_job_write=True`.
     """
     problems: list[str] = []
     top = top_level_permissions(workflow)
@@ -200,6 +249,11 @@ def check_workflow_action_pinning(
             )
         if "contents: write" in top:
             problems.append("workflow grants top-level write permissions")
+    if not allow_write and not allow_job_write:
+        for job in job_level_write_jobs(workflow):
+            problems.append(
+                f"job {job} grants job-level write permissions in a read-only workflow"
+            )
     for line_number, line in enumerate(workflow.splitlines(), 1):
         stripped = line.strip()
         if not (stripped.startswith("- uses:") or stripped.startswith("uses:")):
@@ -251,12 +305,13 @@ def check_workflow_cannot_publish(workflow: str) -> list[str]:
             "default token scope is then implicit"
         )
 
+    write_jobs = set(job_level_write_jobs(workflow))
     for job, body in job_blocks(workflow).items():
-        if "contents: write" not in body:
+        if job not in write_jobs:
             continue
         if "_stage-github-draft" not in body:
             problems.append(
-                f"job {job} requests `contents: write` but does not stage a "
+                f"job {job} requests write scope but does not stage a "
                 f"GitHub draft; write scope must never be held by a job that "
                 f"does not need it to stage the draft"
             )
@@ -377,6 +432,14 @@ def self_test() -> int:
             True,
         ),
         (
+            "a non-contents write-scope job that stages nothing is rejected",
+            draft_only.replace(
+                "  build:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n",
+                "  build:\n    runs-on: ubuntu-latest\n    permissions:\n      pull-requests: write\n",
+            ),
+            True,
+        ),
+        (
             "a release publishing action is rejected",
             draft_only + "      - uses: softprops/action-gh-release@v2\n",
             True,
@@ -416,6 +479,10 @@ def self_test() -> int:
         "    steps:\n"
         "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n"
     )
+    pin_job_write = pin_base.replace(
+        "  build:\n",
+        "  build:\n    permissions:\n      contents: write\n",
+    )
     pin_cases: list[tuple[str, str, bool]] = [
         ("a pinned read-only workflow is accepted", pin_base, False),
         (
@@ -439,6 +506,19 @@ def self_test() -> int:
         (
             "top-level write permissions is rejected",
             pin_base.replace("contents: read", "contents: write", 1),
+            True,
+        ),
+        (
+            "a job-level write permission in a read-only workflow is rejected",
+            pin_job_write,
+            True,
+        ),
+        (
+            "a job-level non-contents write permission is rejected",
+            pin_base.replace(
+                "  build:\n",
+                "  build:\n    permissions:\n      pull-requests: write\n",
+            ),
             True,
         ),
     ]
@@ -485,6 +565,11 @@ def self_test() -> int:
             "write-scope workflow is still rejected under the default read-only policy",
             check_workflow_action_pinning(write_base),
             True,
+        ),
+        (
+            "job-level write is accepted when the generated-workflow exception is allowed",
+            check_workflow_action_pinning(pin_job_write, allow_job_write=True),
+            False,
         ),
     ]
     for name, problems, expect_problem in policy_cases:
@@ -684,6 +769,7 @@ def main() -> int:
             workflow_path.read_text(encoding="utf-8"),
             require_version_comments=not generated,
             allow_write=allow_write,
+            allow_job_write=generated,
         ):
             fail(f"{workflow_path.name}: {problem}")
 

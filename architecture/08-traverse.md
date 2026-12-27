@@ -29,10 +29,10 @@
 - **Verdicts.** It emits `SourceActivity`, never an activity *state*. The
    domain's `ActivityState` (`domain.rs:40-44`) has **no construction site anywhere in `src/`** — a
     grep returns the definition and nothing else. Classification of evidence into a decision
-    happens in `workspace.rs:2808-2812` and `cleanup.rs:5079-5097`.
+    happens in `workspace.rs:2808-2812` and `cleanup.rs:5078-5096`.
 - **Sizing policy.** It reports bytes and an mtime; `workspace.rs:1890` applies
    the recency window, `:1675` the emptiness gate, `:1692-1701` the metric label. The window is
-    supplied by the caller (`main.rs:880`, `cleanup.rs:5053-5060`).
+    supplied by the caller (`main.rs:880`, `cleanup.rs:5052-5059`).
 - **Workspaces, manifests, ownership, authorization.** No knowledge of Cargo,
    `Cargo.toml`, or who owns what.
 - **Progress reporting.** It holds no observer. The `observer.group_measured` /
@@ -137,11 +137,11 @@ rather than sized, and the refusal is re-proved at the moment of the spawn.
 
 | Variant | Payload | Caller should |
 |---|---|---|
-| `Recent(SystemTime)` | The **first** recent timestamp encountered, not the maximum (`:735`, `:811`) | Treat the candidate as active; do not size it. `workspace.rs:2809`, `cleanup.rs:5080`. |
-| `Quiet(Option<SystemTime>)` | Newest observed source timestamp, `None` if nothing could be stat'ed (`:739`, `:815`) | Not-active is *permitted*, not *required* — the timestamp is evidence for the caller's own bookkeeping. `cleanup.rs:5086-5090` folds it into `newest_activity`. |
+| `Recent(SystemTime)` | The **first** recent timestamp encountered, not the maximum (`:735`, `:811`) | Treat the candidate as active; do not size it. `workspace.rs:2809`, `cleanup.rs:5079`. |
+| `Quiet(Option<SystemTime>)` | Newest observed source timestamp, `None` if nothing could be stat'ed (`:739`, `:815`) | Not-active is *permitted*, not *required* — the timestamp is evidence for the caller's own bookkeeping. `cleanup.rs:5085-5089` folds it into `newest_activity`. |
 
 `Err(())` is a third, implicit outcome: any walk or metadata failure is conservative
-  (`traverse.rs:398`, `:494`). `cleanup.rs:5091-5096` turns it into a hard block;
+  (`traverse.rs:398`, `:494`). `cleanup.rs:5090-5095` turns it into a hard block;
   `workspace.rs:1750-1759` into a workspace-level uncertainty that later becomes
   `GroupSkipReason::UncertainSource` (`:1590-1593`).
 
@@ -340,8 +340,8 @@ This is a conceptually different question from §4. `TargetStats` answers "is th
 The recency rule is `time >= cutoff || time > start` (`:558-568`). Both clauses matter: `cutoff` is
   the inactivity window, and `time > start` catches **future-dated** timestamps (clock skew, a
   restored backup, a deliberately touched file). Production constructs `start` as
-  `SystemTime::now()` (`cleanup.rs:3739`); the `+1s` future-clock that keeps the future
-  test live exists only in test (`cleanup.rs:13180`) alongside `traverse.rs:983-990`.
+  `SystemTime::now()` (`cleanup.rs:3738`); the `+1s` future-clock that keeps the future
+  test live exists only in test (`cleanup.rs:13203`) alongside `traverse.rs:983-990`.
 
 Evidence is the **maximum** mtime over *non-excluded* entries, with early exit at the first recent
   one (`:684-687`). Excluded from evidence, including their own boundary mtime (`:399-411` and
@@ -402,7 +402,7 @@ Structurally identical; the only differences are (a) one output root becomes N (
   *virtual* root is meaningless — the root typically has only `Cargo.toml` and member directories.
   Worse, all members may share one `target/`, so excluding only "the" output root is not
   expressible. `workspace.rs:2188-2192` therefore loops over `workspace_member_roots(ws)` and ORs
-  the members: any one recent member protects the whole workspace. `cleanup.rs:5077-5098` repeats
+  the members: any one recent member protects the whole workspace. `cleanup.rs:5076-5097` repeats
   the loop during revalidation. The single-output `source_activity` is the one-project shape.
 
 ### Which function is actually live
@@ -410,7 +410,7 @@ Structurally identical; the only differences are (a) one output root becomes N (
 **`source_activity` has no production caller.** A repo-wide grep returns the definition
   (`traverse.rs:677`) and exactly one call site: the inline test at `:1487-1494`. Production reaches
    source activity only through `workspace_member_activity`, via `workspace.rs:2186-2187` and
-   `cleanup.rs:5079`. `measure_single_target` *is* live in production (`cleanup.rs:4775`,
+   `cleanup.rs:5078`. `measure_single_target` *is* live in production (`cleanup.rs:4774`,
    `:5461`). `source_activity` is `pub`, so nothing warns about it; it is recorded as
    deliberately-kept dead public API in [overview §10.1](overview.md).
 
@@ -420,7 +420,7 @@ The cutoff never enters this module's arithmetic; it arrives as a parameter (`:5
   applied per entry (`:628-631`). Composition lives upstream:
 
 ```text
-main.rs:1600-1608        clock_cutoff = scan_start.checked_sub(recency)
+main.rs:1589-1597        clock_cutoff = scan_start.checked_sub(recency)
 workspace.rs:1735-1739   workspace_source_activity(ws, &all_outputs, clock_start, clock_cutoff)
 workspace.rs:1780   any owner source-recent -> GroupSkipReason::ActiveSource
 workspace.rs:1826   any owner uncertain     -> GroupSkipReason::UncertainSource
@@ -444,7 +444,7 @@ Source activity is the **cheap gate that runs before the expensive one**: a rece
   momentarily unreadable, and one whose only recent file sits inside a nested repo all report
   `Quiet`. A pruned subtree is invisible by construction (`traverse.rs:700-709`). The signal is a **one-sided
   safety test**: `Recent` is authoritative, `Quiet` is merely permissive. Both production callers
-  treat it that way (`workspace.rs:1738-1760` skips a group only on `true`; `cleanup.rs:5080-5085`
+  treat it that way (`workspace.rs:1738-1760` skips a group only on `true`; `cleanup.rs:5079-5084`
   aborts only on `true`).
 
 ## 7. Dependencies and trade-offs
@@ -533,8 +533,8 @@ Hot spots for a whole-machine scan, in order: the double `stat` per entry; and �
 
 **The exception:** `SourceActivity::Recent(t)` carries the **first** recent timestamp found, not
   the maximum (`:632`, `:507`), so `t` depends on which worker reached the entry first. In
-  practice no production consumer reads the payload — `workspace.rs:2809` and `cleanup.rs:5080`
-  both match `Recent(_)`. `Quiet(Option<SystemTime>)` *is* read (`cleanup.rs:5086-5088`) and *is*
+  practice no production consumer reads the payload — `workspace.rs:2809` and `cleanup.rs:5079`
+  both match `Recent(_)`. `Quiet(Option<SystemTime>)` *is* read (`cleanup.rs:5085-5087`) and *is*
   deterministic, because it is the `max`. If a future caller starts reading the `Recent` payload,
   it inherits scheduling nondeterminism.
 
@@ -544,7 +544,7 @@ Hot spots for a whole-machine scan, in order: the double `stat` per entry; and �
   with candidate count, and `traverse.rs:1081-1122` asserts single/batch agreement — but neither
   runs the same measurement at two different thread counts. The
   `sequential_and_parallel_refreshes_produce_the_same_workspace_graph_and_disposition` test
-  (`cleanup.rs:13120-13197`) compares 1 vs 4 workers in `refresh_proof_universe_with_limit`, which
+  (`cleanup.rs:13143-13220`) compares 1 vs 4 workers in `refresh_proof_universe_with_limit`, which
   is a *different* concurrency knob; it proves parity for the workspace-graph refresh, not for
   `traverse`.
 
@@ -614,10 +614,10 @@ Otherwise: no `unwrap`, no `expect`, no slicing, and no integer casts in the pro
 
 **This is measurement, not authorization.** A measurement taken at scan time says nothing about
   the state at delete time — a build can start between the two. The architecture handles that one
-  layer up: `cleanup.rs:5073-5098` re-runs `workspace_member_activity` *and*
+  layer up: `cleanup.rs:5072-5097` re-runs `workspace_member_activity` *and*
   `measure_single_target` immediately before deletion and converts any `Recent` verdict, any fresh
   `newest`, and any `uncertain` into a hard `Err` that blocks the transaction
-  (`cleanup.rs:4775`, `:5047-5052`, `:4773-4781`, `:5058-5063`). That is invariant 3 in [the
+  (`cleanup.rs:4774`, `:5046-5051`, `:4772-4780`, `:5057-5062`). That is invariant 3 in [the
   overview](overview.md) implemented, and it is the reason this module can be as trusting as it
   is.
 
@@ -678,7 +678,7 @@ Filesystem measurement is the easiest thing in this project to test against a fi
    `traverse.rs` constructs a permission error, a mid-walk deletion, an EMFILE, or a vanished
      file; the batch-vs-single parity test (`:1079-1122`) runs on a healthy temp dir where every
   `stat` succeeds. The *consequences* of uncertainty are well covered
-   (`workspace.rs:2250-2259`, `cleanup.rs:4776-4781`), but the module's ability to *produce*
+   (`workspace.rs:2250-2259`, `cleanup.rs:4775-4780`), but the module's ability to *produce*
      `uncertain` from each failure mode (walk error `:413-418`, `symlink_metadata` error
      `:382-388`, `modified()` error `traverse.rs:436-439`, `filesize` error `traverse.rs:459-463`, `entries` overflow
      `:391-397`, `bytes` overflow `:448-454`) is untested per mode. The two overflow branches are
@@ -703,7 +703,7 @@ Filesystem measurement is the easiest thing in this project to test against a fi
 
 1. **`traverse.rs:203-205` / `:292-293`** — the two exits. Any change that can
    return a `TargetStats` without `uncertain` being set is a safety regression:
-    `traverse.rs:20` promises no partial scan is presented as complete, and `cleanup.rs:4776-4781`
+    `traverse.rs:20` promises no partial scan is presented as complete, and `cleanup.rs:4775-4780`
       turns `uncertain` into a block.
 2. **`traverse.rs:206` + `:511-513`** — the dedup guard that keeps caller indices unique before
    `walk_roots` (`:604-610`) can assert uniqueness (`dua-core lib.rs:659`). If you add a second
@@ -737,7 +737,7 @@ Filesystem measurement is the easiest thing in this project to test against a fi
      `canonicalize` in ways nothing in the suite would catch.
 10. **`traverse.rs:420` / `:558-568`** — `Recent(t)` carries the first recent
     timestamp, not the max. Every current caller discards it (`workspace.rs:2188`,
-      `cleanup.rs:5080`), which is the only reason this is not a determinism bug. A caller that
+      `cleanup.rs:5079`), which is the only reason this is not a determinism bug. A caller that
       starts reading `t` inherits scheduling nondeterminism.
 11. **`traverse.rs:414-421` / `:555-556`** — the activity guard reads the mtime of every entry
     it walks, **including directories**, and the walk root is not excluded. Any change that

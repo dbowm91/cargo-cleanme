@@ -2,8 +2,8 @@
 
 > Component deep dive · part of the [architecture overview](overview.md)
 
-Module under review: `src/cleanup.rs`, 14404 lines (5572 production, 8827 lines
-of test code, 159 `#[test]` functions). It is the largest module in the crate
+Module under review: `src/cleanup.rs`, 14758 lines (5657 production, 9096 lines
+of test code, 163 `#[test]` functions). It is the largest module in the crate
 and the densest concentration of safety logic. Every other module decides *what
 to look at*; this one decides *what may be destroyed*, proves the decision
 still holds, and only then acts.
@@ -16,9 +16,9 @@ still holds, and only then acts.
 (`CleanMode` `:29`, mapped by `cli::clean_mode` at `cli.rs:421`), the
 authorization gate (`covering_is_authorized_roots` `:1448`), the unit-wide
 destructive gate (`unit_block_reason_roots` `:1690`), the final ownership proof
-(`final_cleanup_proof_roots` `:4940`), the frozen Cargo invocation
-(`frozen_env` `:5232`, `clean_args` `:4041`), the spawn itself (`:3845-3868`),
-post-clean accounting (`measure_union` `:5585`), and the human report
+(`final_cleanup_proof_roots` `:4939`), the frozen Cargo invocation
+(`frozen_env` `:5231`, `clean_args` `:4040`), the spawn itself (`:3844-3867`),
+post-clean accounting (`measure_union` `:5608`), and the human report
 (`CleanReport::render` `:990`).
 
 It explicitly does **not** own:
@@ -46,8 +46,8 @@ Actual crate imports (`cleanup.rs:7-13`): `discovery`, `domain::*`,
 `workspace::{self, CargoRunner}`. Additional fully-qualified uses:
 `crate::report::format_bytes` (`:1085`, `:1206-1212`, `:1332-1334`, `:1339-1341`, `:1339-1341`, `:1346-1350`),
 `crate::domain::{EffectiveScanPolicy, ScanScope, DiscoveryFilters, elapsed_nanos}`
-(`:1581-1584`, `:1620`, `:2126-2129`, `:2870-2873`, `:3451`, `:3466`),
-`crate::progress::NoopObserver` (`:1798`, `:2813`, `:4185`, `:4296`, `:4334-4340`).
+(`:1581-1584`, `:1620`, `:2126-2129`, `:2870-2873`, `:3450`, `:3465`),
+`crate::progress::NoopObserver` (`:1798`, `:2813`, `:4184`, `:4295`, `:4333-4339`).
 Line `:924` re-exports
 `workspace::{ProcessOutput, SystemCargoRunner}` so tests can inject I/O through
 this module's own seam.
@@ -59,11 +59,11 @@ call `crate::cleanup::covering_is_authorized`, but both lines sit inside
 `cleanup.rs`.
 
 **Test-only back edges.** `cleanup.rs`'s `#[cfg(test)]` module begins at
-`cleanup.rs:5639`; only that module reaches `crate::cli::clean_mode`
-(`cleanup.rs:6138`, `cleanup.rs:6143`, `cleanup.rs:6147`, `cleanup.rs:6151`),
-`crate::output::cleanup` (`cleanup.rs:7636`, `cleanup.rs:7799`),
-`crate::domain::OutputRootKind` (`cleanup.rs:5823`) and
-`crate::progress::TestObserver` (`cleanup.rs:10994`). `domain`, `policy` and `progress`
+`cleanup.rs:5662`; only that module reaches `crate::cli::clean_mode`
+(`cleanup.rs:6161`, `cleanup.rs:6166`, `cleanup.rs:6170`, `cleanup.rs:6174`),
+`crate::output::cleanup` (`cleanup.rs:7659`, `cleanup.rs:7822`),
+`crate::domain::OutputRootKind` (`cleanup.rs:5846`) and
+`crate::progress::TestObserver` (`cleanup.rs:11017`). `domain`, `policy` and `progress`
 are **production** dependencies and should be read as import edges, not
 test-only ones: `crate::policy::AutomaticOmission` (`cleanup.rs:1893`),
 `crate::policy::recheck_admission_premise` (`cleanup.rs:2774`, `cleanup.rs:3093`)
@@ -107,22 +107,22 @@ Every `CleanupReasonCode` variant and wire name (`:633-681`):
 | `SkippedActive` | `skipped_active` | Source or output became/recent active. |
 | `SkippedShared` | `skipped_shared` | A group in the unit is `Shared`. |
 | `SkippedUncertain` | `skipped_uncertain` | `Uncertain` group, or an output root with unprovable physical identity (`:1762`). |
-| `SkippedUnauthorized` | `skipped_unauthorized` | Private unit outside the authorized boundary, or the gate fell through with no specific cause (`cleanup.rs:3624`). An `ExternalUnproven` group reports `SkippedOwnershipUnproven`, not this. |
+| `SkippedUnauthorized` | `skipped_unauthorized` | Private unit outside the authorized boundary, or the gate fell through with no specific cause (`cleanup.rs:3623`). An `ExternalUnproven` group reports `SkippedOwnershipUnproven`, not this. |
 | `SkippedMarkerInvalid` | `skipped_marker_invalid` | Missing/malformed/unsigned `CACHEDIR.TAG`. |
 | `SkippedChangedBeforeCleanup` | `skipped_changed_before_cleanup` | The workspace demonstrably changed between scan and delete. |
 | `SkippedOwnershipUnproven` | `skipped_ownership_unproven` | Ownership could not be re-proven *at all* — Cargo refused, discovery incomplete, manifest did not re-resolve. Doc comment `cleanup.rs:647-649` insists this is distinct from a real change. |
-| `SkippedSafety` | `skipped_safety` | Fail-fast skip that is not active/uncertain, and the `proof_skip_code` catch-all (`:3627`). |
+| `SkippedSafety` | `skipped_safety` | Fail-fast skip that is not active/uncertain, and the `proof_skip_code` catch-all (`:3626`). |
 | `SkippedOutsideSelection` | `skipped_outside_selection` | The unit was discovered, resolved, sized and proven, but the operator's selection removed it (M014 anchor, or an interactive selection). Emitted at `cleanup.rs:2295`. Deliberately not an ownership or safety code. |
-| `CargoFailed` | `cargo_failed` | Spawn error (`:760`) or non-zero exit (`:6168`). |
-| `MeasurementFailed` | `measurement_failed` | Cargo succeeded, post-clean union unmeasurable; outcome stays `Cleaned`, no bytes fabricated (`:3317-3334`). |
+| `CargoFailed` | `cargo_failed` | Spawn error (`:760`) or non-zero exit (`:6191`). |
+| `MeasurementFailed` | `measurement_failed` | Cargo succeeded, post-clean union unmeasurable; outcome stays `Cleaned`, no bytes fabricated (`:3316-3333`). |
 | `SelectorUnsupported` | `selector_unsupported` | Runtime Cargo lacks the selector (`:762`, `:762`), or selector-scoped bytes make a min-size policy unevaluable (`cleanup.rs:2672`). |
 | `SelectorInvalid` | `selector_invalid` | `--package` spec unknown or ambiguous here (`:763`). |
 
 **Verified gap:** `cleanup_reason_codes_have_stable_contract_names`
-(`:6146-6174`) asserts 16 of 20 wire names — omitting `SkippedOwnershipUnproven`,
+(`:6169-6197`) asserts 16 of 20 wire names — omitting `SkippedOwnershipUnproven`,
 `SkippedOutsideSelection`, `SelectorUnsupported`, `SelectorInvalid`. None of
 the four is covered anywhere else in the module's own tests.
-`policy_dispositions_have_stable_json_names` (`:6126-6143`) covers 5 of 6
+`policy_dispositions_have_stable_json_names` (`:6149-6166`) covers 5 of 6
 variants, omitting `SelectorEstimateUnavailable` (emitted as
 `"selector_estimate_unavailable"` at `output.rs:279`).
 
@@ -136,19 +136,19 @@ variants, omitting `SelectorEstimateUnavailable` (emitted as
 | `CleanupSelection` | `enum { All, WorkingDirectory, Ancestry(PathBuf), Roots(Vec<PathBuf>) }` `:58-93` | Which resolved units are candidates. `admits` `:99`, `resolved` `:131`, `describe` `:182`. §8. |
 | `CleanupRunner` | `pub trait CleanupRunner: Sync` `:1363` | The spawn seam: `run` `:1362`, `run_with_env` `:1364-1369`. |
 | `SystemCleanupRunner` | `pub struct SystemCleanupRunner;` `:1372` | Real impl; also `impl CargoRunner` `:1374` so one value serves resolution too. |
-| `WorkspaceCleanupAdapter` | private `:3933` | Adapts `&dyn CleanupRunner` to `&dyn CargoRunner`. |
-| `ProofRefreshMeter` | private `:4138-4142` | Measures concurrent `cargo metadata` activity. |
-| `ExecutionProof` | `struct` `:3956` | Frozen pre-spawn state of one unit; 12 fields, §6. |
-| `ProofUniverse` | private `:4221` | One hoisted re-resolution of the complete universe. |
-| `final_cleanup_proof` | `pub fn (unit, universe, clean_root, allowed_output_roots, runner, recency_seconds, counters) -> Result<ExecutionProof, ProofFailure>` `:4499` | Single-root wrapper, `refresh_candidate=false`. **No production caller** — §7. |
-| `execute_pre_spawn_decision` | `pub fn (unit, universe, clean_root, allowed_output_roots, runner, recency_seconds) -> Result<ExecutionProof, ProofFailure>` `:5212` | Same gate set with throwaway counters. **No caller at all** — §7. |
-| `is_authorized` | `pub fn (group: &workspace::RawGroup, clean_root: &Path, allowed_roots: &[PathBuf]) -> Result<bool, String>` `:1417` | Wrapper. **Test-only callers** (`:8579`, `:8582`, `:8587`). |
+| `WorkspaceCleanupAdapter` | private `:3932` | Adapts `&dyn CleanupRunner` to `&dyn CargoRunner`. |
+| `ProofRefreshMeter` | private `:4137-4141` | Measures concurrent `cargo metadata` activity. |
+| `ExecutionProof` | `struct` `:3955` | Frozen pre-spawn state of one unit; 12 fields, §6. |
+| `ProofUniverse` | private `:4220` | One hoisted re-resolution of the complete universe. |
+| `final_cleanup_proof` | `pub fn (unit, universe, clean_root, allowed_output_roots, runner, recency_seconds, counters) -> Result<ExecutionProof, ProofFailure>` `:4498` | Single-root wrapper, `refresh_candidate=false`. **No production caller** — §7. |
+| `execute_pre_spawn_decision` | `pub fn (unit, universe, clean_root, allowed_output_roots, runner, recency_seconds) -> Result<ExecutionProof, ProofFailure>` `:5211` | Same gate set with throwaway counters. **No caller at all** — §7. |
+| `is_authorized` | `pub fn (group: &workspace::RawGroup, clean_root: &Path, allowed_roots: &[PathBuf]) -> Result<bool, String>` `:1417` | Wrapper. **Test-only callers** (`:8602`, `:8605`, `:8610`). |
 | `covering_is_authorized` | `pub fn (ownership, covering: &[PathBuf], clean_root: &Path, allowed_roots: &[PathBuf]) -> Result<bool, String>` `:1434` | Single-root wrapper. **Test-only** (`workspace.rs:5595-5599`, `workspace.rs:5656`). |
 | `covering_is_authorized_roots` | `pub fn (ownership, covering, clean_roots: &[PathBuf], allowed_roots) -> Result<bool, String>` `:1448` | The real gate. Production callers `:1423` and `:1440`. |
 | `ownership_skip_detail` | `pub fn (ownership: OutputOwnershipClass) -> String` `:1629` | The "why wasn't this cleaned" sentence. |
-| `unit_block_reason` | `pub fn (unit: &workspace::CleanupUnit, clean_root: &Path, allowed_output_roots: &[PathBuf]) -> Result<(), String>` `:1676` | Single-root wrapper. **Test-only** (`:11844`, `:11850`, `:11867`). |
-| `list_cleanup_candidates` | `pub fn (roots, recency_seconds, mode, runner, observer, selection) -> Result<CandidateListing, AppError>` `:3451` | The interactive listing. Runs the *same* `discover_and_resolve_universe` pipeline, spawns `cargo metadata` and never `cargo clean`. |
-| `CleanupCandidate` | `struct` `:3353` | One offered row; `provably_private` `:3371-3373`. |
+| `unit_block_reason` | `pub fn (unit: &workspace::CleanupUnit, clean_root: &Path, allowed_output_roots: &[PathBuf]) -> Result<(), String>` `:1676` | Single-root wrapper. **Test-only** (`:11890`, `:11873`, `:11867`). |
+| `list_cleanup_candidates` | `pub fn (roots, recency_seconds, mode, runner, observer, selection) -> Result<CandidateListing, AppError>` `:3450` | The interactive listing. Runs the *same* `discover_and_resolve_universe` pipeline, spawns `cargo metadata` and never `cargo clean`. |
+| `CleanupCandidate` | `struct` `:3352` | One offered row; `provably_private` `:3370-3372`. |
 
 Production uses the private multi-root variants `unit_block_reason_roots`
 (`:1690`, `:1676`) and `covering_is_authorized_roots` (`:1448`, `cleanup.rs:1434`). The
@@ -194,14 +194,14 @@ pub trait CleanupRunner: Sync {
 ```
 
 `CleanupRunner: Sync` is what makes `std::thread::scope` legal in
-`refresh_proof_universe_with_limit` (`:4401-4491`): one `&dyn CleanupRunner` is
+`refresh_proof_universe_with_limit` (`:4400-4490`): one `&dyn CleanupRunner` is
 shared across up to `PROOF_REFRESH_CONCURRENCY_CAP = 4` threads (`:2846`).
 `CargoRunner` has no such bound because `resolve_workspaces_with_coverage` is
 sequential and cached (`workspace.rs:963`).
 
 **What `SystemCleanupRunner` executes.** `run_with_env` (`:1384-1397`) builds
 `Command::new("cargo").args(args).current_dir(cwd)`, applies each `(k, v)` with
-`cmd.env(k, v)`, calls `.output()`. Args come from `clean_args` (`:3909-3931`):
+`cmd.env(k, v)`, calls `.output()`. Args come from `clean_args` (`:3908-3930`):
 
 ```text
 clean [--dry-run --verbose] --offline --locked
@@ -210,40 +210,40 @@ clean [--dry-run --verbose] --offline --locked
 ```
 
 **`CleanMode::CargoPreview` versus `Execute` is exactly the `--dry-run
---verbose` pair** (`:3693-3697`); everything else is identical. This is ADR 001
+--verbose` pair** (`:3692-3696`); everything else is identical. This is ADR 001
 `:151-156` ("invokes Cargo rather than recursively deleting output") made literal.
-The target is pinned twice — `--target-dir` (`:3693-3697`) and
-`CARGO_TARGET_DIR` (`:5257-5260`) — with the comment at `:5327` calling the two
+The target is pinned twice — `--target-dir` (`:3692-3696`) and
+`CARGO_TARGET_DIR` (`:5280-5283`) — with the comment at `:5350` calling the two
 forms "equivalent, Cargo-owned".
 
-`frozen_env` (`:5232-5283`) pins the child's world: `CARGO_TARGET_DIR` always to
+`frozen_env` (`:5231-5306`) pins the child's world: `CARGO_TARGET_DIR` always to
 the proven target; `CARGO_BUILD_BUILD_DIR` **always** set — to the resolved
-build dir when Cargo reported one (`:3682`), or to the target when it did
-not (`:3682-3683`), the comment at `:3682` noting that pinning it to the
+build dir when Cargo reported one (`:3681`), or to the target when it did
+not (`:3681-3682`), the comment at `:3681` noting that pinning it to the
 target asserts exactly the measured world and is a no-op if ignored. Two refusal
 branches: a parent `CARGO_BUILD_BUILD_DIR` with an unprovable build dir
-(`:3670-3675`), and a reported separate build dir under
-`Unavailable`/`Unknown` capability (`:5267-5272`).
+(`:3669-3674`), and a reported separate build dir under
+`Unavailable`/`Unknown` capability (`:5290-5295`).
 
 **Why an adapter.** The two traits do not convert. `workspace.rs` needs a
 `&dyn CargoRunner` to resolve; cleanup needs `&dyn CleanupRunner` to run the
 clean *with a frozen env*. `CleanupRunner` is the richer trait, so
-`WorkspaceCleanupAdapter` (`:3933-3935`) is the widening direction: it copies
+`WorkspaceCleanupAdapter` (`:3932-3934`) is the widening direction: it copies
 all four `ProcessOutput` fields (`workspace.rs:22-26`) and drops the env, which
 resolution calls do not need. Constructed at `:2681-2683`, `:2953`, `:2844`.
 Production therefore makes every Cargo call through one injected seam regardless
 of phase.
 
 **Testability payoff and its risk.** The 138 tests need no real cargo binary for
-decision logic. Eight fakes are defined in-module: `FakeCleanupRunner` `:5836-5844`,
-`ChangingTargetRunner` `:9098`, `PerPathFailRunner` `:9245` (function-local),
-`RaceRunner` `:10216`, `BuildChangingRunner` `:10476` (function-local),
-`StagedCargo` `:10982`, `ParallelProbeRunner` `:11274`, `MetadataMutationRunner`
-`:9589`. Two tests drive the real `SystemCleanupRunner` against real Cargo:
-`real_temp_project_preview_and_execute_with_redirected_target` `:9608` and
-`real_cargo_package_selector_preserves_sibling_workspace_artifacts` `:9801`.
+decision logic. Eight fakes are defined in-module: `FakeCleanupRunner` `:5859-5867`,
+`ChangingTargetRunner` `:9121`, `PerPathFailRunner` `:9268` (function-local),
+`RaceRunner` `:10239`, `BuildChangingRunner` `:10499` (function-local),
+`StagedCargo` `:11005`, `ParallelProbeRunner` `:11297`, `MetadataMutationRunner`
+`:9612`. Two tests drive the real `SystemCleanupRunner` against real Cargo:
+`real_temp_project_preview_and_execute_with_redirected_target` `:9631` and
+`real_cargo_package_selector_preserves_sibling_workspace_artifacts` `:9824`.
 A third name says "real" and means it — `scan_analysis_total_is_determinate_through_real_path`
-`:10905` — but it drives `FakeCleanupRunner` over a real path.
+`:10928` — but it drives `FakeCleanupRunner` over a real path.
 
 The risk is the false-green class this project has already been bitten by
 ([the overview](overview.md) §11 — "*a green test proves only that its own premises hold*").
@@ -300,7 +300,7 @@ admission→validation race: a fatal `InvalidRoot` over an automatic scope
 triggers one fresh reclassification, and only a now-proven-omittable offender
 rebuilds the universe from scratch (`main.rs:910-923`); anything else becomes a
 typed block, never a sibling cleanup against a stale proof.
-`cleanup.rs:4084` applies `collapse_roots` again and re-validates the collapsed
+`cleanup.rs:4083` applies `collapse_roots` again and re-validates the collapsed
 set at `:1555` with the comment at `:1553-1554` that collapsing only
 narrows the set, so survivors still need checking. The roots are validated
 *before* any observable work at `:1540-1542`, so a malformed root can neither
@@ -318,7 +318,7 @@ and before every later Cargo spawn (`cleanup.rs:2278-2281`). A violated premise
 returns the completed results plus a whole-scope `IncompleteDiscovery` block
 instead of spawning. Policy-skipped units never reach proof and need no
 guard. `violated_admission_premise_blocks_with_zero_cargo_spawns`
-(`:9161) proves the block with zero spawns in both directions.
+(`:9184) proves the block with zero spawns in both directions.
 
 ---
 
@@ -360,12 +360,12 @@ it. Only `PrivateBounded` must sit inside a cleanup root or an allowed root
 into `PrivateBounded`.
 
 The fresh proof repeats the class rule at the spawn: `Uncertain` fails
-(`cleanup.rs:4717`), and an active co-owner — or one whose sources cannot be
-statted — keeps a shared directory (`cleanup.rs:4871-4878`).
+(`cleanup.rs:4716`), and an active co-owner — or one whose sources cannot be
+statted — keeps a shared directory (`cleanup.rs:4870-4877`).
 
-`provably_private` (`cleanup.rs:3371`) is still true only for
+`provably_private` (`cleanup.rs:3370`) is still true only for
 `PrivateBounded`. It is a presentation hint, not the eligibility verdict.
-`unit_blocking_class` (`cleanup.rs:3659`) reports the first non-private group
+`unit_blocking_class` (`cleanup.rs:3658`) reports the first non-private group
 so a cleaned shared unit is labeled `shared`.
 
 `config.toml` states the same boundary: an allow-list entry does not admit
@@ -388,8 +388,8 @@ it. `Uncertain` → "…remains inventory-only". `Shared` and `ExternalUnproven`
 are artifact classes: an idle directory is cleanable, and the detail is only
 reached when the class is not. The `PrivateBounded` arm —
 "external output requires explicit cleanup authorization" — is **unreachable in
-production**: its only two call sites (`:1354`, `:3712`) sit inside branches
-already guarded by `ownership != PrivateBounded` (`:1348`, `:3699`), and its text
+production**: its only two call sites (`:1354`, `:3711`) sit inside branches
+already guarded by `ownership != PrivateBounded` (`:1348`, `:3698`), and its text
 is a *location* message that cannot apply to a group that passed the location
 check. Harmless, but a trap for a future caller.
 
@@ -410,8 +410,8 @@ is skipped whole rather than cleaned in part.
 `Ok(false)` — private but outside the boundary — stays a per-unit
 `SkippedUnauthorized` row, so authorization still cannot promote. The
 infrastructure path raises `scope_blocked` and exits 1 (`:2713-2722`,
-`:10297-10405`), pinned by `authorization_infrastructure_failure_scope_blocks_instead_of_per_unit_skip`
-(`:13099-13103`).
+`:10320-10428`), pinned by `authorization_infrastructure_failure_scope_blocks_instead_of_per_unit_skip`
+(`:13122-13126`).
 
 **Is `allowed_output_roots` actually redundant?** `config.toml:37-38` claims it
 is "currently operationally redundant because PrivateBounded output is normally
@@ -431,7 +431,7 @@ root — legal for a member manifest whose workspace root is an ancestor — the
 `allowed_output_roots` becomes the only route to cleanability. The code
 anticipates this: the error at `:1401-1406` tells the user to "add a
 `cleanup.allowed_output_roots` entry or use a clean ROOT that contains it".
-`missing_and_file_allowed_roots_authorize_nothing_but_are_not_fatal` (`:9065`)
+`missing_and_file_allowed_roots_authorize_nothing_but_are_not_fatal` (`:9088`)
 covers the *negative* branches of the allowed-root validation, but I found no
 end-to-end test of the positive path — a `PrivateBounded` group with covering
 roots outside every clean root becoming `Cleaned` once an allowed root is
@@ -466,7 +466,7 @@ resolved some of them" cannot be confused with "I resolved all of them".
 
 `cleanup.rs` obtains coverage from `workspace::resolve_workspaces_with_coverage`
 (`:927`) and re-derives the guarantee at proof time in `refresh_combined_universe`
-(`:4273-4399`). The refresh has four failure shapes: combined-root rediscovery
+(`:4272-4398`). The refresh has four failure shapes: combined-root rediscovery
 produced diagnostics; a manifest failed to re-resolve; an initial workspace id is
 absent from the fresh set; a per-workspace refresh returned `None`, or a
 different id/root. Each is a `ProofFailure` carrying an explicit code — the
@@ -474,21 +474,21 @@ different id/root. Each is a `ProofFailure` carrying an explicit code — the
 silently reclassify the machine contract.
 
 Two layers: `refresh_combined_universe` rediscovers *and* re-resolves from the
-roots, then calls `refresh_proof_universe` (`:4203-4216`) to refresh each workspace a
+roots, then calls `refresh_proof_universe` (`:4202-4215`) to refresh each workspace a
 second time — catching a change landing between the snapshot and the
 per-candidate gate.
 
 ### `ProofUniverse` and hoisting
 
 ```rust
-// cleanup.rs:3597-3600
+// cleanup.rs:3596-3599
 struct ProofUniverse {
     fresh: Option<Vec<ResolvedWorkspace>>,
     failure: Option<ProofFailure>,
 }
 ```
 
-`get()` (`:17-3325`) returns the fresh set or the typed reason it could not
+`get()` (`:17-3324`) returns the fresh set or the typed reason it could not
 be re-proven; the `(None, None)` arm is a defensive "ownership could not be
 re-proven: no refreshed universe". Hoisting happens at `:2885` via
 `get_or_insert_with`, so it is **lazy**: a run where every unit is skipped by
@@ -497,8 +497,8 @@ property, not an accident of ordering.
 
 Hoisting does not weaken the per-candidate guarantee. Each candidate is
 *additionally* re-resolved immediately before its own gates
-(`refresh_candidate = true` at `:2917`, implemented `:3271-3307`). The comment at
-`:4554-4556` states it: "Each candidate still re-resolves its *own* workspace
+(`refresh_candidate = true` at `:2917`, implemented `:3270-3306`). The comment at
+`:4553-4555` states it: "Each candidate still re-resolves its *own* workspace
 through Cargo, so a workspace that changed after this snapshot is still caught
 before anything is cleaned."
 
@@ -506,9 +506,9 @@ before anything is cleaned."
 
 `PROOF_REFRESH_CONCURRENCY_CAP = 4` (`:3106-3109`). `ProofRefreshMeter`
 (`:2791-2824`) counts in-flight `cargo metadata` only — it checks
-`args.first() == "metadata"` at `:4146`, and `run_with_env` (`:4169`) passes
+`args.first() == "metadata"` at `:4145`, and `run_with_env` (`:4168`) passes
 straight through un-metered, correctly, since env-carrying calls are the clean
-itself. `refresh_proof_universe` (`:4203-4216`) sizes the pool as
+itself. `refresh_proof_universe` (`:4202-4215`) sizes the pool as
 `available_parallelism().clamp(1, 4)`. Work runs in batches
 (`universe.chunks(concurrency)`); results are joined in input order and sorted
 by root, so output is deterministic regardless of completion order. A thread
@@ -519,12 +519,12 @@ re-resolve failure — fail-closed. Peak concurrency lands in
 
 This apparatus is an efficiency concern the project tracked explicitly, not a
 safety mechanism: it keeps the *cost* of proving linear. Pinned by
-`final_proof_cost_is_linear_in_the_number_of_workspaces` (`:12606-12608`), which
+`final_proof_cost_is_linear_in_the_number_of_workspaces` (`:12629-12631`), which
 asserts the proof spawn count grows linearly, not quadratically.
 
 ### `ExecutionProof` field by field
 
-`cleanup.rs:3956-3971`. The doc comment `:3949-3953` is the contract: it "binds
+`cleanup.rs:3955-3970`. The doc comment `:3948-3952` is the contract: it "binds
 the complete frozen state of ONE workspace CleanupUnit … all re-proven against
 the complete bounded ownership universe discovered under clean ROOT", and is
 "consumed with no intervening mutation window beyond the spawn itself. This
@@ -532,85 +532,85 @@ minimizes (but does not eliminate) TOCTOU races and fails closed."
 
 | Field | Asserts |
 | --- | --- |
-| `workspace_roots: Vec<PathBuf>` | The unit's workspace roots; set to `vec![unit.root.clone()]` (`:5101`). |
+| `workspace_roots: Vec<PathBuf>` | The unit's workspace roots; set to `vec![unit.root.clone()]` (`:5100`). |
 | `workspace_root: PathBuf` | Workspace root; becomes the spawn `cwd` (`:3126`). |
-| `root_manifest: PathBuf` | The manifest for `--manifest-path` (`:5325-5326`). |
+| `root_manifest: PathBuf` | The manifest for `--manifest-path` (`:5348-5349`). |
 | `canonical_members: Vec<PathBuf>` | Sorted, deduped canonical member roots. |
 | `target: PathBuf` | Proven target; becomes `--target-dir` and `CARGO_TARGET_DIR`. |
-| `build: Option<PathBuf>` | Proven distinct build dir (`:5088-5094`), or `None` when build == target (`:5095-5099`). |
+| `build: Option<PathBuf>` | Proven distinct build dir (`:5087-5093`), or `None` when build == target (`:5094-5098`). |
 | `capability: CargoCapabilities` | `CargoBuildDirCapability` + env evidence; drives `frozen_env`'s refusals. |
 | `covering: Vec<PathBuf>` | Complete dedup union of every affected physical covering root. The blast radius. |
 | `pre_bytes: u64` | Pre-clean bytes of *that same union* — not a whole-workspace total. |
 | `newest_activity: Option<SystemTime>` | Newest activity observed during the proof; feeds `min_inactive_seconds`. |
-| `ownership: OutputOwnershipClass` | The **broadest** class among the fresh groups (`:4705`, `:4727`) — a postcondition of the re-proof, not a measurement. `Uncertain` is refused outright (`:4717-4726`). |
-| `frozen_env: Vec<(OsString, OsString)>` | The exact env for the child; the provisional proof carries an empty vec (`:5121`), `frozen_env` is computed from it (`:5123`, fn `:5232`) and attached (`:5124-5127`). |
+| `ownership: OutputOwnershipClass` | The **broadest** class among the fresh groups (`:4704`, `:4726`) — a postcondition of the re-proof, not a measurement. `Uncertain` is refused outright (`:4716-4725`). |
+| `frozen_env: Vec<(OsString, OsString)>` | The exact env for the child; the provisional proof carries an empty vec (`:5120`), `frozen_env` is computed from it (`:5122`, fn `:5231`) and attached (`:5123-5126`). |
 
-`type RevalidatedContext = ExecutionProof` (`:3974`) is a compatibility alias
+`type RevalidatedContext = ExecutionProof` (`:3973`) is a compatibility alias
 still used by `frozen_env` and `clean_args`.
 
 ### `final_cleanup_proof` — the walkthrough
 
-The doc comment `:4493-4497` enumerates the frozen state. Execution order in
-`final_cleanup_proof_roots` (`:4939-5128`):
+The doc comment `:4492-4496` enumerates the frozen state. Execution order in
+`final_cleanup_proof_roots` (`:4938-5127`):
 
-1. `:4951-4966` — `unit_block_reason_roots` re-run "defensive: the caller gates before
+1. `:4950-4965` — `unit_block_reason_roots` re-run "defensive: the caller gates before
    dispatch, and the final proof must be the single authority consumed by any
    spawn."
-2. `:4549-4553` — `hoisted.get()?`. If the universe could not be re-proven, the
+2. `:4548-4552` — `hoisted.get()?`. If the universe could not be re-proven, the
    candidate dies with the typed `ProofFailure`.
-3. `:4554-4594` — re-resolve *this* candidate, looked up by identity in the
-   refreshed universe (`:4561-4566`); a changed identity (`:4575-4583`) and a
-   failed re-resolution (`:4584-4593`) both fail.
-4. `:4603-4604` — rebuild the complete fresh physical output graph; the
-   candidate is then re-located in the fresh universe (`:4606-4617`) and the
-   original candidate re-located in the scan-time universe (`:4618-4626`).
-5. `:4605-4694` — member set (canonicalized with `canon_strict`, sorted,
-   compared `:4655-4662`), package identity set (`:4663-4668`), target physical
-   identity (`:4669-4687`), build-dir identity (`:4675-4694`). Comparisons are
+3. `:4553-4593` — re-resolve *this* candidate, looked up by identity in the
+   refreshed universe (`:4560-4565`); a changed identity (`:4574-4582`) and a
+   failed re-resolution (`:4583-4592`) both fail.
+4. `:4602-4603` — rebuild the complete fresh physical output graph; the
+   candidate is then re-located in the fresh universe (`:4605-4616`) and the
+   original candidate re-located in the scan-time universe (`:4617-4625`).
+5. `:4604-4693` — member set (canonicalized with `canon_strict`, sorted,
+   compared `:4654-4661`), package identity set (`:4662-4667`), target physical
+   identity (`:4668-4686`), build-dir identity (`:4674-4693`). Comparisons are
    canonicalized so `/tmp` vs `/private/tmp` on macOS does not read as a change
-   (`canon_strict` `:4629`, `:4643`).
-6. `:4695-4736` — remap the fresh OutputSet onto the fresh graph; affected-group
-   count must match (`:4698-4703`), no fresh group may be `Uncertain`
-   (`:4717-4726`), and `workspace::outermost` + `sorted_same` must reproduce
-   exactly the same covering union (`:4730-4736`).
-7. `:4830-4937` — no *other* workspace in the fresh universe may overlap the
+   (`canon_strict` `:4628`, `:4642`).
+6. `:4694-4735` — remap the fresh OutputSet onto the fresh graph; affected-group
+   count must match (`:4697-4702`), no fresh group may be `Uncertain`
+   (`:4716-4725`), and `workspace::outermost` + `sorted_same` must reproduce
+   exactly the same covering union (`:4729-4735`).
+7. `:4829-4936` — no *other* workspace in the fresh universe may overlap the
    candidate's affected output in either direction, and no other workspace's
    *source* tree may lie inside the cleaned region. This covers symlink and
    unresolvable roots the physical graph cannot represent, via
-   `provable_output_paths` (`:4121`) and `resolve_as_far_as_possible`
+   `provable_output_paths` (`:4120`) and `resolve_as_far_as_possible`
    (`workspace.rs`). Fails closed.
-8. `:4975-4993` — the cleaned region must not be nested inside a **package
+8. `:4974-4992` — the cleaned region must not be nested inside a **package
    directory**. `cargo clean` removes whatever is under the root it is given, and
    a root inside another package's tree destroys that package's checked-in
    files.
-9. `:4994-5023` — the cleaned region must not live inside a workspace's
+9. `:4993-5022` — the cleaned region must not live inside a workspace's
    **source tree**. A resolved workspace's own output directory is exempt from
    the source-tree clause (`workspace.rs:1582`), exactly as it is in the
    classification; the on-disk containment check (`workspace.rs:1601`) still
    refuses a root that lives inside the victim package's own source
    directories.
-10. `:5024-5026` — every covering root must exist, be a real directory, not be a
+10. `:5023-5025` — every covering root must exist, be a real directory, not be a
     symlink; "preflight changed: disappeared / became symlink / changed type"
-    (`prove_covering_roots` `:5137`).
-11. `:5027-5080` — the recency window (`:5030-5037`), fresh source activity per
-    member (`:5055-5075`), and fresh output activity + sizing per covering root
-    (`:4744-4822`). Both `t >= cutoff` and `t > start` are rejected
-    (`:4790`, refusing at `:4786-4797`) — a future-dated mtime reads as active, not as old.
-12. `require_cargo_markers` (call `:4799`, fn `:5576`): a covering root whose `CACHEDIR.TAG` is present
+    (`prove_covering_roots` `:5136`).
+11. `:5026-5079` — the recency window (`:5029-5036`), fresh source activity per
+    member (`:5054-5074`), and fresh output activity + sizing per covering root
+    (`:4743-4821`). Both `t >= cutoff` and `t > start` are rejected
+    (`:4789`, refusing at `:4785-4796`) — a future-dated mtime reads as active, not as old.
+12. `require_cargo_markers` (call `:4798`, fn `:5599`): a covering root whose `CACHEDIR.TAG` is present
     must be a regular non-symlink file starting with Cargo's signature. A
     missing marker does not defer the root. Cargo refuses
     `cargo clean --target-dir` in that case and accepts the same directory,
     including a nested package `target/`, when `CARGO_TARGET_DIR` pins it and
     the flag is omitted. An invalid marker still defers.
-13. `:5081-5099` — target/build resolution and the build==target collapse.
-14. `:5100-5122` — assemble the provisional proof, compute `frozen_env` (`:5123`, fn `:5232`), attach (`:5124-5127`).
+13. `:5080-5098` — target/build resolution and the build==target collapse.
+14. `:5099-5121` — assemble the provisional proof, compute `frozen_env` (`:5122`, fn `:5231`), attach (`:5123-5126`).
 
 ### The spawn-time re-proof of the package-directory rule
 
 The proof re-proves, against the filesystem at the moment of the spawn, that
 the cleaned region holds build output and nothing else. The package-directory
-check lives inside the re-measurement (`:4771-4785`): each covering root is
-re-measured with `traverse::measure_single_target` (`:4764`) and the unit is
+check lives inside the re-measurement (`:4770-4784`): each covering root is
+re-measured with `traverse::measure_single_target` (`:4763`) and the unit is
 refused if that measurement reports a package directory.
 
 **The re-proof shares the classifier's discriminator because it shares its
@@ -625,7 +625,7 @@ the sizing and the spawn is judged the same way both times, because the second
 judgement is a fresh run of the same measurement rather than a different rule.
 
 The source-tree clause is re-proved separately, at step 9 of the walkthrough
-(`:4994-5023`), and it carries the same exemption the classification does: a
+(`:4993-5022`), and it carries the same exemption the classification does: a
 resolved workspace's own output directory is not a source tree
 (`workspace.rs:1582`). The two exemptions are the same exemption; the
 spawn-time check is where the proof catches a classification that was right
@@ -654,35 +654,35 @@ becomes a `Skipped` row via `failure.code` and the loop `continue`s.
 Some(unit.bytes), detail: failure.detail }`. `code` is assigned explicitly at
 each proof gate via `ProofFailure::new`, so rewording an error string cannot
 reclassify a machine-facing reason code; the unit-wide gate derives its code
-from the unit itself (`unit_skip_code` `:3599`). Only the Cargo-refresh boundary
-still derives `code` from text through `proof_skip_code` (`:3627-3653`), a
+from the unit itself (`unit_skip_code` `:3598`). Only the Cargo-refresh boundary
+still derives `code` from text through `proof_skip_code` (`:3626-3652`), a
 substring matcher kept as a fallback for pass-through Cargo/discovery strings
-with no typed site. The comment at `:3640-3645` records the L9 correction:
+with no typed site. The comment at `:3639-3644` records the L9 correction:
 "changed identity", "vanished", "disappeared" classify as *change*, while a
 genuine Cargo/discovery failure classifies as *unproven*. The test
-`proof_failures_distinguish_a_change_from_an_unproven_ownership` (`:12641-12667`)
+`proof_failures_distinguish_a_change_from_an_unproven_ownership` (`:12664-12690`)
 pins those mappings.
 
 ---
 
 ## 7. The pre-spawn decision
 
-`execute_pre_spawn_decision` (`:5212-5230`) is a thin wrapper: allocate
+`execute_pre_spawn_decision` (`:5211-5229`) is a thin wrapper: allocate
 `ScanCounters::default()`, call `final_cleanup_proof`. Its doc comment
-(`:5207-5211`) says it exposes "the same non-mutating gate set Execute runs
+(`:5206-5210`) says it exposes "the same non-mutating gate set Execute runs
 before spawn so tests can compare candidate dispositions with Simulate on
 identical state without invoking Cargo clean."
 
 **Verified finding: it has no callers.** `grep -rn 'execute_pre_spawn_decision'
-src/` returns exactly one hit — its own definition at `:5212`. Not `main.rs`,
+src/` returns exactly one hit — its own definition at `:5211`. Not `main.rs`,
 not `lib.rs`, not the test module. The public `final_cleanup_proof` is likewise
 production-dead: its only references are `execute_pre_spawn_decision:3522`
-(itself dead) and the tests at `:7140` and `:7487`.
+(itself dead) and the tests at `:7163` and `:7510`.
 
 The production pre-spawn authority is the **private**
 `final_cleanup_proof_roots`, called at `:2908` with `refresh_candidate = true`
 (`:2917`). This is *stricter* than the public wrappers, which pass
-`refresh_candidate = false` (`:3327`, `:3154`): production re-resolves the
+`refresh_candidate = false` (`:3326`, `:3154`): production re-resolves the
 candidate itself; the public path does not.
 
 So, corrected against the common framing: the last gate before any external
@@ -699,33 +699,33 @@ module:
 
 | Test | Lines | Assertion |
 | --- | --- | --- |
-| `unresolved_scope_note_is_reported_without_blocking_any_mode` | `:7069` | All three modes; a reported in-boundary note never blocks and no clean runs. |
-| `initial_shared_overlap_is_decided_conservatively_without_proof` | `:12166` | `proof_workspaces_refreshed == 0` — the gate blocks before any ownership proof. |
-| `fresh_size_policy_rejects_shrunk_output_before_any_cargo_clean` | `:10627` | All three modes; policy rejection precedes any clean. |
-| `fresh_source_and_output_age_policy_rejects_before_any_cargo_clean` | `:10677` | All three modes. |
-| `preview_is_default_and_simulate_invokes_no_clean` | `:7025` | Simulate: no clean call. |
-| `simulation_parity_valid_private_reaches_cleanable_with_zero_clean_calls` | `:10120` | Simulate reaches cleanable with zero clean calls. |
-| `combined_roots_share_one_ownership_proof_and_simulation_never_cleans` | `:12735` | Two roots, one shared universe proof; zero cleans. |
-| `simulation_parity_missing_and_invalid_markers_both_skip` | `:10075` | A missing marker is cleanable in Simulate; an invalid signature skips in Simulate and CargoPreview. |
-| `the_listing_never_spawns_a_clean` | `:6912` | The interactive listing never spawns a clean. |
-| `metadata_failure_blocks_boundary_with_zero_spawns` | `:6465` | A metadata failure inside the boundary blocks with zero spawns. |
-| `nested_outputs_skip_at_unit_gate_with_zero_spawns` | `:7997` | A nested output is rejected at the unit gate with zero spawns. |
+| `unresolved_scope_note_is_reported_without_blocking_any_mode` | `:7092` | All three modes; a reported in-boundary note never blocks and no clean runs. |
+| `initial_shared_overlap_is_decided_conservatively_without_proof` | `:12189` | `proof_workspaces_refreshed == 0` — the gate blocks before any ownership proof. |
+| `fresh_size_policy_rejects_shrunk_output_before_any_cargo_clean` | `:10650` | All three modes; policy rejection precedes any clean. |
+| `fresh_source_and_output_age_policy_rejects_before_any_cargo_clean` | `:10700` | All three modes. |
+| `preview_is_default_and_simulate_invokes_no_clean` | `:7048` | Simulate: no clean call. |
+| `simulation_parity_valid_private_reaches_cleanable_with_zero_clean_calls` | `:10143` | Simulate reaches cleanable with zero clean calls. |
+| `combined_roots_share_one_ownership_proof_and_simulation_never_cleans` | `:12758` | Two roots, one shared universe proof; zero cleans. |
+| `simulation_parity_missing_and_invalid_markers_both_skip` | `:10098` | A missing marker is cleanable in Simulate; an invalid signature skips in Simulate and CargoPreview. |
+| `the_listing_never_spawns_a_clean` | `:6935` | The interactive listing never spawns a clean. |
+| `metadata_failure_blocks_boundary_with_zero_spawns` | `:6488` | A metadata failure inside the boundary blocks with zero spawns. |
+| `nested_outputs_skip_at_unit_gate_with_zero_spawns` | `:8020` | A nested output is rejected at the unit gate with zero spawns. |
 
 **Precision required:** "zero-spawn" here means **zero `clean` invocations**, not
 zero processes. `cargo locate-project` and `cargo metadata` still run during
 discovery and resolution, and the selector branch uses `runtime_cargo_release`
-(`:2331-2334`, `:5395-5422`) to query `cargo --version`. No test in this module asserts
+(`:2331-2334`, `:5418-5445`) to query `cargo --version`. No test in this module asserts
 that *no* subprocess is created.
 
 **Relationship between the two functions.** `execute_pre_spawn_decision` is
 `final_cleanup_proof` with fresh counters; `final_cleanup_proof` is
 `final_cleanup_proof_roots` with a locally built universe and
 `refresh_candidate = false`. The gate logic is identical in all three — the same
-numbered gate set (1–12 in the source comments, `:3376-3378`–`:3541`), same
+numbered gate set (1–12 in the source comments, `:3375-3377`–`:3540`), same
 `unit_block_reason_roots` first line. The only differences
 are who supplies the universe and whether the candidate is re-resolved
-individually. `final_cleanup_proof_roots` at `:4940` is the single authority
-consumed by any spawn, and `:3376-3378` says so.
+individually. `final_cleanup_proof_roots` at `:4939` is the single authority
+consumed by any spawn, and `:3375-3377` says so.
 
 ---
 
@@ -776,9 +776,9 @@ learned root"*, so an exclude-list is the honest shape.
 Four properties are load-bearing, and each is a separate guarantee:
 
 1. **It is applied AFTER ownership classification.** The selection is consulted
-   at `cleanup.rs:3357-3362`, in the loop that partitions the resolved units into
+   at `cleanup.rs:3356-3361`, in the loop that partitions the resolved units into
    `units` and `unselected` — *after* `build_groups` has classified ownership
-   across the complete resolved universe (`cleanup.rs:3354-3367`). A shared
+   across the complete resolved universe (`cleanup.rs:3353-3366`). A shared
    output between a proven root and an unproven one therefore stays `Shared`.
    An idle shared artifact directory is still cleanable. Applying the exclusion earlier — to the roots, or
    to discovery — would be the ADR 006 defect.
@@ -887,15 +887,15 @@ Ownership resolution does complete before the loop, so `config.toml:41` is
 accurate. But selection is *split*: glob and capability filtering plus the first
 size check are pre-proof; the authoritative size check and the age check are
 post-proof. No path lets a selector narrow a proof — a selector only reaches
-`clean_args` (`:4026-4052`) and affects the spawn.
+`clean_args` (`:4025-4051`) and affects the spawn.
 
 ### `CleanupSelector` and globset
 
 `Profile(String)` / `Package(String)` filter what the *invocation* cleans, not
 which units are considered: `--profile <p>` / `--package <q>`. Package specs
 are resolved against the workspace's own package list before any spawn, via
-`resolve_package_spec` (`:5431-5462`): exact name, exact id, `name@version`, and
-`name@1.2`-style partial versions through `semver_spec_matches` (`:5476`, which
+`resolve_package_spec` (`:5454-5485`): exact name, exact id, `name@version`, and
+`name@1.2`-style partial versions through `semver_spec_matches` (`:5499`, which
 accepts a 1- or 2-component numeric prefix). Ambiguity is rejected twice —
 multiple matches, and, even with one match, a duplicate package *name* anywhere
 in the workspace. A spec that fails becomes `SelectorInvalid` (`:2656-2663`).
@@ -904,12 +904,12 @@ Selectors interact with policy in a way that is easy to miss: a selector plus a
 non-zero `min_reclaimable_bytes` skips the unit with
 `SelectorEstimateUnavailable` (`:2668-2673`), because `before_bytes` is the whole
 output union, not the selector's share. There is also a runtime capability gate:
-`runtime_cargo_release` (`:5395-5423`) parses `cargo --version` and asks
+`runtime_cargo_release` (`:5418-5446`) parses `cargo --version` and asks
 `workspace::clean_capabilities_from_version` (`workspace.rs:255-260`); an
 unsupported runtime yields `SelectorUnsupported` before the unit is considered
 (`:1888-1907`).
 
-Matching uses `globset`. `compile_policy_globs` (`:3587-3597`) builds a
+Matching uses `globset`. `compile_policy_globs` (`:3586-3596`) builds a
 `GlobSet` per field, mapping a bad pattern to
 `AppError::Config("invalid cleanup policy glob ...")`. Patterns match
 `unit.root` — the **workspace root**, not the output directory (`:1879`,
@@ -931,8 +931,8 @@ flag**; it means "policy made this call."
 | Field | Set at | Meaning |
 | --- | --- | --- |
 | `results` | loop `:1833-2345` | One `CleanResult` per unit that produced a row. |
-| `diagnostics` | `:2358`, `:3333` | Diagnostic count; also incremented on post-clean measurement failure (`:3333`). |
-| `failed` | `:2359`, `:3264`, `:3264` | Cargo spawn/exit failures. Drives exit code 1. |
+| `diagnostics` | `:2358`, `:3332` | Diagnostic count; also incremented on post-clean measurement failure (`:3332`). |
+| `failed` | `:2359`, `:3263`, `:3263` | Cargo spawn/exit failures. Drives exit code 1. |
 | `mode` | `:294` | The run's `CleanMode`. |
 | `counters` | `:2374-2376`, `:2361`, `:2522` | `ScanCounters` including all `proof_*` fields. |
 | `scope_blocked` | `:2125`, `:2138`, `:2152`, `:2175`, `:2220`, `:2714`, `:2776`, `:2840` | `Some` only for a typed whole-scope block. Renders alone and returns early. |
@@ -958,19 +958,19 @@ and `output_union_before_bytes` carries the union.
 
 ### Can any code path reach a clean spawn or a deletion without a fresh proof?
 
-**No.** The clean spawn's three `runner` arms (`cleanup.rs:3237`, `cleanup.rs:3239`,
-`cleanup.rs:3241`) sit inside `CleanMode::CargoPreview | CleanMode::Execute`
+**No.** The clean spawn's three `runner` arms (`cleanup.rs:3236`, `cleanup.rs:3238`,
+`cleanup.rs:3240`) sit inside `CleanMode::CargoPreview | CleanMode::Execute`
 (`cleanup.rs:3083`); `proof` is bound at `cleanup.rs:2475` and passed by value
 to `cleanup_dispatch_phase` (`cleanup.rs:2500-2502`) with no `continue`.
-Other production calls: the proof-refresh meter (`cleanup.rs:4155`, `cleanup.rs:4169`)
-and the selector-gated `--version` query (`cleanup.rs:5429`). `ExecutionProof`
-(`cleanup.rs:3949-3953`) says "earlier `RawGroup` data cannot drive mutation
+Other production calls: the proof-refresh meter (`cleanup.rs:4154`, `cleanup.rs:4168`)
+and the selector-gated `--version` query (`cleanup.rs:5452`). `ExecutionProof`
+(`cleanup.rs:3948-3952`) says "earlier `RawGroup` data cannot drive mutation
 decisions", and the spawn arm's `CleanResult` literals copy from `proof.*`,
-never `unit.*`; `unit_block_reason_roots` is gate 1 (`cleanup.rs:4982`).
+never `unit.*`; `unit_block_reason_roots` is gate 1 (`cleanup.rs:4981`).
 
 Two gates sit *between* the proof and the spawn, both re-verifying rather than
-re-proving: `prove_covering_roots` (`:5137-5205`) and `require_cargo_markers`
-(`:5576-5583`). Both are the same functions the proof uses, so both refuse the
+re-proving: `prove_covering_roots` (`:5136-5204`) and `require_cargo_markers`
+(`:5599-5606`). Both are the same functions the proof uses, so both refuse the
 same states with the same codes. A failure in either skips the unit instead of
 spawning.
 
@@ -985,7 +985,7 @@ and `cargo --version` for selector capability. The invariant is about the
 `CleanMode::Simulate` to an arm (`:3064-3082`) containing no `runner` call at
 all — it pushes a `CleanResult` and moves on. `clean_args` is reachable only from
 the `CargoPreview | Execute` arm (`:2244`) and adds `--dry-run --verbose` only
-for `CargoPreview` (`:5319-5322`). So `Simulate` is prevented twice over: it
+for `CargoPreview` (`:5342-5345`). So `Simulate` is prevented twice over: it
 never reaches the dispatch, and if it somehow did, the arg builder would not
 produce a non-dry-run clean. No flag combination turns `Simulate` into a clean;
 `cli.rs:149-162` makes the mode flags mutually exclusive. `Simulate` does run
@@ -1004,7 +1004,7 @@ on the selection and on whether the unknown's output can be named.
   `Ancestry`) still abort the boundary when an in-boundary discovery
   diagnostic remains, or when an in-boundary `MergeAll` participant's claim
   is unbounded (`:2140-2165`). `resolve_cleanup_scope` returns no units in
-  that unbounded case (`:3506-3518`).
+  that unbounded case (`:3505-3517`).
 - A finite claim does not abort. `classify_output_claims` (`:380-416`)
   groups located manifests by the workspace root locate named, and
   `finite_output_directories` (`:272-375`) names `CARGO_TARGET_DIR`, else
@@ -1017,7 +1017,7 @@ on the selection and on whether the unknown's output can be named.
   `skipped_output_claim` (`cleanup.rs:3038`).
 - `cargo cleanme --full` is `CleanupSelection::PerLearnedRoot`
   (`src/cli.rs:690-697`). `boundary_admits` treats it like `All`
-  (`:3353`). `attribute_learned_root_blocks` (`:452-453`) attributes unbounded
+  (`:3352`). `attribute_learned_root_blocks` (`:452-453`) attributes unbounded
   unknowns and walk diagnostics to the proven learned roots that contain
   them. Those units are `skipped_root_blocked` (`cleanup.rs:2251-2263`). Other proven
   roots proceed. An unattributable diagnostic is
@@ -1031,24 +1031,24 @@ Pinned by `an_unbounded_unknown_blocks_only_its_learned_root`,
 
 **(b) Incomplete *outside* the boundary → reported, never blocking.** This is
 ADR 007's central correction. The three-way split is computed by
-`split_unresolved_for_boundary` (`:3712-3742`) over `boundary_admits`
-(`:3682-3705`):
+`split_unresolved_for_boundary` (`:3711-3741`) over `boundary_admits`
+(`:3681-3704`):
 
 | Bucket | Predicate | Effect |
 | --- | --- | --- |
-| Out-of-boundary | `!boundary_admits(selection, &participant.manifest)` (`:3726-3728`) | Informational `out_of_scope` diagnostic; **never blocks** (`:3868-3877`). |
+| Out-of-boundary | `!boundary_admits(selection, &participant.manifest)` (`:3725-3727`) | Informational `out_of_scope` diagnostic; **never blocks** (`:3867-3876`). |
 | In-boundary `MergeAll` | `workspace::attribute_unknown` returns `UnknownDisposition::MergeAll` (`src/workspace.rs:537-545`) | A finite claim holds intersecting units (`skipped_output_claim`). An unbounded claim blocks the current boundary. On `PerLearnedRoot` that boundary is the proven learned root (`cleanup.rs:2200-2269`). |
 | In-boundary `PassengerOf` / `ScopeNote` | `attribute_unknown` names an owner or a scope note (`src/workspace.rs:537-563`) | Reported, never blocking. `RefusedByCargo` does not grow a claim. |
 
-The counts that drive the decision are: `unbounded_blocking_count` (`:3773-3782`),
-`boundary_discovery_diagnostic_count` (`:3785-3810`), and the out-of-scope
+The counts that drive the decision are: `unbounded_blocking_count` (`:3772-3781`),
+`boundary_discovery_diagnostic_count` (`:3784-3809`), and the out-of-scope
 diagnostic count (`:1310-1315`). The count of out-of-boundary unprovables
 travels to the report as `out_of_scope_unresolved` (`:2364`) and is rendered as
 one bounded human line (`:658-663`) so "the boundary is clean" can never read as
 "the system is clean". The flagship twin is
-`out_of_anchor_poison_does_not_block_anchor` (`:7636`), which fails against the
+`out_of_anchor_poison_does_not_block_anchor` (`:7659`), which fails against the
 old whole-scope rule by construction; the twin
-`scope_note_in_second_root_does_not_block_first_root` (`:12860`) covers the
+`scope_note_in_second_root_does_not_block_first_root` (`:12883`) covers the
 cross-root case.
 
 **(c) Incomplete at *proof* time → the transaction aborts.** The hoisted
@@ -1057,7 +1057,7 @@ makes `hoisted.get()` (`:2017`) fail for *every* candidate, and the engine
 raises a typed `ScopeBlock` and returns (`:2901-2906`) rather than emitting N
 skipped rows. This is the M-2 correction: an unprovable universe is a scope
 block (exit 1), not a run of silent per-unit skips. Pinned by
-`universe_workspace_that_cannot_reresolve_fails_closed` (`:12120`).
+`universe_workspace_that_cannot_reresolve_fails_closed` (`:12143`).
 
 **(d) The zero-unit edge.** A run that proves zero units while anything is
 unproven proves nothing: `units.is_empty() && unselected.is_empty() &&
@@ -1085,13 +1085,13 @@ block decision is boundary-scoped.
 
 Mechanically, in `clean_with_roots_policy_selector_guarded` (`:2317`):
 
-1. `resolve_cleanup_scope` (`:3832`) splits every unresolved participant three
-   ways (`split_unresolved_for_boundary`, `:3712-3742`): out-of-boundary
+1. `resolve_cleanup_scope` (`:3831`) splits every unresolved participant three
+   ways (`split_unresolved_for_boundary`, `:3711-3741`): out-of-boundary
    manifests become informational `out_of_scope` diagnostics; in-boundary
    passengers and scope notes join `unresolved_ownership` as
    reported-but-never-blocking. An unbounded in-boundary `MergeAll` returns
    no units, except on `PerLearnedRoot`, where units are still built so the
-   other learned roots can proceed (`:3506-3520`). A finite claim never
+   other learned roots can proceed (`:3505-3519`). A finite claim never
    suppresses unit construction. Grouping still sees every resolved
    workspace.
 2. The scan-time block sites then attribute. On `PerLearnedRoot`,
@@ -1100,13 +1100,13 @@ Mechanically, in `clean_with_roots_policy_selector_guarded` (`:2317`):
    rest (`:2118-2247`). On every other selection, an in-boundary discovery
    diagnostic or an unbounded claim returns the typed scope block
    (`:2140-2165`). Out-of-boundary participants are already diagnostics.
-3. `refresh_combined_universe` (`:4273-4399`) re-applies the boundary rule against
+3. `refresh_combined_universe` (`:4272-4398`) re-applies the boundary rule against
    the fresh workspaces instead of carrying a scan-time tolerated list:
    out-of-boundary and in-boundary passenger/note unknowns stay tolerated; only a
    fresh in-boundary `MergeAll` invalidates the refresh. H-2 rediscovery stays
    combined (mid-run change detection is not poison reporting) — see
-   `universe_manifests_stable` (`:3426`) and
-   `mid_run_manifest_growth_blocks_remaining_scope` (`:7337`).
+   `universe_manifests_stable` (`:3425`) and
+   `mid_run_manifest_growth_blocks_remaining_scope` (`:7360`).
 4. The output environment is re-verified before every unit dispatch
    (`output_env_matches` `:852`, against a snapshot taken at `cleanup.rs:2380`); any
    mismatch blocks the remaining units before any further spawn, in every mode
@@ -1120,8 +1120,8 @@ and out-of-boundary poison travels in `diagnostics` as `out_of_scope`
 (`DiagnosticCategory::OutOfScope`, `domain.rs`). Exit aggregation is
 untouched: `scope_blocked` stays set, so exit 1 falls out structurally.
 `-i` lists the selected units and refuses on a boundary block exactly as before
-(`list_cleanup_candidates` `:3451`, `listing_offers_rows_with_no_block` `:8422`,
-`listing_refuses_blocked_boundary` `:6829`).
+(`list_cleanup_candidates` `:3450`, `listing_offers_rows_with_no_block` `:8445`,
+`listing_refuses_blocked_boundary` `:6852`).
 
 **What M015/M016 left behind.** The M015 proof-island certificate and the M016
 `--partitioned` flag were removed before publication; the flag and the `islands`
@@ -1140,34 +1140,34 @@ The candidate is skipped; the run continues to the next unit.
 
 | Change | Line | Message |
 | --- | --- | --- |
-| Member set changed | `:3661-3666` | "workspace changed before cleanup; skipped: member set changed" |
-| Package identity set changed | `:3669-3672` | "…Cargo package identity set changed" |
-| Target redirected | `:3682` | "…target changed (was X, now Y)" |
-| Build dir changed | `:3682-3683` | "…build-dir changed (was X, now Y)" |
-| Group count changed | `:3689-3694` | "…physical output group set changed" |
-| Ownership degraded | `:3699-3705` | "ownership changed before cleanup; skipped: output X is now Y" |
-| Another workspace now overlaps | `:3719-3734` | "…another discovered workspace (W) now overlaps cleaned output P" |
-| Another workspace's source inside the region | `:3739-3750` | "…source tree S of another discovered workspace (W) lies inside cleaned output C" |
-| Covering root gone/type/symlink | `:3925-3947` → `:3597-3625` | "preflight changed: …" |
-| Source became active | `:3799-3806` | "…source became active" |
-| Output became active | `:3846-3851` | "…output became active" |
+| Member set changed | `:3660-3665` | "workspace changed before cleanup; skipped: member set changed" |
+| Package identity set changed | `:3668-3671` | "…Cargo package identity set changed" |
+| Target redirected | `:3681` | "…target changed (was X, now Y)" |
+| Build dir changed | `:3681-3682` | "…build-dir changed (was X, now Y)" |
+| Group count changed | `:3688-3693` | "…physical output group set changed" |
+| Ownership degraded | `:3698-3704` | "ownership changed before cleanup; skipped: output X is now Y" |
+| Another workspace now overlaps | `:3718-3733` | "…another discovered workspace (W) now overlaps cleaned output P" |
+| Another workspace's source inside the region | `:3738-3749` | "…source tree S of another discovered workspace (W) lies inside cleaned output C" |
+| Covering root gone/type/symlink | `:3924-3946` → `:3596-3624` | "preflight changed: …" |
+| Source became active | `:3798-3805` | "…source became active" |
+| Output became active | `:3845-3850` | "…output became active" |
 | Marker invalid | `read_cache_marker` | "Cargo CACHEDIR.TAG is not a regular file…" or "…cache marker signature…" A missing marker is not this row. |
 
 Covered by `RaceRunner`-based tests: `race_target_replacement_skips_before_clean`
-`:10330`, `race_covering_root_disappears_skips` `:10572`,
-`race_output_becomes_recent_skips` `:10587`,
-`race_source_becomes_recent_skips` `:10609`,
-`race_marker_disappears_and_changes_skip` `:10803`,
-`race_covering_becomes_symlink_skips_and_changes_classification` `:10834`.
+`:10353`, `race_covering_root_disappears_skips` `:10595`,
+`race_output_becomes_recent_skips` `:10610`,
+`race_source_becomes_recent_skips` `:10632`,
+`race_marker_disappears_and_changes_skip` `:10826`,
+`race_covering_becomes_symlink_skips_and_changes_classification` `:10857`.
 The cross-workspace variants use `StagedCargo` instead:
-`cross_workspace_overlap_race_into_target_skips_candidate` `:11951`,
-`cross_workspace_overlap_race_into_distinct_build_skips_candidate` `:11991`,
-`candidate_target_or_build_change_still_skips` `:12205`.
+`cross_workspace_overlap_race_into_target_skips_candidate` `:11974`,
+`cross_workspace_overlap_race_into_distinct_build_skips_candidate` `:12014`,
+`candidate_target_or_build_change_still_skips` `:12228`.
 `BuildChangingRunner` covers the build-dir capability flip (Equal → Distinct) in
-`simulation_parity_changed_build_dir_and_unsupported_capability_both_skip` `:10464`.
+`simulation_parity_changed_build_dir_and_unsupported_capability_both_skip` `:10487`.
 `MetadataMutationRunner` covers a workspace-root change, a newly added member,
 and malformed metadata JSON from the second metadata call onward, in
-`direct_metadata_refresh_detects_workspace_root_and_member_changes` `:10357`.
+`direct_metadata_refresh_detects_workspace_root_and_member_changes` `:10380`.
 
 ### Are two units sharing physical bytes prevented from racing?
 
@@ -1178,27 +1178,27 @@ and malformed metadata JSON from the second metadata call onward, in
    `unit_block_reason_roots:946` for every unit that touches it.
 2. **Initial-graph decision.** Overlap present in the *initial* complete graph is
    decided conservatively from that graph alone, before any proof work —
-   `initial_shared_overlap_is_decided_conservatively_without_proof` (`:12166`)
+   `initial_shared_overlap_is_decided_conservatively_without_proof` (`:12189`)
    asserts `proof_workspaces_refreshed == 0`, i.e. the gate blocks before the
    proof is even built. A shared pair cannot reach a spawn via either unit.
-3. **Fresh re-check.** Proof step 7 (`:4969-4974`) re-derives the graph and
+3. **Fresh re-check.** Proof step 7 (`:4968-4973`) re-derives the graph and
    re-checks that *no other* workspace overlaps the candidate's covering union in
    either direction, including symlink and unresolvable roots the graph cannot
    represent. The unit loop at `:1833` is strictly sequential — no unit spawns
    until the previous spawn has returned.
 
-`PerPathFailRunner` (`:9245-9248`) tests a different property: that one unresolvable
+`PerPathFailRunner` (`:9268-9271`) tests a different property: that one unresolvable
 manifest blocks a *sibling* workspace that is perfectly clean — the completeness
 property of the third question, not a byte race. The byte-race property is
-covered by `StagedCargo`'s multi-workspace fixtures (`cleanup.rs:12066`, `cleanup.rs:12106`; stage at `cleanup.rs:12086`, `cleanup.rs:12124`).
+covered by `StagedCargo`'s multi-workspace fixtures (`cleanup.rs:12089`, `cleanup.rs:12129`; stage at `cleanup.rs:12109`, `cleanup.rs:12147`).
 
 ### Is deletion by `cargo clean`, by `std::fs::remove_dir_all`, or both?
 
 **By `cargo clean` only.** Verified three ways: `grep -n 'remove_dir_all'
-src/cleanup.rs` finds only four hits, all inside the test module (`:7928`,
-`:8191`, `:9480`, `:9501`), and the module's own trailing comment `:3810`
+src/cleanup.rs` finds only four hits, all inside the test module (`:7951`,
+`:8214`, `:9503`, `:9524`), and the module's own trailing comment `:3809`
 says "direct deletion remains prohibited (no `remove_dir_all` in production)";
-the only mutation path is the child process at `:3235-3242`; and ADR 001
+the only mutation path is the child process at `:3234-3241`; and ADR 001
 `:135-167` requires "invokes Cargo rather than recursively deleting output…
 Cargo-cleanme never deletes Cargo output trees directly."
 
@@ -1208,7 +1208,7 @@ bookkeeping) stay consistent by construction, and the tool cannot accidentally
 delete a `target/` tree Cargo believes is live. The cost is inheriting Cargo's
 deletion semantics wholesale, including future changes to what `cargo clean`
 removes — the intended trade (ADR 001 `:247`). The module does read the
-filesystem (measures, reads `CACHEDIR.TAG` `:4211`, touches mtimes through
+filesystem (measures, reads `CACHEDIR.TAG` `:4210`, touches mtimes through
 measurement) but never writes.
 
 ### Worst case if the process is killed mid-transaction
@@ -1225,8 +1225,8 @@ cleanup happened but no `after_bytes`/`observed_decrease` is reported —
 under-reporting, never over-reporting.
 
 The two variables that could redirect a child to the wrong directory are both
-pinned: `--target-dir` (`:4041-4042`), `CARGO_TARGET_DIR` (`:331-334`),
-`CARGO_BUILD_BUILD_DIR` (`:341-344`). `--locked` (`cleanup.rs:5356`) prevents a
+pinned: `--target-dir` (`:4040-4041`), `CARGO_TARGET_DIR` (`:331-334`),
+`CARGO_BUILD_BUILD_DIR` (`:341-344`). `--locked` (`cleanup.rs:5379`) prevents a
 lockfile update. I found no non-atomic window here that could leave a workspace
 in an unintended state.
 
@@ -1240,17 +1240,17 @@ code says so.**
 | `validate_cleanup_root:2627-2645` | A clean ROOT must be absolute (`:2692-2697`) and a real, non-symlink directory (`:2702-2707`). |
 | `covering_is_authorized_roots:836-841` | A symlink allowed root is `Err`. |
 | `workspace.rs:1547-1555` | A symlink output root marks the whole workspace `Uncertain` upstream. |
-| Proof `:3785` → `prove_covering_roots:3478-3506` | Every covering root re-checked with `symlink_metadata`; a symlink is "preflight changed: covering root became symlink". |
-| Proof `:4878-4887` | Symlink/unresolvable *other* roots compared via `provable_output_paths` so they cannot be silently ignored. |
-| `measure_union:3723-3741` | Post-clean measurement refuses a path that changed type or became a symlink (`:4240-4242`). |
+| Proof `:3784` → `prove_covering_roots:3478-3506` | Every covering root re-checked with `symlink_metadata`; a symlink is "preflight changed: covering root became symlink". |
+| Proof `:4877-4886` | Symlink/unresolvable *other* roots compared via `provable_output_paths` so they cannot be silently ignored. |
+| `measure_union:3723-3741` | Post-clean measurement refuses a path that changed type or became a symlink (`:4239-4241`). |
 | Pre-spawn `:1851-1855` | The covering-root proof is re-run at the last moment, immediately before the spawn. |
 
-Tests: `symlink_allowed_root_rejected_and_shared_forbidden` `:8767`,
-`symlink_build_identity_skips_entire_unit` `:11739`,
-`cross_workspace_symlink_into_candidate_output_fails_closed` `:12023`,
-`cross_workspace_symlinked_ancestor_into_candidate_output_fails_closed` `:12093`,
-`race_covering_becomes_symlink_skips_and_changes_classification` `:10834`,
-`prove_covering_roots_refuses_symlink_swap_with_change_code` `:9000`. The
+Tests: `symlink_allowed_root_rejected_and_shared_forbidden` `:8790`,
+`symlink_build_identity_skips_entire_unit` `:11762`,
+`cross_workspace_symlink_into_candidate_output_fails_closed` `:12046`,
+`cross_workspace_symlinked_ancestor_into_candidate_output_fails_closed` `:12116`,
+`race_covering_becomes_symlink_skips_and_changes_classification` `:10857`,
+`prove_covering_roots_refuses_symlink_swap_with_change_code` `:9023`. The
 honest limit is `:1822-1824`: between the symlink check and the child's own
 `open()` there is a window, minimized rather than eliminated. Closing it entirely
 would require `cargo clean` to re-verify, outside this design.
@@ -1271,9 +1271,9 @@ Two secondary facts: the *invocation* is still
 Cargo believes belongs to that workspace — the module's job is to ensure that
 belief is safe, which it does by proving the union before the spawn and freezing
 the target via two independent mechanisms. And `build` output is a distinct root
-from `target` inside the same unit (`:3961-3962`), covered by the same
+from `target` inside the same unit (`:3960-3961`), covered by the same
 workspace-root rule, with the union deduplicated so an equal build==target counts
-once (`equal_and_nested_target_build_are_one_unit_and_one_invocation` `:11909`).
+once (`equal_and_nested_target_build_are_one_unit_and_one_invocation` `:11932`).
 
 ### Is the exit-code behaviour correct?
 
@@ -1305,7 +1305,7 @@ safety hole.
 ## 10. Testing
 
 **Numbers (verified by grep):** 158 `#[test]` functions; the test module opens at
-`:5608` (`#[cfg(test)]` at 5545), so production is everything outside
+`:5631` (`#[cfg(test)]` at 5545), so production is everything outside
 every `#[cfg(test)]` scope — 5540 lines — and the test module runs 5546–14289
 (8744 lines, 61% of the file). One earlier item is test-only but is *not* the
 module: the `#[cfg(test)]` helper `runtime_clean_capabilities` at 5364–5367.
@@ -1317,20 +1317,20 @@ gates run without sleeping.
 
 | Group | Tests (line) |
 | --- | --- |
-| Authorization cannot promote Uncertain | `idle_external_and_shared_are_authorized_and_uncertain_is_not`; `private_bounded_inside_workspace_is_authorized` `:8649`; `external_unproven_outside_root_never_authorized_by_allowed_root` `:8703`; `symlink_allowed_root_rejected_and_shared_forbidden` `:8766`; `external_outside_root_allowed_via_configured_root` `:9952`; `missing_and_file_allowed_roots_authorize_nothing_but_are_not_fatal` `:9064`; `authorization_infrastructure_failure_scope_blocks_instead_of_per_unit_skip` `:13099-13103`; `external_unproven_skip_code_names_ownership_not_authorization` `:7273`; `ownership_degraded_code_matches_scan_time_vocabulary` `:13202-13203`; `covering_inspect_failure_maps_permission_denied_to_uncertain` `:13186-13187` |
-| Ownership gating / unit gate | `gate_blocks_mixed_class_units_in_every_combination` `:10015`; `private_target_with_external_unproven_build_skips_entire_unit` `:11602`; `private_target_with_shared_build_skips_entire_unit` `:11638`; `external_unproven_target_with_private_build_skips_entire_unit` `:11669`; `uncertain_build_identity_skips_entire_unit` `:11697`; `symlink_build_identity_skips_entire_unit` `:11738`; `gate_blocks_unmeasured_and_unmapped_unit_members` `:11878`; `distinct_private_target_and_build_is_one_cleanable_unit` `:11510`; `equal_and_nested_target_build_are_one_unit_and_one_invocation` `:11908` |
-| Proof universe completeness | `universe_workspace_that_cannot_reresolve_fails_closed` `:12119`; `cross_workspace_symlink_into_candidate_output_fails_closed` `:12022`; `cross_workspace_unresolvable_root_into_candidate_output_fails_closed` `:12054`; `cross_workspace_symlinked_ancestor_into_candidate_output_fails_closed` `:12092`; `combined_roots_classify_cross_root_output_as_shared_in_every_mode` `:12808`; `scope_note_in_second_root_does_not_block_first_root` `:12859`; `refused_empty_manifest_is_reported_without_blocking_scope` `:9243`; `proof_fails_closed_when_a_member_source_no_longer_resolves` `:9023` |
-| Pre-spawn / proof refresh | `revalidation_detects_changed_target_and_skips` `:9138`; `direct_metadata_refresh_detects_workspace_root_and_member_changes` `:10356`; `initial_shared_overlap_is_decided_conservatively_without_proof` `:12165`; `candidate_target_or_build_change_still_skips` `:12204`; `missing_marker_skips_instead_of_failing` `:10015`; `race_marker_disappears_and_changes_skip` `:10802`; `race_covering_root_disappears_skips` `:10571`; `race_covering_becomes_symlink_skips_and_changes_classification` `:10833`; `fresh_size_policy_rejects_shrunk_output_before_any_cargo_clean` `:10626`; `fresh_source_and_output_age_policy_rejects_before_any_cargo_clean` `:10676`; `race_output_becomes_recent_skips` `:10586`; `race_source_becomes_recent_skips` `:10608`; `race_target_replacement_skips_before_clean` `:10329`; `new_manifest_after_proof_blocks_remaining_scope` `:13307-13309`; `prove_covering_roots_refuses_symlink_swap_with_change_code` `:8999`; `missing_output_identity_pair_compares_equal_not_unproven` `:5789` |
-| Coverage exclusion (M018) | `a_unit_under_an_unproven_root_is_reported_as_incomplete_coverage` `:6707`; `a_shared_output_with_an_unproven_root_stays_shared_and_is_not_cleaned` `:5404`; `the_coverage_exclusion_removes_candidates_and_names_the_cause` `:6823` |
-| Selection policy | `profile_selector_capability_is_bounded_to_qualified_runtime_versions` `:6176`; `package_specs_require_one_authoritative_workspace_identity` `:6193`; `package_selector_with_valid_workspace_index_evaluates_spec` `:13231-13240`; `excluded_workspace_still_makes_nonexcluded_shared_output_non_cleanable` `:10729`; `simulation_parity_changed_build_dir_and_unsupported_capability_both_skip` `:10463`; `policy_dispositions_have_stable_json_names` `:6125`; `ancestry_selection_matches_in_both_directions` `:5716`; `roots_selection_matches_exactly` `:5756`; `outside_selection_is_reported_rather_than_silently_dropped` `:5769` |
-| Mode semantics / parity | `preview_is_default_and_simulate_invokes_no_clean` `:7024`; `simulation_candidate_set_matches_execute_preflight` `:8499`; `simulation_parity_missing_and_invalid_markers_both_skip` `:10075`; `simulation_parity_valid_private_reaches_cleanable_with_zero_clean_calls` `:10120`; `simulation_parity_recent_source_and_output_both_skip` `:10169`; `combined_private_roots_keep_preview_simulate_execute_parity` `:12769`; `combined_roots_share_one_ownership_proof_and_simulation_never_cleans` `:12735`; `cli_modes_map_to_preview_simulate_execute` `:6095` |
-| Concurrency / cost | `proof_refresh_parallelism_is_bounded_and_results_stay_deterministic` `:12926`; `sequential_and_parallel_refreshes_produce_the_same_workspace_graph_and_disposition` `:13021`; `final_proof_cost_is_linear_in_the_number_of_workspaces` `:12606-12608` |
-| Accounting / reporting | `execution_reports_observed_decrease_deduped` `:8888`; `final_report_lists_all_groups_and_deduped_total` `:9556`; `union_accounting_counts_each_output_root_once` `:12225`; `post_clean_disappearing_sibling_is_measured_normally` `:12263`; `post_clean_measurement_uncertainty_fabricates_no_decrease` `:12284`; `stats_account_for_final_ownership_universe_proof_work` `:12697`; `cleanup_progress_is_determinate_through_observer_path` `:10870`; `scan_analysis_total_is_determinate_through_real_path` `:10905`; `blocked_scope_render_lists_unresolved_participants_with_workspace_hint` `:7151`; `blocked_scope_render_bounds_unresolved_participant_listing` `:7216`; `one_invocation_one_result_progress_total_and_no_sibling_row` `:11562` |
-| Real Cargo integration | `real_temp_project_preview_and_execute_with_redirected_target` `:9608`; `real_cargo_package_selector_preserves_sibling_workspace_artifacts` `:9801`; `multi_member_private_workspace_can_be_cleaned` `:9926` |
-| Selector composition (host-independent) | `a_selector_reaches_the_cargo_command_line` `:13449`; `profile_selector_capability_is_bounded_to_qualified_runtime_versions` `:6177` |
-| Root validation / frozen env | `clean_requires_absolute_root` `:8911`; `frozen_env_sets_target_and_build_dir` `:8847`; `frozen_env_pins_the_build_directory_so_an_inherited_redirect_cannot_apply` `:12671-12673`; `collapse_roots_fails_closed_when_a_root_no_longer_resolves` `:8954`; `violated_admission_premise_blocks_with_zero_cargo_spawns` `:9161`; `cleanup_root_symlink_with_trailing_slash_is_refused` `:8929` (`#[cfg(unix)]`) |
-| Misc | `cleanup_reason_codes_have_stable_contract_names` `:6146`; `source_tree_as_output_root_is_never_cleaned` `:12550-12553`; `another_workspaces_source_tree_inside_the_cleaned_region_is_never_cleaned` `:12309`; `proof_failures_distinguish_a_change_from_an_unproven_ownership` `:12644`; `cross_workspace_overlap_race_into_target_skips_candidate` `:11951`; `cross_workspace_overlap_race_into_distinct_build_skips_candidate` `:11991` |
-| Scoped proof default (M017 / ADR 007) | `scope_note_does_not_block_in_boundary_execute` `:7538`; `simulate_and_preview_predict_without_spawning_or_blocking` `:7691`; `out_of_anchor_poison_does_not_block_anchor` `:7636`; `refused_passenger_rides_along_without_blocking` `:7728`; `redirected_outputs_skip_both_sides_without_blocking` `:7785`; `nested_outputs_skip_at_unit_gate_with_zero_spawns` `:7997`; `metadata_failure_blocks_boundary_with_zero_spawns` `:6426`; `symlinked_output_produces_no_unit_while_sibling_cleans` `:8105`; `mid_run_growth_blocks_remaining_scope_with_reported_note` `:8159`; `proof_refuses_where_stale_universe_would_proceed` `:8207`; `passenger_host_never_cleans_alone_after_redirect` `:8243`; `environment_change_blocks_remaining_units` `:8309` + `environment_change_probe` `:8334`; `listing_offers_rows_with_no_block` `:8422`; `listing_refuses_blocked_boundary` `:6329-6339`; `empty_proof_universe_blocks_listing` `:6946`; `unresolved_scope_note_is_reported_without_blocking_any_mode` `:7069`; `the_candidate_listing_is_the_engines_own_unit_set` `:6328`; `the_listing_never_spawns_a_clean` `:6912`; `a_candidate_row_states_when_it_cannot_be_cleaned` `:6982`; `blocked_listing_detail_names_participants_and_hints_workspace_membership` `:5647`; `mid_run_manifest_growth_blocks_remaining_scope` `:7337`; `universe_stability_predicate_detects_growth_that_naive_stub_misses` `:7308`; `build_dir_move_detected_by_full_env_check_but_missed_by_target_only_naive` `:7267` |
+| Authorization cannot promote Uncertain | `idle_external_and_shared_are_authorized_and_uncertain_is_not`; `private_bounded_inside_workspace_is_authorized` `:8672`; `external_unproven_outside_root_never_authorized_by_allowed_root` `:8726`; `symlink_allowed_root_rejected_and_shared_forbidden` `:8789`; `external_outside_root_allowed_via_configured_root` `:9975`; `missing_and_file_allowed_roots_authorize_nothing_but_are_not_fatal` `:9087`; `authorization_infrastructure_failure_scope_blocks_instead_of_per_unit_skip` `:13122-13126`; `external_unproven_skip_code_names_ownership_not_authorization` `:7296`; `ownership_degraded_code_matches_scan_time_vocabulary` `:13225-13226`; `covering_inspect_failure_maps_permission_denied_to_uncertain` `:13209-13210` |
+| Ownership gating / unit gate | `gate_blocks_mixed_class_units_in_every_combination` `:10038`; `private_target_with_external_unproven_build_skips_entire_unit` `:11625`; `private_target_with_shared_build_skips_entire_unit` `:11661`; `external_unproven_target_with_private_build_skips_entire_unit` `:11692`; `uncertain_build_identity_skips_entire_unit` `:11720`; `symlink_build_identity_skips_entire_unit` `:11761`; `gate_blocks_unmeasured_and_unmapped_unit_members` `:11901`; `distinct_private_target_and_build_is_one_cleanable_unit` `:11533`; `equal_and_nested_target_build_are_one_unit_and_one_invocation` `:11931` |
+| Proof universe completeness | `universe_workspace_that_cannot_reresolve_fails_closed` `:12142`; `cross_workspace_symlink_into_candidate_output_fails_closed` `:12045`; `cross_workspace_unresolvable_root_into_candidate_output_fails_closed` `:12077`; `cross_workspace_symlinked_ancestor_into_candidate_output_fails_closed` `:12115`; `combined_roots_classify_cross_root_output_as_shared_in_every_mode` `:12831`; `scope_note_in_second_root_does_not_block_first_root` `:12882`; `refused_empty_manifest_is_reported_without_blocking_scope` `:9266`; `proof_fails_closed_when_a_member_source_no_longer_resolves` `:9046` |
+| Pre-spawn / proof refresh | `revalidation_detects_changed_target_and_skips` `:9161`; `direct_metadata_refresh_detects_workspace_root_and_member_changes` `:10379`; `initial_shared_overlap_is_decided_conservatively_without_proof` `:12188`; `candidate_target_or_build_change_still_skips` `:12227`; `missing_marker_skips_instead_of_failing` `:10038`; `race_marker_disappears_and_changes_skip` `:10825`; `race_covering_root_disappears_skips` `:10594`; `race_covering_becomes_symlink_skips_and_changes_classification` `:10856`; `fresh_size_policy_rejects_shrunk_output_before_any_cargo_clean` `:10649`; `fresh_source_and_output_age_policy_rejects_before_any_cargo_clean` `:10699`; `race_output_becomes_recent_skips` `:10609`; `race_source_becomes_recent_skips` `:10631`; `race_target_replacement_skips_before_clean` `:10352`; `new_manifest_after_proof_blocks_remaining_scope` `:13330-13332`; `prove_covering_roots_refuses_symlink_swap_with_change_code` `:9022`; `missing_output_identity_pair_compares_equal_not_unproven` `:5812` |
+| Coverage exclusion (M018) | `a_unit_under_an_unproven_root_is_reported_as_incomplete_coverage` `:6730`; `a_shared_output_with_an_unproven_root_stays_shared_and_is_not_cleaned` `:5427`; `the_coverage_exclusion_removes_candidates_and_names_the_cause` `:6846` |
+| Selection policy | `profile_selector_capability_is_bounded_to_qualified_runtime_versions` `:6199`; `package_specs_require_one_authoritative_workspace_identity` `:6216`; `package_selector_with_valid_workspace_index_evaluates_spec` `:13254-13263`; `excluded_workspace_still_makes_nonexcluded_shared_output_non_cleanable` `:10752`; `simulation_parity_changed_build_dir_and_unsupported_capability_both_skip` `:10486`; `policy_dispositions_have_stable_json_names` `:6148`; `ancestry_selection_matches_in_both_directions` `:5739`; `roots_selection_matches_exactly` `:5779`; `outside_selection_is_reported_rather_than_silently_dropped` `:5792` |
+| Mode semantics / parity | `preview_is_default_and_simulate_invokes_no_clean` `:7047`; `simulation_candidate_set_matches_execute_preflight` `:8522`; `simulation_parity_missing_and_invalid_markers_both_skip` `:10098`; `simulation_parity_valid_private_reaches_cleanable_with_zero_clean_calls` `:10143`; `simulation_parity_recent_source_and_output_both_skip` `:10192`; `combined_private_roots_keep_preview_simulate_execute_parity` `:12792`; `combined_roots_share_one_ownership_proof_and_simulation_never_cleans` `:12758`; `cli_modes_map_to_preview_simulate_execute` `:6118` |
+| Concurrency / cost | `proof_refresh_parallelism_is_bounded_and_results_stay_deterministic` `:12949`; `sequential_and_parallel_refreshes_produce_the_same_workspace_graph_and_disposition` `:13044`; `final_proof_cost_is_linear_in_the_number_of_workspaces` `:12629-12631` |
+| Accounting / reporting | `execution_reports_observed_decrease_deduped` `:8911`; `final_report_lists_all_groups_and_deduped_total` `:9579`; `union_accounting_counts_each_output_root_once` `:12248`; `post_clean_disappearing_sibling_is_measured_normally` `:12286`; `post_clean_measurement_uncertainty_fabricates_no_decrease` `:12307`; `stats_account_for_final_ownership_universe_proof_work` `:12720`; `cleanup_progress_is_determinate_through_observer_path` `:10893`; `scan_analysis_total_is_determinate_through_real_path` `:10928`; `blocked_scope_render_lists_unresolved_participants_with_workspace_hint` `:7174`; `blocked_scope_render_bounds_unresolved_participant_listing` `:7239`; `one_invocation_one_result_progress_total_and_no_sibling_row` `:11585` |
+| Real Cargo integration | `real_temp_project_preview_and_execute_with_redirected_target` `:9631`; `real_cargo_package_selector_preserves_sibling_workspace_artifacts` `:9824`; `multi_member_private_workspace_can_be_cleaned` `:9949` |
+| Selector composition (host-independent) | `a_selector_reaches_the_cargo_command_line` `:13472`; `profile_selector_capability_is_bounded_to_qualified_runtime_versions` `:6200` |
+| Root validation / frozen env | `clean_requires_absolute_root` `:8934`; `frozen_env_sets_target_and_build_dir` `:8870`; `frozen_env_pins_the_build_directory_so_an_inherited_redirect_cannot_apply` `:12694-12696`; `collapse_roots_fails_closed_when_a_root_no_longer_resolves` `:8977`; `violated_admission_premise_blocks_with_zero_cargo_spawns` `:9184`; `cleanup_root_symlink_with_trailing_slash_is_refused` `:8952` (`#[cfg(unix)]`) |
+| Misc | `cleanup_reason_codes_have_stable_contract_names` `:6169`; `source_tree_as_output_root_is_never_cleaned` `:12573-12576`; `another_workspaces_source_tree_inside_the_cleaned_region_is_never_cleaned` `:12332`; `proof_failures_distinguish_a_change_from_an_unproven_ownership` `:12667`; `cross_workspace_overlap_race_into_target_skips_candidate` `:11974`; `cross_workspace_overlap_race_into_distinct_build_skips_candidate` `:12014` |
+| Scoped proof default (M017 / ADR 007) | `scope_note_does_not_block_in_boundary_execute` `:7561`; `simulate_and_preview_predict_without_spawning_or_blocking` `:7714`; `out_of_anchor_poison_does_not_block_anchor` `:7659`; `refused_passenger_rides_along_without_blocking` `:7751`; `redirected_outputs_skip_both_sides_without_blocking` `:7808`; `nested_outputs_skip_at_unit_gate_with_zero_spawns` `:8020`; `metadata_failure_blocks_boundary_with_zero_spawns` `:6449`; `symlinked_output_produces_no_unit_while_sibling_cleans` `:8128`; `mid_run_growth_blocks_remaining_scope_with_reported_note` `:8182`; `proof_refuses_where_stale_universe_would_proceed` `:8230`; `passenger_host_never_cleans_alone_after_redirect` `:8266`; `environment_change_blocks_remaining_units` `:8332` + `environment_change_probe` `:8357`; `listing_offers_rows_with_no_block` `:8445`; `listing_refuses_blocked_boundary` `:6352-6362`; `empty_proof_universe_blocks_listing` `:6969`; `unresolved_scope_note_is_reported_without_blocking_any_mode` `:7092`; `the_candidate_listing_is_the_engines_own_unit_set` `:6351`; `the_listing_never_spawns_a_clean` `:6935`; `a_candidate_row_states_when_it_cannot_be_cleaned` `:7005`; `blocked_listing_detail_names_participants_and_hints_workspace_membership` `:5670`; `mid_run_manifest_growth_blocks_remaining_scope` `:7360`; `universe_stability_predicate_detects_growth_that_naive_stub_misses` `:7331`; `build_dir_move_detected_by_full_env_check_but_missed_by_target_only_naive` `:7290` |
 
 ### What each fake runner exists to catch
 
@@ -1339,14 +1339,14 @@ counterexample generator.
 
 | Fake | Mechanism | Unique failure mode it catches |
 | --- | --- | --- |
-| `FakeCleanupRunner` `:5836` | Synthetic `locate-project`/`metadata` JSON; deletes `artifact.bin` on non-dry-run cleans; `unresolved_manifest` fails one manifest. | The baseline: that a real clean changes the filesystem and the reported decrease matches. The only fake making post-clean measurement non-trivial. `unresolved_manifest` drives the scope-block path. |
-| `ChangingTargetRunner` `:9098-9102` | First `metadata` returns the base target; **every later** one a different `target_directory`. | A target redirected by Cargo's *own resolution* between scan and proof — the TOCTOU failure at the module's heart, caught by a proof that trusted the scan's cached `OutputSet`. |
-| `RaceRunner` `:10248` | Arbitrary mutation closure on the **second and later** `metadata` calls — precisely the scan→proof window. Optional `second_target`/`second_build`. | Filesystem changes landing *between* two different Cargo invocations. The general race injector: covering-root deletion (`cleanup.rs:10687`), mtime bump to now (`cleanup.rs:10702`, `cleanup.rs:10724`), marker removal or content change (`cleanup.rs:10918`), covering root replaced by a symlink (`cleanup.rs:10949`), target replacement (`cleanup.rs:10386`). |
-| `PerPathFailRunner` `:9245` | `locate-project` fails for any manifest path containing `"bad"`; everything else resolves cleanly. | **Partial resolution** — the dangerous shape is one unresolvable manifest plus one perfectly cleanable workspace, and the temptation to clean the cleanable one. Asserts `unresolved_ownership == 1`, `results.is_empty()`, and a `scope_blocked` render. The direct test of §9's incomplete-universe answer. |
-| `BuildChangingRunner` `:10476` | `build_directory` starts equal to `target_directory`, becomes distinct on later `metadata` calls. Explicitly does *not* consume a metadata call for `clean`. | A build-dir capability flip (`Equal` → `Distinct`) mid-transaction, where the *shape* of the affected output changes rather than its location. Also guards a subtle fake bug: a fake counting a `clean` as a `metadata` call would corrupt the call-index arithmetic. |
-| `StagedCargo` `:10982` | Multi-workspace Cargo; `stage(index, from_call, target, build)` changes output from the Nth `metadata` onward; `fail_metadata_from`; `on_clean` hook mutates the filesystem *during* the clean; `removes_on_clean`; `dry_run_calls()` separates preview from real clean. | The general N-workspace instrument. Cross-workspace contamination (one workspace's change affecting another's proof), per-workspace metadata failure at a chosen call index, and mutation *between* proof and spawn. The `on_clean` hook is what makes the post-spawn window testable at all. |
-| `ParallelProbeRunner` `:11274-11277` | Wraps `StagedCargo` with an active/peak counter and a 4 ms sleep on `metadata`. | **Unbounded parallelism** — if the pool were unbounded or mis-chunked, `peak` would exceed `PROOF_REFRESH_CONCURRENCY_CAP`. Also asserts the peak equals what is reported in `counters`, i.e. that the *meter* is honest, not just bounded. The sleep is what makes `peak >= 2` non-flaky. |
-| `MetadataMutationRunner` `:11313` | Wraps `StagedCargo`; from the **second** `metadata` call onward mutates the returned JSON: change `workspace_root`, append a member to `packages`+`workspace_members` (also writing a real manifest file), or emit non-JSON. | The three ways a workspace's *identity* changes without its paths changing: root moved, membership grew, Cargo's own output unparseable. A proof comparing only paths, or trusting cached JSON, misses all three. |
+| `FakeCleanupRunner` `:5859` | Synthetic `locate-project`/`metadata` JSON; deletes `artifact.bin` on non-dry-run cleans; `unresolved_manifest` fails one manifest. | The baseline: that a real clean changes the filesystem and the reported decrease matches. The only fake making post-clean measurement non-trivial. `unresolved_manifest` drives the scope-block path. |
+| `ChangingTargetRunner` `:9121-9125` | First `metadata` returns the base target; **every later** one a different `target_directory`. | A target redirected by Cargo's *own resolution* between scan and proof — the TOCTOU failure at the module's heart, caught by a proof that trusted the scan's cached `OutputSet`. |
+| `RaceRunner` `:10271` | Arbitrary mutation closure on the **second and later** `metadata` calls — precisely the scan→proof window. Optional `second_target`/`second_build`. | Filesystem changes landing *between* two different Cargo invocations. The general race injector: covering-root deletion (`cleanup.rs:10710`), mtime bump to now (`cleanup.rs:10725`, `cleanup.rs:10747`), marker removal or content change (`cleanup.rs:10941`), covering root replaced by a symlink (`cleanup.rs:10972`), target replacement (`cleanup.rs:10409`). |
+| `PerPathFailRunner` `:9268` | `locate-project` fails for any manifest path containing `"bad"`; everything else resolves cleanly. | **Partial resolution** — the dangerous shape is one unresolvable manifest plus one perfectly cleanable workspace, and the temptation to clean the cleanable one. Asserts `unresolved_ownership == 1`, `results.is_empty()`, and a `scope_blocked` render. The direct test of §9's incomplete-universe answer. |
+| `BuildChangingRunner` `:10499` | `build_directory` starts equal to `target_directory`, becomes distinct on later `metadata` calls. Explicitly does *not* consume a metadata call for `clean`. | A build-dir capability flip (`Equal` → `Distinct`) mid-transaction, where the *shape* of the affected output changes rather than its location. Also guards a subtle fake bug: a fake counting a `clean` as a `metadata` call would corrupt the call-index arithmetic. |
+| `StagedCargo` `:11005` | Multi-workspace Cargo; `stage(index, from_call, target, build)` changes output from the Nth `metadata` onward; `fail_metadata_from`; `on_clean` hook mutates the filesystem *during* the clean; `removes_on_clean`; `dry_run_calls()` separates preview from real clean. | The general N-workspace instrument. Cross-workspace contamination (one workspace's change affecting another's proof), per-workspace metadata failure at a chosen call index, and mutation *between* proof and spawn. The `on_clean` hook is what makes the post-spawn window testable at all. |
+| `ParallelProbeRunner` `:11297-11300` | Wraps `StagedCargo` with an active/peak counter and a 4 ms sleep on `metadata`. | **Unbounded parallelism** — if the pool were unbounded or mis-chunked, `peak` would exceed `PROOF_REFRESH_CONCURRENCY_CAP`. Also asserts the peak equals what is reported in `counters`, i.e. that the *meter* is honest, not just bounded. The sleep is what makes `peak >= 2` non-flaky. |
+| `MetadataMutationRunner` `:11336` | Wraps `StagedCargo`; from the **second** `metadata` call onward mutates the returned JSON: change `workspace_root`, append a member to `packages`+`workspace_members` (also writing a real manifest file), or emit non-JSON. | The three ways a workspace's *identity* changes without its paths changing: root moved, membership grew, Cargo's own output unparseable. A proof comparing only paths, or trusting cached JSON, misses all three. |
 
 Two patterns deserve naming. The **"from the Nth metadata call"** idiom
 (`stage`, `fail_metadata_from`, the `MetadataMutation` threshold) is the module's
@@ -1367,11 +1367,11 @@ anything here: no PATH is built, no shebang is used, no byte-literal file name
 is created, and all fixtures are constructed through `std::fs` in Rust.
 
 Within `cleanup.rs` the platform guards are narrow and correct: `#[cfg(unix)]`
-appears eight times — `:6239-6245`, `:6423`, `:6563`, `:6630`, `:8192`, `:8953`,
-`:9226`, `:9300` — all on symlink-manipulating tests, which is right since
+appears eight times — `:6262-6268`, `:6446`, `:6586`, `:6653`, `:8215`, `:8976`,
+`:9249`, `:9323` — all on symlink-manipulating tests, which is right since
 creating a symlink and asserting `symlink_metadata(...).file_type().is_symlink()`
-are the platform-sensitive operations. The three real-Cargo tests (`:7498`,
-`:7157`, `:8247`) carry **no platform guard** and depend on the host Cargo
+are the platform-sensitive operations. The three real-Cargo tests (`:7521`,
+`:7180`, `:8270`) carry **no platform guard** and depend on the host Cargo
 supporting the flags cleanup passes.
 
 ### Honest gaps
@@ -1379,7 +1379,7 @@ supporting the flags cleanup passes.
 1. **The positive `allowed_output_roots` path is unverified end to end.** The
    only test supplying a non-empty `allowed_output_roots` for a group that passes
    the ownership filter is `external_outside_root_allowed_via_configured_root`
-   (`:7994-7995`) — and it asserts the group is **skipped**. No test shows a
+   (`:8017-8018`) — and it asserts the group is **skipped**. No test shows a
    `PrivateBounded` group with covering roots outside every clean root becoming
    `Cleaned` once an allowed root is configured. Given `config.toml:37-38` calls
    the field "operationally redundant" this is consistent, but it leaves the
@@ -1409,7 +1409,7 @@ recurring lesson — "a green test proves only that its own premises hold" — a
 "a case's pass condition proves the intended branch" are both *not* checked
 statically. Does that risk exist here? **Partly, in a narrower form.**
 
-- The *class* of risk is present in the real-Cargo tests. A test like `:7498`
+- The *class* of risk is present in the real-Cargo tests. A test like `:7521`
   uses `SystemCleanupRunner` against host cargo; if that invocation failed for an
   unrelated reason (lockfile semantics, a network-less index, an unsupported
   flag), the setup assertions could pass while the intended branch went
@@ -1424,7 +1424,7 @@ statically. Does that risk exist here? **Partly, in a narrower form.**
 - What is **not** defended: no test asserts a *premise* about the host cargo
   before relying on it. The closest is
   `profile_selector_capability_is_bounded_to_qualified_runtime_versions`
-  (`:4549-4552`), which tests the version parser in isolation rather than the host
+  (`:4548-4551`), which tests the version parser in isolation rather than the host
   version. Treat the three real-Cargo tests as environment-dependent and confirm
   they are not silently short-circuiting on the CI lanes.
 
@@ -1443,14 +1443,14 @@ statically. Does that risk exist here? **Partly, in a narrower form.**
    (`cleanup.rs:1717`) precedes `authorization.admits` (`cleanup.rs:1727`). One
    `cargo clean` touches every group — the C003 unit invariant.
 4. **Error strings feed the machine contract only at the refresh boundary.**
-   `proof_skip_code` (`:3627`) classifies pass-through Cargo/discovery strings
+   `proof_skip_code` (`:3626`) classifies pass-through Cargo/discovery strings
    by substring; proof gates themselves carry explicit codes
    (`ProofFailure::new`), so rewording a `format!` in
    `final_cleanup_proof_roots` cannot reclassify a `CleanupReasonCode`. When
    touching the refresh boundary or the "changed identity"/"vanished" cases,
    check `:2616-2618`.
 5. **A new `CleanupReasonCode` or `PolicyDisposition` variant must be added to
-   its contract test** (`:4746`, `:3920`) *and* to `output.rs:189` / `:267-278`.
+   its contract test** (`:4745`, `:3919`) *and* to `output.rs:189` / `:267-278`.
    Four reason codes and one disposition are currently missing from their tests.
 6. **The universe is shared, so a `ProofUniverse` failure is a run-wide scope
    block, not a unit failure.** Touching `hoisted.get()` (`:2017`) or the
@@ -1461,39 +1461,39 @@ statically. Does that risk exist here? **Partly, in a narrower form.**
    `final_cleanup_proof`; `execute_pre_spawn_decision` delegates through it). A
    refactor unifying the call sites must not drop the per-candidate
    re-resolution.
-8. **`cargo --version` is a real spawn at `:4112`, outside the proof**, gated on
+8. **`cargo --version` is a real spawn at `:4111`, outside the proof**, gated on
    `selector.is_some()` (`:1675-1679`). Any new runtime probe should follow the
    same gating so a zero-selector run keeps its spawn count at
    locate+metadata only.
 9. **`min_reclaimable_bytes` is checked twice on different numbers** — scan bytes
    at `:1941`, fresh proof bytes at `:1728`. Removing the second check would let a
    unit that *shrank* between scan and spawn pass a size policy.
-   `fresh_size_policy_rejects_shrunk_output_before_any_cargo_clean` (`:10627`)
+   `fresh_size_policy_rejects_shrunk_output_before_any_cargo_clean` (`:10650`)
    covers exactly this.
-10. **`frozen_env` (`:5232`) is the only thing between an inherited
+10. **`frozen_env` (`:5231`) is the only thing between an inherited
     `CARGO_BUILD_BUILD_DIR` and a silent redirect.** Both refusal branches
-    (`:3981-3988`, `:3682`) are load-bearing; covered by
-    `frozen_env_sets_target_and_build_dir` (`:8847`) and the M5/M9 test
-    (`:9691`). Likewise `--offline --locked` (`:3693-3697`) are unconditional
+    (`:3980-3987`, `:3681`) are load-bearing; covered by
+    `frozen_env_sets_target_and_build_dir` (`:8870`) and the M5/M9 test
+    (`:9714`). Likewise `--offline --locked` (`:3692-3696`) are unconditional
     and must not become conditional; a networked cleanup path is a behaviour
     change, not a fix.
 11. **Post-clean measurement failure must not fabricate bytes.** The `Err` branch
     at `:2319-2338` sets `after_bytes: None`, increments `diagnostics`, and keeps
     `outcome: Cleaned` with `MeasurementFailed`. Guarded by
-    `post_clean_measurement_uncertainty_fabricates_no_decrease` (`:12284`).
+    `post_clean_measurement_uncertainty_fabricates_no_decrease` (`:12307`).
 12. **Adding a filesystem deletion to this module would be a contract-level
-    regression.** There is none in production (`:5607`) and ADR 001
+    regression.** There is none in production (`:5630`) and ADR 001
     `:135-167` forbids it. Any `fs::remove_*` in cleanup.rs production code
     should fail review outright.
 13. **The parallelism cap (`:3106-3109`) and the meter's honesty.** If
     `ProofRefreshMeter` stops counting, `proof_metadata_peak_concurrency` becomes
     a fiction while the refresh still works.
-    `proof_refresh_parallelism_is_bounded_and_results_stay_deterministic` (`:12926`)
+    `proof_refresh_parallelism_is_bounded_and_results_stay_deterministic` (`:12949`)
     asserts meter-equals-reported.
 14. **Determinism under parallel refresh is load-bearing for report ordering.**
     The refresh sorts by root; `render()` re-sorts by size then path.
     `sequential_and_parallel_refreshes_produce_the_same_workspace_graph_and_disposition`
-    (`:11077`) keeps both honest.
+    (`:11100`) keeps both honest.
 15. **`config.toml:37-38`'s "operationally redundant" claim should be revisited.**
     It holds because `PrivateBounded` requires covering roots below the
     *workspace* root (`workspace.rs:1547-1555`), but the positive
@@ -1502,12 +1502,12 @@ statically. Does that risk exist here? **Partly, in a narrower form.**
 16. **The public wrappers with no production caller are a growing dead-code
     surface** — `clean` `:1786`, `is_authorized` `:1417`,
     `covering_is_authorized` `:1434`, `unit_block_reason` `:1676`, plus
-    `final_cleanup_proof` `:4499` and `execute_pre_spawn_decision` `:5212`. Each
+    `final_cleanup_proof` `:4498` and `execute_pre_spawn_decision` `:5211`. Each
     is a place where a future edit can diverge from the live path with no compile
     error. Mark them clearly as test/consumer surface or delete them.
 17. **The ADR 007 boundary rule has three homes that must not drift:**
-    `split_unresolved_for_boundary` (`:3712`), `unbounded_blocking_count`
-    (`:3773`), and `boundary_discovery_diagnostic_count` (`:3785`). A finite
+    `split_unresolved_for_boundary` (`:3711`), `unbounded_blocking_count`
+    (`:3772`), and `boundary_discovery_diagnostic_count` (`:3784`). A finite
     claim is `classify_output_claims` (`:379-381`); a Full-cleanup root block is
     `attribute_learned_root_blocks` (`:452-453`). The engine and the interactive
     listing both consume those predicates. A new block site must ask the

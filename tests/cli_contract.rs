@@ -5560,6 +5560,11 @@ fn discovery_state_surfaces_escape_control_characters_in_the_state_path() {
         stderr.contains("we\\u{7f}ird-state"),
         "full diagnostic must escape the state path: {stderr:?}"
     );
+    assert_eq!(
+        stderr.matches("we\\u{7f}ird-state").count(),
+        1,
+        "full must name the state path once: {stderr:?}"
+    );
     assert!(
         !stderr.contains('\u{7f}'),
         "raw DEL leaked to full stderr: {stderr:?}"
@@ -5571,6 +5576,11 @@ fn discovery_state_surfaces_escape_control_characters_in_the_state_path() {
         stderr.contains("we\\u{7f}ird-state"),
         "bounded-scan state notice must escape the state path: {stderr:?}"
     );
+    assert_eq!(
+        stderr.matches("we\\u{7f}ird-state").count(),
+        1,
+        "bounded scan must name the state path once: {stderr:?}"
+    );
     assert!(
         !stderr.contains('\u{7f}'),
         "raw DEL leaked to scan stderr: {stderr:?}"
@@ -5581,6 +5591,11 @@ fn discovery_state_surfaces_escape_control_characters_in_the_state_path() {
     assert!(
         stderr.contains("we\\u{7f}ird-state"),
         "routine warning must escape the state path: {stderr:?}"
+    );
+    assert_eq!(
+        stderr.matches("we\\u{7f}ird-state").count(),
+        1,
+        "routine maintenance must name the state path exactly once: {stderr:?}"
     );
     assert!(
         !stderr.contains('\u{7f}'),

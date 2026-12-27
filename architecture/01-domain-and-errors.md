@@ -53,7 +53,7 @@ and `Serialize` is derived on no domain type — the JSON contract belongs to
 | Enum | Variant | Meaning |
 |---|---|---|
 | `ScanScope` | `Explicit(PathBuf)` | One user-named root; forces `DiscoveryFilters::Bypassed` (`policy.rs:43`). |
-| | `ExplicitRoots(Vec<PathBuf>)` | Several explicit roots forming one boundary; doc comment restricts it to *cleanup only* (`domain.rs:14`). Constructed only at `cleanup.rs:1397`, `cleanup.rs:1863` and `cleanup.rs:3321`. |
+| | `ExplicitRoots(Vec<PathBuf>)` | Several explicit roots forming one boundary; doc comment restricts it to *cleanup only* (`domain.rs:14`). Constructed only at `cleanup.rs:1397`, `cleanup.rs:1863` and `cleanup.rs:3320`. |
 | | `Global(Vec<PathBuf>)` | Machine-wide discovery roots (`policy.rs:23`). |
 | | `Routine(Vec<PathBuf>)` | The learned-root set from the state file (`policy.rs:46`). |
 | `DiscoveryFilters` | `Active { ignore, unignore }` | `Vec<String>` patterns and `Vec<PathBuf>` re-inclusions, handed to the walker (`discovery.rs:414-417`). |
@@ -81,7 +81,7 @@ and `Serialize` is derived on no domain type — the JSON contract belongs to
 | `Vanished` | A path disappeared between discovery and inspection. |
 | `Metadata` | Metadata could not be established. |
 | `InvalidEntry` | A directory entry is malformed (bad name, wrong file type). |
-| `PlatformRoot` | A root is a filesystem root or otherwise not a real project root; at `Error` severity this makes a Full scan incomplete (`main.rs:1754-1758`). |
+| `PlatformRoot` | A root is a filesystem root or otherwise not a real project root; at `Error` severity this makes a Full scan incomplete (`main.rs:1743-1747`). |
 | `CandidateUncertain` | A *candidate* was dropped or refused: source-tree overlap, filesystem-root target, unmeasurable output. |
 | `OutOfScope` | ADR 007: an unprovable participant *outside* the selected proof boundary. Reported, never blocking; informational by construction (`domain.rs:75-77`, raised at `cleanup.rs:2739-2749`). |
 
@@ -143,7 +143,7 @@ concern, covered in §3.8.
 | Method | Signature | Notes |
 |---|---|---|
 | `DiagnosticSeverity::as_str` | `self -> &'static str` | `domain.rs:59`. Used at `output.rs:139`. |
-| `OutputOwnershipClass::label` | `self -> &'static str` | `domain.rs:262`: `private` / `external-unproven` / `shared` / `uncertain`. Used at `report.rs:147`, `cleanup.rs:836`, `cleanup.rs:1150`, `cleanup.rs:3608`, `output.rs:132`, `output.rs:186`. |
+| `OutputOwnershipClass::label` | `self -> &'static str` | `domain.rs:262`: `private` / `external-unproven` / `shared` / `uncertain`. Used at `report.rs:147`, `cleanup.rs:836`, `cleanup.rs:1150`, `cleanup.rs:3607`, `output.rs:132`, `output.rs:186`. |
 | `ScanCounters::stats_line` | `&self -> String` | `domain.rs:363`. The `key=value` scan line. It *fuses* two fields into one key: `empty_skipped` = `empty_no_output_skipped + missing_output_skipped` (`domain.rs:373-378`). |
 | `ScanCounters::timings_line` | `&self -> String` | `domain.rs:380`. Six phases as `ms`, 2 decimals. |
 | `ScanCounters::merge_proof` | `&mut self, proof: &ScanCounters` | `domain.rs:435-454`. Six `saturating_add`s into `proof_*` fields only. |
@@ -165,7 +165,7 @@ concern, covered in §3.8.
 
 `Io` is the only variant with `#[from]`, so it is the only one that
 `?`-converts implicitly from `std::io::Error` — though in practice both `Io`
-sites wrap the error by hand (`config.rs:408`, `config.rs:468`) so the
+sites wrap the error by hand (`config.rs:417`, `config.rs:474`) so the
 step-specific message survives. `AppError` implements no other trait the crate
 relies on — notably no `Clone`/`PartialEq` — so it cannot be embedded in a
 comparable struct or asserted on directly. Text is printed through `fatal_human_message` at `main.rs:34`,
@@ -206,7 +206,7 @@ Sixteen `pub mod` declarations, one per line, alphabetical (`lib.rs:1-16`):
 | Variant | Label | Assigned when | Permitted at cleanup time |
 |---|---|---|---|
 | `PrivateBounded` | `private` | Single owner, every covering root strictly below the workspace root, no source overlap, and the group does **not** overlap an unrepresentable root's known aliases (`workspace.rs:2000-2001`) | Cleanable when idle, and only when every covering root sits inside a cleanup root or an allowed root (`cleanup.rs:1509-1531`). |
-| `Shared` | `shared` | More than one owner maps to the group (`workspace.rs:1997-1998`), *or* it is inside the root but not provably exclusive because it overlaps an unrepresentable root's known aliases (`workspace.rs:2002-2006`). A directory that contains a source tree is `Uncertain`, not `Shared`. | Cleanable when every owner is idle. An active co-owner keeps the directory (`cleanup.rs:4612-4656`). |
+| `Shared` | `shared` | More than one owner maps to the group (`workspace.rs:1997-1998`), *or* it is inside the root but not provably exclusive because it overlaps an unrepresentable root's known aliases (`workspace.rs:2002-2006`). A directory that contains a source tree is `Uncertain`, not `Shared`. | Cleanable when every owner is idle. An active co-owner keeps the directory (`cleanup.rs:4611-4655`). |
 | `ExternalUnproven` | `external-unproven` | Single owner, output outside the workspace root (`workspace.rs:2011-2012`) | Cleanable when that project is idle. An allow-list entry does not change the class (`cleanup.rs:1509-1510`). |
 | `Uncertain` | `uncertain` | Source overlap, a nested package directory, a conventional source directory, a symlink, or no physical identity (`workspace.rs:1806-1811`) | Never. `cleanable_artifact_class` omits it (`cleanup.rs:1544-1555`). |
 
@@ -232,8 +232,8 @@ directories, and an allow-list entry is not what admits them. Only
 `PrivateBounded` is checked against the cleanup roots and
 `allowed_output_roots` (`cleanup.rs:1509-1531`). The allow-list still cannot
 turn `ExternalUnproven` into `PrivateBounded`. The unit gate
-(`cleanup.rs:1713-1727`) and the fresh proof (`cleanup.rs:4717`) repeat the same
-class rule. `provably_private` (`cleanup.rs:3367-3373`) is a presentation hint,
+(`cleanup.rs:1713-1727`) and the fresh proof (`cleanup.rs:4716`) repeat the same
+class rule. `provably_private` (`cleanup.rs:3366-3372`) is a presentation hint,
 not the eligibility verdict.
 
 `OutputRootKind` (`domain.rs:141-144`) is the smaller, purely descriptive
@@ -270,7 +270,7 @@ Same idea at two stages, and the field differences are the point.
 that survived the gates, and is the *candidate* form: it carries `covering_roots`
 (the minimal outermost canonical roots, used for measurement and per-group
 authorization, `domain.rs:274-275`) and an `uncertain: bool`.
-`EligibleOutputGroup` is the *report* form, built by the map at `main.rs:1996-2006`
+`EligibleOutputGroup` is the *report* form, built by the map at `main.rs:1985-1995`
 and the equivalent in `tests/end_to_end.rs:177-186`.
 
 Two asymmetries are worth stating. First, `owners: Vec<WorkspaceId>` becomes
@@ -296,7 +296,7 @@ rule is that *explicit scope bypasses filtering*: `policy.rs:43` pairs
 directory, cargo-cleanme does not second-guess them with ignore rules.
 
 `cleanup.rs` constructs `EffectiveScanPolicy` directly, three times
-(`cleanup.rs:1981-1985`, `cleanup.rs:2808-2812`, `cleanup.rs:4291-4295`),
+(`cleanup.rs:1981-1985`, `cleanup.rs:2808-2812`, `cleanup.rs:4290-4294`),
 always as `ScanScope::ExplicitRoots(roots)` with `DiscoveryFilters::Bypassed`.
 That is why `ExplicitRoots` is documented as cleanup-only: a scan is driven by
 `policy::resolve` and would never produce it. `Bypassed` is the safe default for
@@ -328,19 +328,19 @@ which is why `category` is a closed enum:
 
 1. **Rendering** — every diagnostic reaches the human report and `DiagnosticV1`
    (`output.rs:135-153`).
-2. **Uncertainty extraction** — `main.rs:1763-1775` filters *exactly*
+2. **Uncertainty extraction** — `main.rs:1752-1764` filters *exactly*
    `PermissionDenied | Metadata | Vanished` and maps them to a `Vec<PathBuf>`
    via `filter_map` on `d.path.clone()`, so a diagnostic with `path: None`
    contributes nothing. This vector decides whether the learned-root state file
    may be trusted and reconciled.
 3. **Scan incompleteness** — a `PlatformRoot` diagnostic at `Error` severity
-   makes a Full scan `full_incomplete` (`main.rs:1754-1758`),
+   makes a Full scan `full_incomplete` (`main.rs:1743-1747`),
    suppressing state-destroying reconciliation.
 4. **Durable uncertainty** — the `Uncertain` ownership class exists so
    candidate-level uncertainty becomes a *property attached to a group*, not
    just a transient log line.
 
-`main.rs:1763-1775` is the single most important thing to know about this enum,
+`main.rs:1752-1764` is the single most important thing to know about this enum,
 and it is a `matches!` listing three of seven variants. It compiles whether or
 not an eighth exists. That asymmetry — compile-checked in `output.rs:140-148`,
 silently exhaustive in `main.rs` — is review item 1 in §7. `OutOfScope` is
@@ -361,20 +361,20 @@ uncertainty about the scanned boundary.
 
 The **`proof_*` fields are a separate accounting universe** — a deliberate
 decision, not duplication. The proof pass re-resolves the ownership universe at
-the destructive boundary (`cleanup.rs:4448` and `cleanup.rs:4569` call
+the destructive boundary (`cleanup.rs:4447` and `cleanup.rs:4568` call
 `merge_proof`), and that work is real cost. The `proof_*` doc comment gives the
 reason: proof work is kept separate from initial discovery counters "so
 `--stats` cannot hide it" (`domain.rs:353-355`). Accordingly `main.rs:717-737` composes
 **one** `cleanup --stats` line from four counter groups — `stats_line`,
 `timings_line`, `proof_stats_line`, `proof_timings_line` — while
-`main.rs:2147-2152` prints one stats line for a plain scan, plus an optional
-top-level-entries line at `main.rs:2153-2162`.
+`main.rs:2136-2141` prints one stats line for a plain scan, plus an optional
+top-level-entries line at `main.rs:2142-2151`.
 
 `merge_proof` is one-directional: six specific fields are copied into `proof_*`
 and **no** base counter is ever touched. Two `proof_*` fields are not merged
 because they are not additive — `proof_workspaces_refreshed` is incremented at
-`cleanup.rs:4449-4450` and `cleanup.rs:4570`, and `proof_metadata_peak_concurrency`
-is a `.max()` (`cleanup.rs:4480-4484`, `cleanup.rs:4486-4489`).
+`cleanup.rs:4448-4449` and `cleanup.rs:4569`, and `proof_metadata_peak_concurrency`
+is a `.max()` (`cleanup.rs:4479-4483`, `cleanup.rs:4485-4488`).
 `proof_workspaces_refreshed` counts *workspaces*, not processes, because the
 universe is refreshed once per run and each candidate re-resolves its own
 workspace (`domain.rs:425-430`).
@@ -398,22 +398,22 @@ manifest is a passenger of a resolved workspace. A parse that returns `None`
 fails closed to `ScopeNote` (`workspace.rs:544-561`).
 
 **ADR 007 changed how unresolved participants affect cleanup.** Resolution
-records the unresolved ledger (`cleanup.rs:3748-3757`); the boundary split
-(`cleanup.rs:3625-3666`) separates out-of-boundary diagnostics, in-boundary
+records the unresolved ledger (`cleanup.rs:3747-3756`); the boundary split
+(`cleanup.rs:3624-3665`) separates out-of-boundary diagnostics, in-boundary
 reported entries, and potential blockers:
 
 - **Out of boundary** — reported as informational `OutOfScope` diagnostics
-  (`cleanup.rs:3772-3781`), never blocking. The count is retained in
+  (`cleanup.rs:3771-3780`), never blocking. The count is retained in
   `CleanReport.out_of_scope_unresolved` (`cleanup.rs:875-879`).
 - **In boundary, `PassengerOf` or `ScopeNote`** — reported, never blocking
-  (`cleanup.rs:3657-3666`).
+  (`cleanup.rs:3656-3665`).
 - **In boundary, `MergeAll`** — blocks only while the manifest may still be
-  active (`cleanup.rs:3657-3666`). Finite claims do not stop unit construction;
+  active (`cleanup.rs:3656-3665`). Finite claims do not stop unit construction;
   unbounded claims block the boundary, except Full cleanup blocks per learned
-  root (`cleanup.rs:3785-3786`).
+  root (`cleanup.rs:3784-3785`).
 
 Grouping and unit construction still use the complete resolved universe
-(`cleanup.rs:3788-3803`), so cross-boundary claims still force `Shared` at
+(`cleanup.rs:3787-3802`), so cross-boundary claims still force `Shared` at
 grouping time. The unresolved participants remain on
 `CleanReport.unresolved_ownership` (`cleanup.rs:871-874`) for audit and are
 projected to JSON as `unresolved_participants` (`output.rs:237-246`).
@@ -482,14 +482,14 @@ match sites outside `domain.rs`:
 | `OutputRootKind` | `workspace.rs:361-364`, `workspace.rs:406-409`, `workspace.rs:2285-2288`, `cleanup.rs:1136-1139` → **compile error**. The label builder at `workspace.rs:2060-2065` has a `_` arm and is *not* checked. |
 | `SizeMetric` | `output.rs:127-130` → **compile error** |
 | `DiagnosticSeverity` | `as_str()` at `domain.rs:60-64` is exhaustive → **compile error** |
-| **`DiagnosticCategory` at `main.rs:1446-1447`** | **nothing — compiles silently.** A new uncertainty class would default to *not* feeding the `uncertainty` vector, so an incomplete scan would be treated as complete. The sharpest edge in this file. |
-| **`OutputOwnershipClass` at `cleanup.rs:1517`, `cleanup.rs:3372`, `cleanup.rs:3604`, `cleanup.rs:3661`, `cleanup.rs:4717`, `cleanup.rs:5535`** | **nothing — all are `==`/`!=` comparisons.** A new class falls through as "not private", i.e. fails closed. Safe direction, but safe by accident rather than by construction. |
+| **`DiagnosticCategory` at `main.rs:1435-1436`** | **nothing — compiles silently.** A new uncertainty class would default to *not* feeding the `uncertainty` vector, so an incomplete scan would be treated as complete. The sharpest edge in this file. |
+| **`OutputOwnershipClass` at `cleanup.rs:1517`, `cleanup.rs:3371`, `cleanup.rs:3603`, `cleanup.rs:3660`, `cleanup.rs:4716`, `cleanup.rs:5558`** | **nothing — all are `==`/`!=` comparisons.** A new class falls through as "not private", i.e. fails closed. Safe direction, but safe by accident rather than by construction. |
 | **`UnknownCapability` at `workspace.rs:529-536`** | **nothing — an `!=` comparison.** A new class falls through to `MergeAll`, which merges everything. Fails closed, and again by accident. |
 
 **5.3 `ScanCounters` merge semantics.** `merge_proof` is additive, saturating,
 and one-directional into `proof_*`. It is called twice — once for the
-whole-universe refresh (`cleanup.rs:4448`), once per candidate
-(`cleanup.rs:4569`) — so repeated calls are expected, but it is *not* an
+whole-universe refresh (`cleanup.rs:4447`), once per candidate
+(`cleanup.rs:4568`) — so repeated calls are expected, but it is *not* an
 idempotent replace: calling it twice with the same proof double-counts. The doc
 claim that proof work "is merged into separate `proof_*` fields (never into the
 initial-scan counters)" (`domain.rs:391-396`) is accurate and is the property to
@@ -503,7 +503,7 @@ counter is "a silent-wrong-number bug waiting for a slow machine"
 (`domain.rs:352-356`).
 
 **That reasoning is now applied consistently.** Eight call sites use the helper
-(`main.rs:1378`, `cleanup.rs:1410-1416`, `cleanup.rs:3693-3697`, `cleanup.rs:3712`,
+(`main.rs:1367`, `cleanup.rs:1410-1416`, `cleanup.rs:3692-3696`, `cleanup.rs:3711`,
 `workspace.rs:621-623`, `workspace.rs:735-738`, `workspace.rs:1735-1739`,
 `workspace.rs:1818`) and **no** site in `src/` writes
 `elapsed().as_nanos() as u64`. The `cargo_locate_nanos` and
@@ -518,20 +518,20 @@ clamping to the epoch is intended (`policy.rs:657`, `policy.rs:707`,
 `cleanup.rs:2012` (`proof.pre_bytes.saturating_sub(after)` — clamping to `0`
 when output *grew* between proof and verification, the only safe reading), the
 count clamps at `cleanup.rs:532`, `cleanup.rs:2374-2375`,
-`discovery.rs:993`, `discovery.rs:1209` and `main.rs:1741`, and the
+`discovery.rs:993`, `discovery.rs:1209` and `main.rs:1730`, and the
 scroll/index clamps in the interactive list (`interactive.rs:256-261`,
 `interactive.rs:313`, `interactive.rs:393`, `interactive.rs:423`,
 `interactive.rs:483-488`, `interactive.rs:576`, `interactive.rs:578`,
 `interactive.rs:627`, `interactive.rs:739`, `interactive.rs:753`,
 `interactive.rs:768`, `interactive.rs:770`).
-`checked_sub` appears 21 times but only **7** in production code (`main.rs:1968`,
-`cleanup.rs:2970`, `cleanup.rs:3759`, `cleanup.rs:3898`, `cleanup.rs:4882`,
-`cleanup.rs:5054`, `cleanup.rs:5210`); the other 14 are `…checked_sub(…).unwrap()`
+`checked_sub` appears 21 times but only **7** in production code (`main.rs:1957`,
+`cleanup.rs:2970`, `cleanup.rs:3758`, `cleanup.rs:3897`, `cleanup.rs:4881`,
+`cleanup.rs:5053`, `cleanup.rs:5209`); the other 14 are `…checked_sub(…).unwrap()`
 inside test modules. The production uses are all `SystemTime` cutoff computations:
-three map to `AppError::Config` (`main.rs:1968`, `cleanup.rs:2970`, `cleanup.rs:3899`),
-three map to a `ProofFailure` carrying `SkippedSafety` (`cleanup.rs:4882`,
-`cleanup.rs:5054`, `cleanup.rs:5210`),
-and one fails safe by treating the output as active (`cleanup.rs:3759`). `checked_add`
+three map to `AppError::Config` (`main.rs:1957`, `cleanup.rs:2970`, `cleanup.rs:3898`),
+three map to a `ProofFailure` carrying `SkippedSafety` (`cleanup.rs:4881`,
+`cleanup.rs:5053`, `cleanup.rs:5209`),
+and one fails safe by treating the output as active (`cleanup.rs:3758`). `checked_add`
 appears only at `traverse.rs:440`, `traverse.rs:450`, `traverse.rs:556` and
 `traverse.rs:562-572`, where overflow is not silently clamped but sets
 `stats.uncertain = true` and aborts the walk. Byte accumulation in hot paths
@@ -580,7 +580,7 @@ live in the modules that consume it. That is the right place for them — a test
 of `format_bytes` belongs in `report.rs`, not in a data module. Concretely, the
 only domain-owned behaviour (`stats_line`, `timings_line`, `proof_stats_line`,
 `proof_timings_line`, `merge_proof`, `label`, `as_str`, `elapsed_nanos`) is
-asserted in `cleanup.rs:12831-12840`, ten lines, one of which only checks that
+asserted in `cleanup.rs:12854-12863`, ten lines, one of which only checks that
 `proof_timings_line()` contains `proof_metadata=`. That is thin. **Do not
 overstate the coverage:** there is no unit test pinning the full `stats_line` key
 list, and none for the `unresolved_ownership`-vs-`cargo_failures` separation the
@@ -620,16 +620,16 @@ The integration surfaces that exercise this vocabulary:
 
 1. **Adding a `DiagnosticCategory` variant.** Three things must happen; only one
    is compiler-enforced: fix the exhaustive match at `output.rs:140-148`; decide
-   whether it belongs in the uncertainty filter at `main.rs:1763-1775` (a
+   whether it belongs in the uncertainty filter at `main.rs:1752-1764` (a
    `matches!` that will *not* warn); and decide whether it makes a scan
-   incomplete in the `PlatformRoot` + `Error` sense at `main.rs:1754-1758` /
-   `main.rs:1991`. If it is a new way for the walk to be incomplete and it is
+   incomplete in the `PlatformRoot` + `Error` sense at `main.rs:1743-1747` /
+   `main.rs:1980`. If it is a new way for the walk to be incomplete and it is
    absent from the `main.rs` filter, an incomplete Full scan is treated as
    complete and may delete learned roots it never observed.
 2. **Adding an `OutputOwnershipClass` variant.** It needs a `label()` arm at
    `domain.rs:276-281`, and the exhaustive matches at `cleanup.rs:1630-1641` and
    `cleanup.rs:1760-1765` will fail to compile — but the two *inequality* gates
-   (`cleanup.rs:1517`, `cleanup.rs:3661`) will silently accept it as
+   (`cleanup.rs:1517`, `cleanup.rs:3660`) will silently accept it as
    "not private". Confirm the new class fails closed in both, and that
    `workspace::build_groups` (`workspace.rs:2026-2051`) cannot produce it.
 3. **Changing `ScanCounters`.** A new field must be classified: is it in
@@ -637,7 +637,7 @@ The integration surfaces that exercise this vocabulary:
    `proof_*` field merged by `merge_proof` (`domain.rs:435-454`) so
    `cleanup --stats` (`main.rs:717-737`) cannot hide it. If it is a maximum
    rather than a sum (like `proof_metadata_peak_concurrency`, set by `.max()` at
-   `cleanup.rs:4480-4482`), it must *not* be added to `merge_proof`.
+   `cleanup.rs:4479-4481`), it must *not* be added to `merge_proof`.
 4. **Any change to `elapsed_nanos` usage.** The helper exists to avoid a silent
    truncation, and every call site now uses it — `grep -rn "as_nanos() as u64"
    src/` returns nothing. Do not reintroduce a by-hand cast; if you touch the
@@ -645,12 +645,12 @@ The integration surfaces that exercise this vocabulary:
 5. **Is `merge_proof` still one-directional and non-idempotent-safe?** Any edit
    that lets proof work land in a base counter silently re-breaks the property
    stated at `domain.rs:425-430`. Also confirm the repeated calls at
-   `cleanup.rs:4448` and `cleanup.rs:4569` remain intentional.
+   `cleanup.rs:4447` and `cleanup.rs:4568` remain intentional.
 6. **Does a change to `ScanReport` / `EligibleOutputGroup` reach the JSON
    contract?** Neither type is `Serialize`. A new field changes nothing on the
    wire until `output.rs` maps it (`output.rs:118-172`), and that mapping is the
    only place a stable name can be given. Separately, `visited_entries` is
-   written at `main.rs:1642` and read nowhere — if you add a report field,
+   written at `main.rs:1631` and read nowhere — if you add a report field,
    decide who reads it.
 7. **Is `PhysicalOutputGroup.uncertain` still meaningful?** It is `false` at the
    only construction site (`workspace.rs:2168`) because uncertainty is decided by

@@ -34,7 +34,7 @@ That is why the selection is expressed as a filter over *already proven* units
 rather than as a way to point the engine at new ones (`src/interactive.rs:15`).
 
 The listing itself is read-only by contract: it spawns `cargo metadata` and
-never `cargo clean` (`src/cleanup.rs:3451-3460`).
+never `cargo clean` (`src/cleanup.rs:3450-3459`).
 
 Quitting is a decision, not a failure. A cancelled session prints one line on
 stderr and exits 0 (`src/main.rs:475-478`). An empty candidate set is not a
@@ -97,13 +97,13 @@ list the operator chose from.
 
 So there is exactly one pipeline. `cleanup::discover_and_resolve_universe`
 (`src/cleanup.rs:1932-2074`) is called by both the destructive engine and
-`cleanup::list_cleanup_candidates` (`src/cleanup.rs:3451-3580`). The extraction
+`cleanup::list_cleanup_candidates` (`src/cleanup.rs:3450-3579`). The extraction
 exists for no other reason: it is what makes "the list is the engine's unit set"
 a structural property rather than a promise.
 
 The contract test `the_candidate_listing_is_the_engines_own_unit_set`
-(`src/cleanup.rs:6360`) pins it, over a fixture with deliberately mixed
-ownership (`src/cleanup.rs:6308-6357`): `alpha` and `beta` own private targets
+(`src/cleanup.rs:6383`) pins it, over a fixture with deliberately mixed
+ownership (`src/cleanup.rs:6331-6380`): `alpha` and `beta` own private targets
 while `gamma` redirects its output into `alpha`'s, so the comparison is between
 two units the engine would clean and one it would only inventory. Against a
 single-workspace fixture a listing that quietly filtered candidates would still
@@ -113,7 +113,7 @@ version of this test, and it survived its own mutation.
 The same test carries the *selection* half of the contract: the listing and the
 engine are handed the same `CleanupSelection::Roots`, both narrow to the same
 unit, and every deselected unit is reported as `SkippedOutsideSelection`
-rather than dropped (`src/cleanup.rs:4649-4700`). That is the property the TUI
+rather than dropped (`src/cleanup.rs:4648-4699`). That is the property the TUI
 depends on — what the operator sees is what the engine treats as candidates.
 
 ## 4. The safety boundary
@@ -186,31 +186,39 @@ which healthy workspace to clean explicitly with `cargo cleanme ROOT` instead.
 
 The zero-unit edge still refuses: a scope that proves no units at all while a
 participant is unproven is an unproven universe, and an empty offer would read
-as success (`src/cleanup.rs:2224-2242`, `src/cleanup.rs:5061-5095`).
+as success (`src/cleanup.rs:2224-2242`, `src/cleanup.rs:5060-5094`).
 
 ## 5. Raw mode, and why rendering is inline
 
-`RawModeGuard` (`src/interactive.rs:939-942`) restores the terminal on every
-exit path. It is created before the first key is read and holds a mutable borrow
-of the terminal, so restoration cannot be skipped by "using the terminal once
-more" — the guard's lifetime and the driver's ability to keep driving are the
-same lifetime. `Drop` restores, which covers an unwinding panic as well as
-every `return` and `?` in the driver.
+`TerminalGuard` (`src/interactive.rs:1284-1287`) restores the terminal on every
+return, `?` error and unwinding panic. It is created before the first key is
+read and holds a mutable borrow of the terminal, so restoration cannot be
+skipped by "using the terminal once more" — the guard's lifetime and the
+driver's ability to keep driving are the same lifetime. `Drop`
+(`src/interactive.rs:1303-1308`) restores, which covers an unwinding panic as
+well as every `return` and `?` in the driver.
 
-The restore is issued at most once. `RawModeGuard::restore` sets its `restored`
-flag *before* calling through (`src/interactive.rs:944-955`), so a failing
+The restore is issued at most once. `TerminalGuard::restore` sets its `restored`
+flag *before* calling through (`src/interactive.rs:1289-1300`), so a failing
 restore is not retried from `Drop` — a second `disable_raw_mode` on a handle
-that has already reported itself broken is not obviously safe
-(`src/interactive.rs:1838-1860`).
+that has already reported itself broken is not obviously safe.
+
+The guard covers returns, errors and panics but **not external termination**:
+the crate installs no signal handler, so a `SIGTERM` or `SIGHUP` that ends the
+process while the session is open does not run `Drop` and can leave the
+terminal in raw mode with the cursor hidden. Ctrl-C inside the raw-mode session
+is delivered as a key and handled by the session itself. Restoring from a signal
+handler would need platform-specific handling and is recorded as a limitation,
+not claimed here.
 
 A tool that can leave a terminal in raw mode is not shippable: the operator
 loses echo and `Ctrl-C` and gets a shell they must reset by hand. The test
-`the_guard_restores_when_dropped_during_unwind` (`src/interactive.rs:2660-2686`)
+`the_guard_restores_when_dropped_during_unwind` (`src/interactive.rs:2661-2687`)
 pins the panic path, and asserts the session was *genuinely* in raw mode when it
 panicked — otherwise it would pass against a restore that never had an enter to
 undo. The commit and quit paths are pinned separately
-(`src/interactive.rs:2421-2452`), as is the read-failure path
-(`src/interactive.rs:2618-2656`).
+(`src/interactive.rs:2421-2440`, `src/interactive.rs:2443-2452`), as is the
+read-failure path (`src/interactive.rs:2618-2658`).
 
 Rendering is **inline**. No alternate screen: the list repaints in place and the
 region is erased on exit (`src/interactive.rs:1386-1389`). ADR 001 rejects raw
@@ -368,7 +376,7 @@ is mixed, every row carries its class, and a non-private row still reads
 `inventory only`. On a terminal too narrow for the full wording, the column
 degrades to the bare class label (`src/interactive.rs:736-777`).
 
-`CleanupCandidate::provably_private` (`src/cleanup.rs:3367-3373`) is a
+`CleanupCandidate::provably_private` (`src/cleanup.rs:3366-3372`) is a
 **presentation hint about ownership only**. It is deliberately not an eligibility
 verdict — policy gates and selector capability live in the engine, and
 duplicating them here is how a listing starts disagreeing with the run.
@@ -395,9 +403,9 @@ minus the escapes (`src/interactive.rs:2096-2108`).
   the progress bar being cleared before the fallible cleanup call in `main.rs` —
   is unreachable from the tests, because the bar only draws on an attended
   terminal, and that pinning it needs a pty harness. The same limit applies here.
-  The raw-mode lifecycle is covered at the seam (`RawModeGuard` against a fake),
-  which proves *our* code restores on every exit path — it does not prove the OS
-  honours the call. The in-place redraw, cursor visibility, and resize handling
+  The raw-mode lifecycle is covered at the seam (`TerminalGuard` against a fake),
+  which proves *our* code restores on return, error and panic — it does not prove
+  the OS honours the call, and an external signal is not caught. The in-place redraw, cursor visibility, and resize handling
   are unverified against a real terminal for the same reason. C039 captured the
   real surface by hand over a pty; that evidence is in its closure record, not
   in the test suite.

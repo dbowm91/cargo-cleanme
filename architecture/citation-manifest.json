@@ -6,7 +6,7 @@
    "001ae7f28029277b": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "5429"
+      "r": "5452"
      }
     }
    },
@@ -14,13 +14,6 @@
     "by": {
      "architecture/overview.md": {
       "r": "779-786"
-     }
-    }
-   },
-   "01cef60d544edf34": {
-    "by": {
-     "architecture/11-progress.md": {
-      "r": "2600-3339"
      }
     }
    },
@@ -41,49 +34,42 @@
    "048750d8e1beeaf3": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "6151"
+      "r": "6174"
      }
     }
    },
    "059d646082197c36": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "3748-3757"
-     }
-    }
-   },
-   "05c8626163154a8a": {
-    "by": {
-     "architecture/13-orchestration.md": {
-      "r": "862-866"
+      "r": "3747-3756"
      }
     }
    },
    "06177ee821b8fde4": {
     "by": {
      "architecture/13-orchestration.md": {
-      "r": "3451"
+      "r": "3450"
      }
     }
    },
    "063b77ff6297a31c": {
     "by": {
      "architecture/16-interactive.md": {
-      "r": "3451-3460"
+      "r": "3450-3459"
      }
     }
    },
    "081c319a031a58e0": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "11422"
+      "r": "11445"
      }
     }
    },
    "086d10299c570ef7": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "4982"
+      "r": "4981"
      }
     }
    },
@@ -111,52 +97,45 @@
    "0a240c2430a6ab84": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "3625-3666"
+      "r": "3624-3665"
      }
     }
    },
    "0b0e18958265b8a9": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "3354-3367"
+      "r": "3353-3366"
      }
     }
    },
    "0bb93be6c1153d41": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "4717"
+      "r": "4716"
      },
      "architecture/09-cleanup.md": {
-      "r": "4717"
-     }
-    }
-   },
-   "0bdcad1f34bd0bb0": {
-    "by": {
-     "architecture/13-orchestration.md": {
-      "r": "722-724"
+      "r": "4716"
      }
     }
    },
    "0bf0a088a649c22d": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "7167"
+      "r": "7190"
      }
     }
    },
    "0bfa1c195879d783": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "9640"
+      "r": "9663"
      }
     }
    },
    "0c00bc094462008e": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "3624"
+      "r": "3623"
      }
     }
    },
@@ -177,14 +156,14 @@
    "0dda9bef6af361d0": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "4569"
+      "r": "4568"
      }
     }
    },
    "0de3958a1c40586a": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "12086"
+      "r": "12109"
      }
     }
    },
@@ -198,7 +177,7 @@
    "1030e8b4a9db56ce": {
     "by": {
      "architecture/07-workspace.md": {
-      "r": "4401"
+      "r": "4400"
      }
     }
    },
@@ -206,13 +185,6 @@
     "by": {
      "architecture/10-reporting.md": {
       "r": "725-727"
-     }
-    }
-   },
-   "10e3f8050be1b70e": {
-    "by": {
-     "architecture/03-config-and-editor.md": {
-      "r": "1631"
      }
     }
    },
@@ -250,21 +222,28 @@
    "14b56e7c83a641ac": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "3933"
+      "r": "3932"
+     }
+    }
+   },
+   "14c242fc266abda5": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "1276-1278"
      }
     }
    },
    "14ff55ec39683e5d": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "3788-3803"
+      "r": "3787-3802"
      }
     }
    },
    "15095e6982f525af": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "5640"
+      "r": "5663"
      }
     }
    },
@@ -285,14 +264,7 @@
    "15aad8b4d108ed35": {
     "by": {
      "architecture/07-workspace.md": {
-      "r": "3730-3735"
-     }
-    }
-   },
-   "15ab98a838488b83": {
-    "by": {
-     "architecture/13-orchestration.md": {
-      "r": "447-450"
+      "r": "3729-3734"
      }
     }
    },
@@ -341,28 +313,28 @@
    "1c327ab2ef054f2c": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "3597-3600"
+      "r": "3596-3599"
      }
     }
    },
    "1cb590f768d80e4e": {
     "by": {
      "architecture/overview.md": {
-      "r": "4136"
+      "r": "4135"
      }
     }
    },
    "1e13e2eec352d3e0": {
     "by": {
      "architecture/08-traverse.md": {
-      "r": "5086-5090"
+      "r": "5085-5089"
      }
     }
    },
    "1f2ff772568acddf": {
     "by": {
      "architecture/16-interactive.md": {
-      "r": "6308-6357"
+      "r": "6331-6380"
      }
     }
    },
@@ -397,7 +369,7 @@
    "24526d7c7339d3af": {
     "by": {
      "architecture/07-workspace.md": {
-      "r": "3900"
+      "r": "3899"
      }
     }
    },
@@ -408,23 +380,13 @@
      }
     }
    },
-   "2592ff4141da8da7": {
-    "by": {
-     "architecture/13-orchestration.md": {
-      "r": "1226-1236"
-     }
-    }
-   },
    "28d86778615f6af4": {
     "by": {
      "architecture/01-domain-and-errors.md": {
       "r": "1397"
      },
      "architecture/02-cli.md": {
-      "r": "6124"
-     },
-     "architecture/03-config-and-editor.md": {
-      "r": "1641"
+      "r": "6147"
      },
      "architecture/04-policy-and-scope.md": {
       "r": "1397"
@@ -440,14 +402,14 @@
    "2a14b533f7c3f33f": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "6143"
+      "r": "6166"
      }
     }
    },
    "2a44168318e224e1": {
     "by": {
      "architecture/08-traverse.md": {
-      "r": "3739"
+      "r": "3738"
      },
      "architecture/10-reporting.md": {
       "r": "441"
@@ -488,7 +450,7 @@
    "2e48d24d03720fd0": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "5535"
+      "r": "5558"
      }
     }
    },
@@ -499,31 +461,24 @@
      }
     }
    },
-   "2fd95b78eaa2b1de": {
-    "by": {
-     "architecture/13-orchestration.md": {
-      "r": "707-708"
-     }
-    }
-   },
-   "304cda7549820ad8": {
-    "by": {
-     "architecture/13-orchestration.md": {
-      "r": "794-800"
-     }
-    }
-   },
    "30aa73343d476f3f": {
     "by": {
      "architecture/07-workspace.md": {
-      "r": "4697"
+      "r": "4696"
      }
     }
    },
    "311bf447a66ff9ae": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "3693-3697"
+      "r": "3692-3696"
+     }
+    }
+   },
+   "3171f62f27e31565": {
+    "by": {
+     "architecture/11-progress.md": {
+      "r": "2600-3338"
      }
     }
    },
@@ -537,7 +492,7 @@
    "3344e24964416faa": {
     "by": {
      "architecture/overview.md": {
-      "r": "5017-5046"
+      "r": "5016-5045"
      }
     }
    },
@@ -551,7 +506,7 @@
    "33c36a4d52141d2f": {
     "by": {
      "architecture/08-traverse.md": {
-      "r": "5079"
+      "r": "5078"
      }
     }
    },
@@ -572,56 +527,56 @@
    "34f0d784b09dfd4d": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "3659"
+      "r": "3658"
      }
     }
    },
    "37724201f6f4cf90": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "4612-4656"
+      "r": "4611-4655"
      }
     }
    },
    "378bbead569d17bc": {
     "by": {
      "architecture/08-traverse.md": {
-      "r": "4775"
+      "r": "4774"
      }
     }
    },
    "37e31edc189bc7e4": {
     "by": {
      "architecture/07-workspace.md": {
-      "r": "5078"
+      "r": "5077"
      }
     }
    },
    "39f9b4fafa1cb314": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "3608"
+      "r": "3607"
      }
     }
    },
    "39fdb088eae314e7": {
     "by": {
      "architecture/08-traverse.md": {
-      "r": "13120-13197"
+      "r": "13143-13220"
      }
     }
    },
    "3ba26fb40505d5e6": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "5639"
+      "r": "5662"
      }
     }
    },
    "3bb6bee607702a25": {
     "by": {
      "architecture/07-workspace.md": {
-      "r": "3844"
+      "r": "3843"
      }
     }
    },
@@ -635,10 +590,10 @@
    "3c66425ea2eca2f7": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "3321"
+      "r": "3320"
      },
      "architecture/04-policy-and-scope.md": {
-      "r": "3321"
+      "r": "3320"
      }
     }
    },
@@ -652,14 +607,14 @@
    "3edac2fd734e53b9": {
     "by": {
      "architecture/overview.md": {
-      "r": "14550"
+      "r": "14573"
      }
     }
    },
    "40b41027e35a26f3": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "6147"
+      "r": "6170"
      }
     }
    },
@@ -673,14 +628,21 @@
    "421ff1dac6a0d3bc": {
     "by": {
      "architecture/05-discovery.md": {
-      "r": "4273-4298"
+      "r": "4272-4297"
      }
     }
    },
    "4323313430662cf3": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "3759"
+      "r": "3758"
+     }
+    }
+   },
+   "4340a9cf72018873": {
+    "by": {
+     "architecture/03-config-and-editor.md": {
+      "r": "2603-2613"
      }
     }
    },
@@ -701,21 +663,21 @@
    "46090eccf1ce4828": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "3237"
+      "r": "3236"
      }
     }
    },
    "47645407c7d13f32": {
     "by": {
      "architecture/07-workspace.md": {
-      "r": "3712-3742"
+      "r": "3711-3741"
      }
     }
    },
    "4aa21ef860e5457d": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "4480-4482"
+      "r": "4479-4481"
      }
     }
    },
@@ -743,14 +705,21 @@
    "4ca08630f5be2450": {
     "by": {
      "architecture/07-workspace.md": {
-      "r": "5427-5455"
+      "r": "5450-5478"
      }
     }
    },
    "4d43a05ac186ad00": {
     "by": {
      "architecture/overview.md": {
-      "r": "4854"
+      "r": "4853"
+     }
+    }
+   },
+   "4e2641c9287e25d0": {
+    "by": {
+     "architecture/03-config-and-editor.md": {
+      "r": "2592-2613"
      }
     }
    },
@@ -758,13 +727,6 @@
     "by": {
      "architecture/10-reporting.md": {
       "r": "1041"
-     }
-    }
-   },
-   "4f2e7e6bba38e71b": {
-    "by": {
-     "architecture/13-orchestration.md": {
-      "r": "618-639"
      }
     }
    },
@@ -799,21 +761,21 @@
    "575ab1b0e766de8e": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "3372"
+      "r": "3371"
      }
     }
    },
    "5815a3f7f3aa696f": {
     "by": {
      "architecture/07-workspace.md": {
-      "r": "5448-5455"
+      "r": "5471-5478"
      }
     }
    },
    "58f7f0a839f6ff9c": {
     "by": {
      "architecture/13-orchestration.md": {
-      "r": "4084-4095"
+      "r": "4083-4094"
      }
     }
    },
@@ -827,7 +789,7 @@
    "5a2d1f4f5d8c9ab4": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "10532"
+      "r": "10555"
      }
     }
    },
@@ -841,14 +803,14 @@
    "5b9ead0eb2b6e239": {
     "by": {
      "architecture/07-workspace.md": {
-      "r": "4422"
+      "r": "4421"
      }
     }
    },
    "5bad85236423cfe3": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "4291-4295"
+      "r": "4290-4294"
      }
     }
    },
@@ -862,7 +824,14 @@
    "5ee4f6e5a78b5592": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "3949-3953"
+      "r": "3948-3952"
+     }
+    }
+   },
+   "5f40e33dc8c628a8": {
+    "by": {
+     "architecture/03-config-and-editor.md": {
+      "r": "2592-2602"
      }
     }
    },
@@ -876,7 +845,7 @@
    "6180da14347f4c35": {
     "by": {
      "architecture/16-interactive.md": {
-      "r": "3451-3580"
+      "r": "3450-3579"
      }
     }
    },
@@ -911,7 +880,7 @@
    "63717a9dd28fb7c2": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "4138"
+      "r": "4137"
      }
     }
    },
@@ -953,14 +922,14 @@
    "65c65a16fd3f9eb1": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "12831-12840"
+      "r": "12854-12863"
      }
     }
    },
    "65d9f37492f2487a": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "5356"
+      "r": "5379"
      }
     }
    },
@@ -981,14 +950,14 @@
    "6828ec2265d5bb63": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "12106"
+      "r": "12129"
      }
     }
    },
    "689085f4099a6bb8": {
     "by": {
      "architecture/13-orchestration.md": {
-      "r": "4064"
+      "r": "4063"
      }
     }
    },
@@ -1002,21 +971,21 @@
    "6979bf3c6ad08f30": {
     "by": {
      "architecture/05-discovery.md": {
-      "r": "3804-3807"
+      "r": "3803-3806"
      }
     }
    },
    "69aa9dc653a0ab7d": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "11389"
+      "r": "11412"
      }
     }
    },
    "6b7c00accb25d3de": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "3899"
+      "r": "3898"
      }
     }
    },
@@ -1058,7 +1027,7 @@
    "6fe86e30c61750f9": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "3241"
+      "r": "3240"
      }
     }
    },
@@ -1072,14 +1041,14 @@
    "704acbba04d75dee": {
     "by": {
      "architecture/07-workspace.md": {
-      "r": "3895"
+      "r": "3894"
      }
     }
    },
    "706d79c2bb654364": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "11428"
+      "r": "11451"
      }
     }
    },
@@ -1093,7 +1062,7 @@
    "70ecab374f8f3660": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "4480-4484"
+      "r": "4479-4483"
      }
     }
    },
@@ -1107,14 +1076,14 @@
    "71b7c68196dd378f": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "4449-4450"
+      "r": "4448-4449"
      }
     }
    },
    "725feae53884135c": {
     "by": {
      "architecture/05-discovery.md": {
-      "r": "3682"
+      "r": "3681"
      }
     }
    },
@@ -1128,28 +1097,21 @@
    "72f95da8ec3b7eef": {
     "by": {
      "architecture/08-traverse.md": {
-      "r": "5091-5096"
+      "r": "5090-5095"
      }
     }
    },
    "736f81fefb3f598d": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "3956-3971"
-     }
-    }
-   },
-   "7412e0088dd9bf29": {
-    "by": {
-     "architecture/13-orchestration.md": {
-      "r": "446-450"
+      "r": "3955-3970"
      }
     }
    },
    "74e022f8c0b9c1dd": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "4169"
+      "r": "4168"
      }
     }
    },
@@ -1187,7 +1149,7 @@
    "7a57c5ef25961826": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "10949"
+      "r": "10972"
      }
     }
    },
@@ -1208,7 +1170,7 @@
    "7d041a62386b19ef": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "3357-3362"
+      "r": "3356-3361"
      }
     }
    },
@@ -1222,7 +1184,7 @@
    "7dc335cccb94a6f3": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "5868"
+      "r": "5891"
      }
     }
    },
@@ -1243,7 +1205,7 @@
    "80143f6d7fd89b3e": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "3785-3786"
+      "r": "3784-3785"
      }
     }
    },
@@ -1264,7 +1226,7 @@
    "86719588dff46f0c": {
     "by": {
      "architecture/10-reporting.md": {
-      "r": "6732-6738"
+      "r": "6755-6761"
      }
     }
    },
@@ -1285,10 +1247,10 @@
    "89db9c67a70fd237": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "3367-3373"
+      "r": "3366-3372"
      },
      "architecture/16-interactive.md": {
-      "r": "3367-3373"
+      "r": "3366-3372"
      }
     }
    },
@@ -1354,7 +1316,7 @@
    "924a237d2b134291": {
     "by": {
      "architecture/07-workspace.md": {
-      "r": "4787-4796"
+      "r": "4786-4795"
      }
     }
    },
@@ -1371,21 +1333,28 @@
    "931c2f20f76747cb": {
     "by": {
      "architecture/05-discovery.md": {
-      "r": "3324"
+      "r": "3323"
      }
     }
    },
    "948afe1f335f7c62": {
     "by": {
      "architecture/overview.md": {
-      "r": "13380"
+      "r": "13403"
+     }
+    }
+   },
+   "950e44e37116ea70": {
+    "by": {
+     "architecture/overview.md": {
+      "r": "5245-5260"
      }
     }
    },
    "95495755351a6d69": {
     "by": {
      "architecture/05-discovery.md": {
-      "r": "3799-3802"
+      "r": "3798-3801"
      }
     }
    },
@@ -1406,7 +1375,7 @@
    "95d154f9d5a85db2": {
     "by": {
      "architecture/08-traverse.md": {
-      "r": "13180"
+      "r": "13203"
      }
     }
    },
@@ -1434,7 +1403,7 @@
    "976207be88e26d15": {
     "by": {
      "architecture/08-traverse.md": {
-      "r": "5080-5085"
+      "r": "5079-5084"
      }
     }
    },
@@ -1455,7 +1424,7 @@
    "9939fa0ff52505fe": {
     "by": {
      "architecture/16-interactive.md": {
-      "r": "5061-5095"
+      "r": "5060-5094"
      }
     }
    },
@@ -1487,6 +1456,13 @@
      }
     }
    },
+   "9bfd841ea42fccd9": {
+    "by": {
+     "architecture/overview.md": {
+      "r": "14628"
+     }
+    }
+   },
    "9d16b9349fc14b7a": {
     "by": {
      "architecture/09-cleanup.md": {
@@ -1504,7 +1480,7 @@
    "9d944142a7e379a3": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "4466"
+      "r": "4465"
      }
     }
    },
@@ -1518,17 +1494,17 @@
    "9ef580ba083b73cb": {
     "by": {
      "architecture/08-traverse.md": {
-      "r": "4776-4781"
+      "r": "4775-4780"
      }
     }
    },
    "a09d58c5d608d756": {
     "by": {
      "architecture/10-reporting.md": {
-      "r": "9055"
+      "r": "9078"
      },
      "architecture/overview.md": {
-      "r": "6177"
+      "r": "6200"
      }
     }
    },
@@ -1549,14 +1525,14 @@
    "a1cc4f1dbc9d283c": {
     "by": {
      "architecture/07-workspace.md": {
-      "r": "10291"
+      "r": "10314"
      }
     }
    },
    "a24dae493e45f993": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "3604"
+      "r": "3603"
      }
     }
    },
@@ -1577,7 +1553,7 @@
    "a37fd2dde4736366": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "10724"
+      "r": "10747"
      }
     }
    },
@@ -1605,28 +1581,28 @@
    "a7c528c67d541a27": {
     "by": {
      "architecture/08-traverse.md": {
-      "r": "5086-5088"
+      "r": "5085-5087"
      }
     }
    },
    "a7fc6308c80bb210": {
     "by": {
      "architecture/13-orchestration.md": {
-      "r": "1243-1248"
+      "r": "1048-1053"
      }
     }
    },
    "a85b5e860a8ee12e": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "12066"
+      "r": "12089"
      }
     }
    },
    "a97993c6612841f1": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "12124"
+      "r": "12147"
      }
     }
    },
@@ -1661,7 +1637,7 @@
    "aca830bb8b568391": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "10386"
+      "r": "10409"
      }
     }
    },
@@ -1678,7 +1654,7 @@
    "aeec20c690f6f3e8": {
     "by": {
      "architecture/11-progress.md": {
-      "r": "3672"
+      "r": "3671"
      }
     }
    },
@@ -1706,7 +1682,7 @@
    "afc8283aba718255": {
     "by": {
      "architecture/10-reporting.md": {
-      "r": "6856"
+      "r": "6879"
      }
     }
    },
@@ -1734,7 +1710,14 @@
    "b05580b631fdd0f2": {
     "by": {
      "architecture/07-workspace.md": {
-      "r": "4458-4473"
+      "r": "4457-4472"
+     }
+    }
+   },
+   "b1bb1fdbafdcb8ec": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "1170-1172"
      }
     }
    },
@@ -1748,35 +1731,35 @@
    "b39ce59cb88c3db5": {
     "by": {
      "architecture/05-discovery.md": {
-      "r": "3910-3930"
+      "r": "3909-3929"
      }
     }
    },
    "b3d20d6648667cad": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "3772-3781"
+      "r": "3771-3780"
      }
     }
    },
    "b4b7be3a73553b69": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "9833"
+      "r": "9856"
      }
     }
    },
    "b5ba3a55f69b0043": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "4871-4878"
+      "r": "4870-4877"
      }
     }
    },
    "b5c87a168e1a6faf": {
     "by": {
      "architecture/07-workspace.md": {
-      "r": "3730-3739"
+      "r": "3729-3738"
      }
     }
    },
@@ -1804,7 +1787,7 @@
    "b654b834558be8d8": {
     "by": {
      "architecture/08-traverse.md": {
-      "r": "5073-5098"
+      "r": "5072-5097"
      }
     }
    },
@@ -1853,7 +1836,7 @@
    "bccecfadea033b89": {
     "by": {
      "architecture/08-traverse.md": {
-      "r": "5080"
+      "r": "5079"
      }
     }
    },
@@ -1867,10 +1850,10 @@
    "bea463ae33d32fc8": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "10994"
+      "r": "11017"
      },
      "architecture/11-progress.md": {
-      "r": "10994"
+      "r": "11017"
      }
     }
    },
@@ -1891,20 +1874,20 @@
      }
     }
    },
-   "c2859696b296c1cb": {
-    "by": {
-     "architecture/overview.md": {
-      "r": "3161-3163"
-     }
-    }
-   },
    "c340ac5847911ab3": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "4084"
+      "r": "4083"
      },
      "architecture/13-orchestration.md": {
-      "r": "4084"
+      "r": "4083"
+     }
+    }
+   },
+   "c379fe86e846b715": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "814-819"
      }
     }
    },
@@ -1918,7 +1901,7 @@
    "c41bf6836269cba9": {
     "by": {
      "architecture/07-workspace.md": {
-      "r": "5035-5036"
+      "r": "5034-5035"
      }
     }
    },
@@ -1953,6 +1936,20 @@
      }
     }
    },
+   "c8a4bd7ed1afb6a8": {
+    "by": {
+     "architecture/03-config-and-editor.md": {
+      "r": "3586-3596"
+     }
+    }
+   },
+   "c910f31e547b9afa": {
+    "by": {
+     "architecture/overview.md": {
+      "r": "3161-3162"
+     }
+    }
+   },
    "c942d39fdca77864": {
     "by": {
      "architecture/09-cleanup.md": {
@@ -1970,14 +1967,14 @@
    "c9c65f100dd9d571": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "10702"
+      "r": "10725"
      }
     }
    },
    "ca5c0cab3eaa8dd3": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "11097"
+      "r": "11120"
      }
     }
    },
@@ -1998,14 +1995,14 @@
    "cf0aa01361f986a9": {
     "by": {
      "architecture/16-interactive.md": {
-      "r": "6360"
+      "r": "6383"
      }
     }
    },
    "cfdb5548819a22c0": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "3712"
+      "r": "3711"
      }
     }
    },
@@ -2013,6 +2010,13 @@
     "by": {
      "architecture/10-reporting.md": {
       "r": "757"
+     }
+    }
+   },
+   "d07043d483409bb4": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "1014-1018"
      }
     }
    },
@@ -2026,7 +2030,7 @@
    "d0d7441a841654e6": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "3661"
+      "r": "3660"
      }
     }
    },
@@ -2053,10 +2057,10 @@
    "d1f73578193bed78": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "5459"
+      "r": "5482"
      },
      "architecture/overview.md": {
-      "r": "5459"
+      "r": "5482"
      }
     }
    },
@@ -2077,14 +2081,14 @@
    "d49bc3f12efb2713": {
     "by": {
      "architecture/16-interactive.md": {
-      "r": "4649-4700"
+      "r": "4648-4699"
      }
     }
    },
    "d4a984750be50735": {
     "by": {
      "architecture/08-traverse.md": {
-      "r": "5079-5097"
+      "r": "5078-5096"
      }
     }
    },
@@ -2105,14 +2109,14 @@
    "d58e565faa5f2196": {
     "by": {
      "architecture/07-workspace.md": {
-      "r": "4180"
+      "r": "4179"
      }
     }
    },
    "d6a596108ea55b87": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "5210"
+      "r": "5209"
      }
     }
    },
@@ -2126,14 +2130,21 @@
    "d852fccc7c525478": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "4155"
+      "r": "4154"
      }
     }
    },
    "d94372575a85be53": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "10248"
+      "r": "10271"
+     }
+    }
+   },
+   "d9a05cbd7a693b99": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "1154"
      }
     }
    },
@@ -2154,7 +2165,7 @@
    "da991757271eb66f": {
     "by": {
      "architecture/07-workspace.md": {
-      "r": "3476"
+      "r": "3475"
      }
     }
    },
@@ -2168,14 +2179,14 @@
    "dc4375ec35ba2ee3": {
     "by": {
      "architecture/overview.md": {
-      "r": "13072"
+      "r": "13095"
      }
     }
    },
    "dcee8448ed923cfb": {
     "by": {
      "architecture/07-workspace.md": {
-      "r": "3933-3947"
+      "r": "3932-3946"
      }
     }
    },
@@ -2210,7 +2221,7 @@
    "e0b4acb4d1a66a53": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "5823"
+      "r": "5846"
      }
     }
    },
@@ -2224,7 +2235,7 @@
    "e0f5ab07041e5fff": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "9277"
+      "r": "9300"
      }
     }
    },
@@ -2238,7 +2249,7 @@
    "e20c8ed33fc3a94b": {
     "by": {
      "architecture/08-traverse.md": {
-      "r": "5077-5098"
+      "r": "5076-5097"
      }
     }
    },
@@ -2259,7 +2270,7 @@
    "e4099fd723b35278": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "4448"
+      "r": "4447"
      }
     }
    },
@@ -2294,6 +2305,13 @@
      }
     }
    },
+   "e7808ef6ecfa4ebd": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "1218-1228"
+     }
+    }
+   },
    "e783e504f58e8382": {
     "by": {
      "architecture/05-discovery.md": {
@@ -2311,7 +2329,7 @@
    "e927ad957ed1b070": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "4570"
+      "r": "4569"
      }
     }
    },
@@ -2346,14 +2364,14 @@
    "ec95afdf8eb87c08": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "10687"
+      "r": "10710"
      }
     }
    },
    "eda748ed3052ceeb": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "13505"
+      "r": "13528"
      }
     }
    },
@@ -2395,7 +2413,7 @@
    "f17b5862f1707513": {
     "by": {
      "architecture/07-workspace.md": {
-      "r": "4730"
+      "r": "4729"
      }
     }
    },
@@ -2437,28 +2455,28 @@
    "f378fa2c9806d3aa": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "3239"
+      "r": "3238"
      }
     }
    },
    "f3d42255df031dfe": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "3657-3666"
+      "r": "3656-3665"
      }
     }
    },
    "f46217983429656f": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "13561"
+      "r": "13584"
      }
     }
    },
    "f4743e8e13a1ad8b": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "7799"
+      "r": "7822"
      }
     }
    },
@@ -2472,14 +2490,14 @@
    "f6b749e75270c71d": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "3371"
+      "r": "3370"
      }
     }
    },
    "f8067f3ef7ba8631": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "4486-4489"
+      "r": "4485-4488"
      }
     }
    },
@@ -2493,14 +2511,14 @@
    "f900805fe4b9a4ac": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "10918"
+      "r": "10941"
      }
     }
    },
    "f9bfaa9c640c677a": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "3898"
+      "r": "3897"
      }
     }
    },
@@ -2521,7 +2539,7 @@
    "fc6fe42fa86ff854": {
     "by": {
      "architecture/08-traverse.md": {
-      "r": "5053-5060"
+      "r": "5052-5059"
      }
     }
    },
@@ -2545,7 +2563,7 @@
    "fdd4e1e56ec93e93": {
     "by": {
      "architecture/09-cleanup.md": {
-      "r": "6138"
+      "r": "6161"
      }
     }
    },
@@ -2559,7 +2577,7 @@
    "fe4b56f451ba75e7": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "9130"
+      "r": "9153"
      }
     }
    },
@@ -2587,7 +2605,7 @@
    "ffe4e9b006aa47e0": {
     "by": {
      "architecture/07-workspace.md": {
-      "r": "3910"
+      "r": "3909"
      }
     }
    }
@@ -2950,6 +2968,13 @@
     "by": {
      "architecture/02-cli.md": {
       "r": "1-4"
+     }
+    }
+   },
+   "4d6d3fed992fb1f9": {
+    "by": {
+     "architecture/overview.md": {
+      "r": "907-909"
      }
     }
    },
@@ -3959,13 +3984,6 @@
      }
     }
    },
-   "f27f346c773a90f4": {
-    "by": {
-     "architecture/overview.md": {
-      "r": "926-928"
-     }
-    }
-   },
    "f35d4b8eb9fc1804": {
     "by": {
      "architecture/02-cli.md": {
@@ -4034,7 +4052,7 @@
    "046aa2dee5a85131": {
     "by": {
      "architecture/overview.md": {
-      "r": "972-976"
+      "r": "978-982"
      }
     }
    },
@@ -4055,14 +4073,14 @@
    "1397f1672799b8dc": {
     "by": {
      "architecture/03-config-and-editor.md": {
-      "r": "460-467"
+      "r": "466-473"
      }
     }
    },
    "1707e7c39948133b": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "1323"
+      "r": "1329"
      }
     }
    },
@@ -4083,7 +4101,7 @@
    "1b9cec30fe89fb16": {
     "by": {
      "architecture/overview.md": {
-      "r": "1017"
+      "r": "1023"
      }
     }
    },
@@ -4097,7 +4115,14 @@
    "36a406a4ea9a1ca8": {
     "by": {
      "architecture/15-distribution-and-release.md": {
-      "r": "1053-1054"
+      "r": "1059-1060"
+     }
+    }
+   },
+   "36e2203c20b4ffed": {
+    "by": {
+     "architecture/overview.md": {
+      "r": "370-376"
      }
     }
    },
@@ -4122,6 +4147,20 @@
      }
     }
    },
+   "4676284d16d2da0f": {
+    "by": {
+     "architecture/overview.md": {
+      "r": "454"
+     }
+    }
+   },
+   "4835767d8aec0b35": {
+    "by": {
+     "architecture/03-config-and-editor.md": {
+      "r": "378-482"
+     }
+    }
+   },
    "49c5aa39091850a6": {
     "by": {
      "architecture/03-config-and-editor.md": {
@@ -4139,10 +4178,10 @@
    "59fc584b927e1995": {
     "by": {
      "architecture/03-config-and-editor.md": {
-      "r": "477-479"
+      "r": "483-485"
      },
      "architecture/13-orchestration.md": {
-      "r": "477-479"
+      "r": "483-485"
      }
     }
    },
@@ -4170,13 +4209,6 @@
      }
     }
    },
-   "6a9d4eabe9f7c0b2": {
-    "by": {
-     "architecture/03-config-and-editor.md": {
-      "r": "369-476"
-     }
-    }
-   },
    "6d4d5472d471a206": {
     "by": {
      "architecture/03-config-and-editor.md": {
@@ -4187,7 +4219,7 @@
    "70075023698f3475": {
     "by": {
      "architecture/03-config-and-editor.md": {
-      "r": "478"
+      "r": "484"
      }
     }
    },
@@ -4201,7 +4233,7 @@
    "7b015ae5a14dc39a": {
     "by": {
      "architecture/03-config-and-editor.md": {
-      "r": "1121-1131"
+      "r": "1127-1137"
      }
     }
    },
@@ -4250,17 +4282,10 @@
      }
     }
    },
-   "8900ab0b95cae316": {
-    "by": {
-     "architecture/13-orchestration.md": {
-      "r": "477-478"
-     }
-    }
-   },
    "8a2ad7b6e32ad2b3": {
     "by": {
      "architecture/03-config-and-editor.md": {
-      "r": "474-476"
+      "r": "480-482"
      }
     }
    },
@@ -4295,7 +4320,7 @@
    "92286af558215208": {
     "by": {
      "architecture/03-config-and-editor.md": {
-      "r": "426-438"
+      "r": "435-447"
      }
     }
    },
@@ -4354,17 +4379,24 @@
    "b3278109c8304118": {
     "by": {
      "architecture/03-config-and-editor.md": {
-      "r": "397-400"
+      "r": "406-409"
      },
      "architecture/06-discovery-state.md": {
-      "r": "397-400"
+      "r": "406-409"
+     }
+    }
+   },
+   "bb76d3140606cb3d": {
+    "by": {
+     "architecture/overview.md": {
+      "r": "1387"
      }
     }
    },
    "bd220d70cd73e3ec": {
     "by": {
      "architecture/13-orchestration.md": {
-      "r": "373-377"
+      "r": "382-386"
      }
     }
    },
@@ -4378,24 +4410,24 @@
    "d4c63d49f9ff3342": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "877"
+      "r": "883"
      }
     }
    },
    "d54c9c0f94cb88a8": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "468"
+      "r": "474"
      }
     }
    },
    "d7dd727526f96b7f": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "408"
+      "r": "417"
      },
      "architecture/03-config-and-editor.md": {
-      "r": "408"
+      "r": "417"
      }
     }
    },
@@ -4409,7 +4441,7 @@
    "e8df6b2f98b84313": {
     "by": {
      "architecture/15-distribution-and-release.md": {
-      "r": "411"
+      "r": "420"
      }
     }
    },
@@ -6526,6 +6558,13 @@
      }
     }
    },
+   "07ad55ba73b2da09": {
+    "by": {
+     "architecture/16-interactive.md": {
+      "r": "1284-1287"
+     }
+    }
+   },
    "08ae095ddd813c8b": {
     "by": {
      "architecture/16-interactive.md": {
@@ -6561,6 +6600,13 @@
      },
      "architecture/overview.md": {
       "r": "1399-1405"
+     }
+    }
+   },
+   "120b3745afd04f55": {
+    "by": {
+     "architecture/16-interactive.md": {
+      "r": "1303-1308"
      }
     }
    },
@@ -6637,6 +6683,13 @@
      },
      "architecture/overview.md": {
       "r": "1383"
+     }
+    }
+   },
+   "1fd4d77c5c250682": {
+    "by": {
+     "architecture/16-interactive.md": {
+      "r": "2661-2687"
      }
     }
    },
@@ -6787,10 +6840,24 @@
      }
     }
    },
+   "69ebbe8e4d54b376": {
+    "by": {
+     "architecture/16-interactive.md": {
+      "r": "2618-2658"
+     }
+    }
+   },
    "6b98ff59053d9aca": {
     "by": {
      "architecture/14-testing-and-verification.md": {
       "r": "1816"
+     }
+    }
+   },
+   "6e3c24285ad1ddb5": {
+    "by": {
+     "architecture/16-interactive.md": {
+      "r": "1289-1300"
      }
     }
    },
@@ -6898,13 +6965,6 @@
      }
     }
    },
-   "8a7fb805abeb3c09": {
-    "by": {
-     "architecture/16-interactive.md": {
-      "r": "1838-1860"
-     }
-    }
-   },
    "8dfbcd4d69e88afc": {
     "by": {
      "architecture/16-interactive.md": {
@@ -6923,13 +6983,6 @@
     "by": {
      "architecture/16-interactive.md": {
       "r": "501-515"
-     }
-    }
-   },
-   "98a6061e14cc64e0": {
-    "by": {
-     "architecture/16-interactive.md": {
-      "r": "2660-2686"
      }
     }
    },
@@ -6996,6 +7049,13 @@
      }
     }
    },
+   "ac0844325b4d03d9": {
+    "by": {
+     "architecture/16-interactive.md": {
+      "r": "2443-2452"
+     }
+    }
+   },
    "af7bacc28e2755ae": {
     "by": {
      "architecture/16-interactive.md": {
@@ -7007,6 +7067,13 @@
     "by": {
      "architecture/01-domain-and-errors.md": {
       "r": "768"
+     }
+    }
+   },
+   "aff6313a068c064b": {
+    "by": {
+     "architecture/16-interactive.md": {
+      "r": "2421-2440"
      }
     }
    },
@@ -7042,13 +7109,6 @@
     "by": {
      "architecture/16-interactive.md": {
       "r": "2457-2472"
-     }
-    }
-   },
-   "cc20f908ff845cb1": {
-    "by": {
-     "architecture/16-interactive.md": {
-      "r": "944-955"
      }
     }
    },
@@ -7136,24 +7196,10 @@
      }
     }
    },
-   "e8155f4c0196d2de": {
-    "by": {
-     "architecture/16-interactive.md": {
-      "r": "2618-2656"
-     }
-    }
-   },
    "e9f7cddde6961bc3": {
     "by": {
      "architecture/16-interactive.md": {
       "r": "1595"
-     }
-    }
-   },
-   "ea58cec7b8c988ef": {
-    "by": {
-     "architecture/16-interactive.md": {
-      "r": "2421-2452"
      }
     }
    },
@@ -7177,30 +7223,23 @@
       "r": "989-1005"
      }
     }
-   },
-   "fe9aef3a4445e2c3": {
-    "by": {
-     "architecture/16-interactive.md": {
-      "r": "939-942"
-     }
-    }
    }
   },
   "src/main.rs": {
    "001807b0da0a77c8": {
     "by": {
      "architecture/06-discovery-state.md": {
-      "r": "1908-1912"
+      "r": "1897-1901"
      }
     }
    },
    "00621317b0c6ffbf": {
     "by": {
      "architecture/10-reporting.md": {
-      "r": "2035"
+      "r": "2024"
      },
      "architecture/11-progress.md": {
-      "r": "1474"
+      "r": "1463"
      }
     }
    },
@@ -7227,84 +7266,70 @@
    "017a74d60ab05960": {
     "by": {
      "architecture/10-reporting.md": {
-      "r": "2147-2162"
+      "r": "2136-2151"
      }
     }
    },
    "03d21ac961b8474f": {
     "by": {
      "architecture/10-reporting.md": {
-      "r": "1733"
+      "r": "1722"
      },
      "architecture/11-progress.md": {
-      "r": "1733"
+      "r": "1722"
      }
     }
    },
    "0445a44dc61b150c": {
     "by": {
      "architecture/06-discovery-state.md": {
-      "r": "1433-1437"
+      "r": "1422-1426"
      }
     }
    },
    "04a36b401ff020d0": {
     "by": {
      "architecture/overview.md": {
-      "r": "2123-2132"
+      "r": "2112-2121"
      }
     }
    },
    "0572012e81c344f1": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "1763-1775"
+      "r": "1752-1764"
      },
      "architecture/05-discovery.md": {
-      "r": "1763-1775"
+      "r": "1752-1764"
      },
      "architecture/13-orchestration.md": {
-      "r": "1763-1775"
+      "r": "1752-1764"
      },
      "architecture/overview.md": {
-      "r": "1763-1775"
-     }
-    }
-   },
-   "05e515f8b8fdf468": {
-    "by": {
-     "architecture/10-reporting.md": {
-      "r": "840-853"
-     }
-    }
-   },
-   "062c18910f9e3dad": {
-    "by": {
-     "architecture/02-cli.md": {
-      "r": "514-521"
+      "r": "1752-1764"
      }
     }
    },
    "06a122a33da1506a": {
     "by": {
      "architecture/05-discovery.md": {
-      "r": "1659-1665"
+      "r": "1648-1654"
      },
      "architecture/10-reporting.md": {
-      "r": "1659-1665"
+      "r": "1648-1654"
      },
      "architecture/11-progress.md": {
-      "r": "1659-1665"
+      "r": "1648-1654"
      }
     }
    },
    "06bf744a780c32f5": {
     "by": {
      "architecture/04-policy-and-scope.md": {
-      "r": "1394"
+      "r": "1383"
      },
      "architecture/overview.md": {
-      "r": "1394"
+      "r": "1383"
      }
     }
    },
@@ -7363,6 +7388,13 @@
      }
     }
    },
+   "0b99473a8eace267": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "1376-1390"
+     }
+    }
+   },
    "0c00bd7f528bd71e": {
     "by": {
      "architecture/10-reporting.md": {
@@ -7373,7 +7405,7 @@
    "0c45d2a59e6a8dfc": {
     "by": {
      "architecture/06-discovery-state.md": {
-      "r": "1867-1870"
+      "r": "1856-1859"
      }
     }
    },
@@ -7384,10 +7416,17 @@
      }
     }
    },
+   "0e5c98a701d1a91c": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "1205-1214"
+     }
+    }
+   },
    "0e72dd6330f4760b": {
     "by": {
      "architecture/05-discovery.md": {
-      "r": "1517"
+      "r": "1506"
      }
     }
    },
@@ -7401,41 +7440,34 @@
    "0f5ef218268ea52e": {
     "by": {
      "architecture/13-orchestration.md": {
-      "r": "1356"
+      "r": "1345"
      }
     }
    },
    "0f9cbde0f578812f": {
     "by": {
      "architecture/02-cli.md": {
-      "r": "1436"
-     }
-    }
-   },
-   "1001117f74cb2e95": {
-    "by": {
-     "architecture/06-discovery-state.md": {
-      "r": "1565-1568"
+      "r": "1425"
+     },
+     "architecture/13-orchestration.md": {
+      "r": "1425"
      }
     }
    },
    "102028a112f09cd5": {
     "by": {
-     "architecture/05-discovery.md": {
-      "r": "1732"
-     },
      "architecture/10-reporting.md": {
-      "r": "1732"
+      "r": "1721"
      },
      "architecture/11-progress.md": {
-      "r": "1732"
+      "r": "1721"
      }
     }
    },
    "10de1fcea7531a6f": {
     "by": {
      "architecture/07-workspace.md": {
-      "r": "1604-1614"
+      "r": "1593-1603"
      }
     }
    },
@@ -7443,6 +7475,13 @@
     "by": {
      "architecture/overview.md": {
       "r": "88"
+     }
+    }
+   },
+   "1166888108f78979": {
+    "by": {
+     "architecture/11-progress.md": {
+      "r": "1454-1463"
      }
     }
    },
@@ -7456,14 +7495,14 @@
    "13d401509432f3cb": {
     "by": {
      "architecture/06-discovery-state.md": {
-      "r": "1583"
+      "r": "1572"
      }
     }
    },
    "14b1ac27c58d627b": {
     "by": {
      "architecture/02-cli.md": {
-      "r": "1407-1411"
+      "r": "1396-1400"
      }
     }
    },
@@ -7480,23 +7519,23 @@
    "1554018e2f84a1ff": {
     "by": {
      "architecture/02-cli.md": {
-      "r": "1729"
+      "r": "1718"
      },
      "architecture/10-reporting.md": {
-      "r": "1729"
+      "r": "1718"
      },
      "architecture/11-progress.md": {
-      "r": "1729"
+      "r": "1718"
      }
     }
    },
    "17bbbe62848ab44e": {
     "by": {
      "architecture/06-discovery-state.md": {
-      "r": "1774"
+      "r": "1763"
      },
      "architecture/overview.md": {
-      "r": "1774"
+      "r": "1763"
      }
     }
    },
@@ -7517,7 +7556,7 @@
    "19eea74836d57ca8": {
     "by": {
      "architecture/13-orchestration.md": {
-      "r": "2170-2173"
+      "r": "2159-2162"
      }
     }
    },
@@ -7531,10 +7570,10 @@
    "1ae269ffc871c3e0": {
     "by": {
      "architecture/06-discovery-state.md": {
-      "r": "1376"
+      "r": "1365"
      },
      "architecture/13-orchestration.md": {
-      "r": "1376"
+      "r": "1365"
      }
     }
    },
@@ -7548,7 +7587,7 @@
    "1b5f88c42eab8811": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "1996-2006"
+      "r": "1985-1995"
      }
     }
    },
@@ -7569,21 +7608,35 @@
    "1c6b1b76268f46e1": {
     "by": {
      "architecture/11-progress.md": {
-      "r": "1702-1709"
+      "r": "1691-1698"
+     }
+    }
+   },
+   "1cdaf9ac0a6ce81b": {
+    "by": {
+     "architecture/10-reporting.md": {
+      "r": "1518-1524"
      }
     }
    },
    "1dd08eca4fe1d754": {
     "by": {
      "architecture/11-progress.md": {
-      "r": "2170-2171"
+      "r": "2159-2160"
      }
     }
    },
-   "1ea814aa958dfb6f": {
+   "1dd68e6f702704c6": {
     "by": {
-     "architecture/02-cli.md": {
-      "r": "1700-1701"
+     "architecture/10-reporting.md": {
+      "r": "1557-1560"
+     }
+    }
+   },
+   "1e9b6d6b8bf3c475": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "727"
      }
     }
    },
@@ -7597,10 +7650,24 @@
      }
     }
    },
+   "1fd1b4484d082464": {
+    "by": {
+     "architecture/02-cli.md": {
+      "r": "507-509"
+     }
+    }
+   },
    "20bda49fc348fcb0": {
     "by": {
      "architecture/13-orchestration.md": {
       "r": "913-920"
+     }
+    }
+   },
+   "21e6eb3e7bd216d1": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "1237-1242"
      }
     }
    },
@@ -7618,13 +7685,6 @@
      }
     }
    },
-   "2321eeccf4857d66": {
-    "by": {
-     "architecture/02-cli.md": {
-      "r": "599-601"
-     }
-    }
-   },
    "26127465aef8cd7a": {
     "by": {
      "architecture/10-reporting.md": {
@@ -7635,7 +7695,24 @@
    "26f85c158bbe64a0": {
     "by": {
      "architecture/13-orchestration.md": {
-      "r": "1680-1682"
+      "r": "1669-1671"
+     }
+    }
+   },
+   "27c629774082fa6e": {
+    "by": {
+     "architecture/02-cli.md": {
+      "r": "706-715"
+     },
+     "architecture/13-orchestration.md": {
+      "r": "706-715"
+     }
+    }
+   },
+   "27c92bd8879f65c3": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "1231-1242"
      }
     }
    },
@@ -7649,14 +7726,14 @@
    "28d86778615f6af4": {
     "by": {
      "architecture/11-progress.md": {
-      "r": "1522"
+      "r": "1511"
      }
     }
    },
    "292042307e929749": {
     "by": {
      "architecture/06-discovery-state.md": {
-      "r": "2163-2170"
+      "r": "2152-2159"
      }
     }
    },
@@ -7670,21 +7747,14 @@
    "29999b326b303f0f": {
     "by": {
      "architecture/06-discovery-state.md": {
-      "r": "1857-1858"
+      "r": "1846-1847"
      }
     }
    },
    "2a5219cc62c8ac3d": {
     "by": {
      "architecture/02-cli.md": {
-      "r": "1519"
-     }
-    }
-   },
-   "2ae91964b85b3f01": {
-    "by": {
-     "architecture/13-orchestration.md": {
-      "r": "1013-1034"
+      "r": "1508"
      }
     }
    },
@@ -7698,7 +7768,7 @@
    "2e37e5ebe498a366": {
     "by": {
      "architecture/11-progress.md": {
-      "r": "1727-1728"
+      "r": "1716-1717"
      }
     }
    },
@@ -7712,10 +7782,17 @@
    "2f8a4f6064f31bb5": {
     "by": {
      "architecture/06-discovery-state.md": {
-      "r": "1980"
+      "r": "1969"
      },
      "architecture/07-workspace.md": {
-      "r": "1980"
+      "r": "1969"
+     }
+    }
+   },
+   "2faa534395662ea5": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "719-720"
      }
     }
    },
@@ -7729,10 +7806,10 @@
    "30c08f5f51f782c0": {
     "by": {
      "architecture/13-orchestration.md": {
-      "r": "1766-1773"
+      "r": "1755-1762"
      },
      "architecture/overview.md": {
-      "r": "1766-1773"
+      "r": "1755-1762"
      }
     }
    },
@@ -7743,17 +7820,20 @@
      }
     }
    },
-   "30eb488b36c74f08": {
-    "by": {
-     "architecture/10-reporting.md": {
-      "r": "1199-1203"
-     }
-    }
-   },
    "313139f436ee2554": {
     "by": {
      "architecture/02-cli.md": {
-      "r": "2042-2045"
+      "r": "2031-2034"
+     }
+    }
+   },
+   "317730d039273498": {
+    "by": {
+     "architecture/04-policy-and-scope.md": {
+      "r": "1640-1646"
+     },
+     "architecture/13-orchestration.md": {
+      "r": "1640-1646"
      }
     }
    },
@@ -7767,21 +7847,21 @@
    "3428dca4c9f20c57": {
     "by": {
      "architecture/02-cli.md": {
-      "r": "1496"
+      "r": "1485"
      }
     }
    },
    "34d5ae273887a524": {
     "by": {
      "architecture/11-progress.md": {
-      "r": "2173"
+      "r": "2162"
      }
     }
    },
    "35e1fc7a242e9dbe": {
     "by": {
      "architecture/10-reporting.md": {
-      "r": "1757"
+      "r": "1746"
      }
     }
    },
@@ -7795,10 +7875,10 @@
    "36d663b4ae8a58ce": {
     "by": {
      "architecture/06-discovery-state.md": {
-      "r": "1783"
+      "r": "1772"
      },
      "architecture/07-workspace.md": {
-      "r": "1783"
+      "r": "1772"
      }
     }
    },
@@ -7806,13 +7886,6 @@
     "by": {
      "architecture/02-cli.md": {
       "r": "478-487"
-     }
-    }
-   },
-   "3928a348c82aaa5e": {
-    "by": {
-     "architecture/05-discovery.md": {
-      "r": "1579-1583"
      }
     }
    },
@@ -7833,7 +7906,7 @@
    "3a153a1b517eeb10": {
     "by": {
      "architecture/13-orchestration.md": {
-      "r": "1797-1957"
+      "r": "1786-1946"
      }
     }
    },
@@ -7850,17 +7923,27 @@
    "3a3f297175fcd299": {
     "by": {
      "architecture/07-workspace.md": {
-      "r": "1996-2005"
+      "r": "1985-1994"
      },
      "architecture/10-reporting.md": {
-      "r": "1996-2005"
+      "r": "1985-1994"
      }
     }
    },
-   "3d2637132e178e53": {
+   "3a97bb18bb5fa762": {
+    "by": {
+     "architecture/04-policy-and-scope.md": {
+      "r": "1205-1243"
+     }
+    }
+   },
+   "3bb942ad37bd342b": {
     "by": {
      "architecture/02-cli.md": {
-      "r": "1235-1243"
+      "r": "2026-2030"
+     },
+     "architecture/13-orchestration.md": {
+      "r": "2026-2030"
      }
     }
    },
@@ -7884,7 +7967,7 @@
    "3f7f7877d5c771a8": {
     "by": {
      "architecture/13-orchestration.md": {
-      "r": "1691-1692"
+      "r": "1680-1681"
      }
     }
    },
@@ -7892,6 +7975,13 @@
     "by": {
      "architecture/06-discovery-state.md": {
       "r": "1026-1029"
+     }
+    }
+   },
+   "412bef4ede53c250": {
+    "by": {
+     "architecture/02-cli.md": {
+      "r": "1160-1165"
      }
     }
    },
@@ -7905,7 +7995,7 @@
    "4249f01651bb0383": {
     "by": {
      "architecture/04-policy-and-scope.md": {
-      "r": "2009"
+      "r": "1998"
      }
     }
    },
@@ -7929,7 +8019,7 @@
    "439f71f0b76295ac": {
     "by": {
      "architecture/06-discovery-state.md": {
-      "r": "1898-1899"
+      "r": "1887-1888"
      }
     }
    },
@@ -7940,17 +8030,24 @@
      }
     }
    },
+   "45d4663833f7f682": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "1478-1493"
+     }
+    }
+   },
    "45db9fd4e2377aba": {
     "by": {
      "architecture/06-discovery-state.md": {
-      "r": "1680-1681"
+      "r": "1669-1670"
      }
     }
    },
    "46811b69d88bb431": {
     "by": {
      "architecture/10-reporting.md": {
-      "r": "1382-1384"
+      "r": "1371-1373"
      }
     }
    },
@@ -7964,14 +8061,17 @@
    "49ff9c131fa83a5d": {
     "by": {
      "architecture/05-discovery.md": {
-      "r": "1766-1774"
+      "r": "1755-1763"
      }
     }
    },
    "4b1f5bc5fafe24e4": {
     "by": {
      "architecture/02-cli.md": {
-      "r": "1514-1523"
+      "r": "1503-1512"
+     },
+     "architecture/10-reporting.md": {
+      "r": "1503-1512"
      }
     }
    },
@@ -7979,13 +8079,6 @@
     "by": {
      "architecture/02-cli.md": {
       "r": "359-363"
-     }
-    }
-   },
-   "4c5164e21f7adc58": {
-    "by": {
-     "architecture/02-cli.md": {
-      "r": "1489-1501"
      }
     }
    },
@@ -8013,17 +8106,24 @@
    "4d201ba66c76efd6": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "1642"
+      "r": "1631"
      },
      "architecture/11-progress.md": {
-      "r": "1642"
+      "r": "1631"
+     }
+    }
+   },
+   "4d5ddcd2df55f666": {
+    "by": {
+     "architecture/06-discovery-state.md": {
+      "r": "1884-1890"
      }
     }
    },
    "4d678ef515f5b6bf": {
     "by": {
      "architecture/10-reporting.md": {
-      "r": "1379"
+      "r": "1368"
      }
     }
    },
@@ -8038,6 +8138,13 @@
     "by": {
      "architecture/10-reporting.md": {
       "r": "416-439"
+     }
+    }
+   },
+   "4f597313ce2f1459": {
+    "by": {
+     "architecture/06-discovery-state.md": {
+      "r": "1927-1934"
      }
     }
    },
@@ -8081,20 +8188,23 @@
    "53c878f086eef5f7": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "1991"
+      "r": "1980"
+     },
+     "architecture/05-discovery.md": {
+      "r": "1980"
      },
      "architecture/06-discovery-state.md": {
-      "r": "1991"
+      "r": "1980"
      },
      "architecture/13-orchestration.md": {
-      "r": "1991"
+      "r": "1980"
      }
     }
    },
    "53fb6b5d97227504": {
     "by": {
      "architecture/07-workspace.md": {
-      "r": "1782"
+      "r": "1771"
      }
     }
    },
@@ -8112,6 +8222,13 @@
      }
     }
    },
+   "54913f59262eb8f5": {
+    "by": {
+     "architecture/11-progress.md": {
+      "r": "2018-2024"
+     }
+    }
+   },
    "553aaabcbc2aa179": {
     "by": {
      "architecture/13-orchestration.md": {
@@ -8122,7 +8239,7 @@
    "554107538271caae": {
     "by": {
      "architecture/02-cli.md": {
-      "r": "1728"
+      "r": "1717"
      }
     }
    },
@@ -8136,21 +8253,14 @@
    "57592a268a4895b5": {
     "by": {
      "architecture/11-progress.md": {
-      "r": "1654"
-     }
-    }
-   },
-   "5871e040d793cd3a": {
-    "by": {
-     "architecture/13-orchestration.md": {
-      "r": "508-515"
+      "r": "1643"
      }
     }
    },
    "58b9ab613f9e90db": {
     "by": {
      "architecture/06-discovery-state.md": {
-      "r": "1993"
+      "r": "1982"
      }
     }
    },
@@ -8164,10 +8274,10 @@
    "595dd51ac0433e3f": {
     "by": {
      "architecture/10-reporting.md": {
-      "r": "1672-1679"
+      "r": "1661-1668"
      },
      "architecture/11-progress.md": {
-      "r": "1672-1679"
+      "r": "1661-1668"
      }
     }
    },
@@ -8202,10 +8312,10 @@
    "5be0ec21adb26f38": {
     "by": {
      "architecture/03-config-and-editor.md": {
-      "r": "1372-1375"
+      "r": "1361-1364"
      },
      "architecture/overview.md": {
-      "r": "1372-1375"
+      "r": "1361-1364"
      }
     }
    },
@@ -8222,14 +8332,21 @@
    "5d8749782d8b3110": {
     "by": {
      "architecture/overview.md": {
-      "r": "2681"
+      "r": "2670"
+     }
+    }
+   },
+   "5e458c1f5ee83f74": {
+    "by": {
+     "architecture/02-cli.md": {
+      "r": "1716-1718"
      }
     }
    },
    "5efebef0a0d86bc4": {
     "by": {
      "architecture/overview.md": {
-      "r": "1467-1468"
+      "r": "1456-1457"
      }
     }
    },
@@ -8250,10 +8367,10 @@
    "60dd311cd44d7b0b": {
     "by": {
      "architecture/05-discovery.md": {
-      "r": "1627"
+      "r": "1616"
      },
      "architecture/10-reporting.md": {
-      "r": "1627"
+      "r": "1616"
      }
     }
    },
@@ -8267,7 +8384,14 @@
    "61ea696bb716e1ba": {
     "by": {
      "architecture/11-progress.md": {
-      "r": "1732-1733"
+      "r": "1721-1722"
+     }
+    }
+   },
+   "634edb39ee26b580": {
+    "by": {
+     "architecture/10-reporting.md": {
+      "r": "1195-1203"
      }
     }
    },
@@ -8278,13 +8402,20 @@
      }
     }
    },
+   "64978d5b09c7303f": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "2038-2042"
+     }
+    }
+   },
    "64f3e84fe33ba8dd": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "1754-1758"
+      "r": "1743-1747"
      },
      "architecture/05-discovery.md": {
-      "r": "1754-1758"
+      "r": "1743-1747"
      }
     }
    },
@@ -8298,14 +8429,14 @@
    "665d60d887c4b543": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "1446-1447"
+      "r": "1435-1436"
      }
     }
    },
    "667b7357022a3685": {
     "by": {
      "architecture/06-discovery-state.md": {
-      "r": "1797-1871"
+      "r": "1786-1860"
      }
     }
    },
@@ -8316,20 +8447,13 @@
      }
     }
    },
-   "69a1e55eb8e19844": {
-    "by": {
-     "architecture/03-config-and-editor.md": {
-      "r": "1172-1179"
-     }
-    }
-   },
    "6a87ac9c1a7fcf55": {
     "by": {
      "architecture/05-discovery.md": {
-      "r": "1800-1806"
+      "r": "1789-1795"
      },
      "architecture/06-discovery-state.md": {
-      "r": "1800-1806"
+      "r": "1789-1795"
      }
     }
    },
@@ -8363,7 +8487,7 @@
    "6d077bd164690eff": {
     "by": {
      "architecture/overview.md": {
-      "r": "1436-1439"
+      "r": "1425-1428"
      }
     }
    },
@@ -8374,13 +8498,23 @@
      }
     }
    },
+   "6f95a743951c211e": {
+    "by": {
+     "architecture/02-cli.md": {
+      "r": "1482-1490"
+     },
+     "architecture/13-orchestration.md": {
+      "r": "1482-1490"
+     }
+    }
+   },
    "701764980d133be7": {
     "by": {
      "architecture/10-reporting.md": {
-      "r": "1411-1412"
+      "r": "1400-1401"
      },
      "architecture/11-progress.md": {
-      "r": "1411-1412"
+      "r": "1400-1401"
      }
     }
    },
@@ -8394,17 +8528,17 @@
    "71073ba567104c74": {
     "by": {
      "architecture/02-cli.md": {
-      "r": "2147-2161"
+      "r": "2136-2150"
      },
      "architecture/11-progress.md": {
-      "r": "2147-2161"
+      "r": "2136-2150"
      }
     }
    },
    "71cb1fd1f6a04adf": {
     "by": {
      "architecture/06-discovery-state.md": {
-      "r": "1573-1579"
+      "r": "1562-1568"
      }
     }
    },
@@ -8418,7 +8552,7 @@
    "733735985cde11ef": {
     "by": {
      "architecture/11-progress.md": {
-      "r": "1759"
+      "r": "1748"
      }
     }
    },
@@ -8432,14 +8566,14 @@
    "753e5404ab206fc2": {
     "by": {
      "architecture/overview.md": {
-      "r": "1356-1370"
+      "r": "1345-1359"
      }
     }
    },
    "766f9206524effcd": {
     "by": {
      "architecture/06-discovery-state.md": {
-      "r": "1833-1837"
+      "r": "1822-1826"
      }
     }
    },
@@ -8459,38 +8593,32 @@
    },
    "779d118614847ba3": {
     "by": {
-     "architecture/02-cli.md": {
-      "r": "1697-1699"
-     },
      "architecture/10-reporting.md": {
-      "r": "1697-1699"
+      "r": "1686-1688"
      },
      "architecture/13-orchestration.md": {
-      "r": "1697-1699"
+      "r": "1686-1688"
      }
     }
    },
    "77c201db2792de9f": {
     "by": {
      "architecture/06-discovery-state.md": {
-      "r": "1737-1742"
+      "r": "1726-1731"
      }
     }
    },
    "77e9222a465b8651": {
     "by": {
-     "architecture/05-discovery.md": {
-      "r": "1488-1492"
-     },
      "architecture/06-discovery-state.md": {
-      "r": "1488-1492"
+      "r": "1477-1481"
      }
     }
    },
    "79d2b85fe935d616": {
     "by": {
      "architecture/11-progress.md": {
-      "r": "1643"
+      "r": "1632"
      }
     }
    },
@@ -8508,45 +8636,31 @@
      }
     }
    },
-   "7be3a1ca978fe717": {
+   "7cc944da22b3168a": {
     "by": {
      "architecture/13-orchestration.md": {
-      "r": "1172-1254"
-     }
-    }
-   },
-   "7c24d23e7f280c1a": {
-    "by": {
-     "architecture/11-progress.md": {
-      "r": "1248"
+      "r": "2046-2129"
      }
     }
    },
    "7d55a6849bc43bc6": {
     "by": {
      "architecture/10-reporting.md": {
-      "r": "2151"
+      "r": "2140"
      }
     }
    },
    "7d7f743550546992": {
     "by": {
      "architecture/10-reporting.md": {
-      "r": "1802-1807"
-     }
-    }
-   },
-   "7e11e3cb02dd7180": {
-    "by": {
-     "architecture/11-progress.md": {
-      "r": "1216"
+      "r": "1791-1796"
      }
     }
    },
    "7f355fe4e6f5e8ca": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "2147-2152"
+      "r": "2136-2141"
      }
     }
    },
@@ -8574,24 +8688,38 @@
      }
     }
    },
+   "80ae1bddf5a1328c": {
+    "by": {
+     "architecture/04-policy-and-scope.md": {
+      "r": "1381-1390"
+     }
+    }
+   },
+   "80f4469a8fb7a671": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "1381-1386"
+     }
+    }
+   },
    "8118012a0849c3ea": {
     "by": {
      "architecture/13-orchestration.md": {
-      "r": "1684-2174"
+      "r": "1673-2163"
      }
     }
    },
    "81222cd9fe5395ff": {
     "by": {
      "architecture/06-discovery-state.md": {
-      "r": "1788-1799"
+      "r": "1777-1788"
      }
     }
    },
    "81c9dd871b157639": {
     "by": {
      "architecture/overview.md": {
-      "r": "1453"
+      "r": "1442"
      }
     }
    },
@@ -8605,14 +8733,21 @@
    "82a9ca6bf3357755": {
     "by": {
      "architecture/13-orchestration.md": {
-      "r": "1468-1473"
+      "r": "1457-1462"
      }
     }
    },
    "8488e57ceaa0f934": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "1741"
+      "r": "1730"
+     }
+    }
+   },
+   "84aa0fa8c6174690": {
+    "by": {
+     "architecture/10-reporting.md": {
+      "r": "1527-1542"
      }
     }
    },
@@ -8636,41 +8771,44 @@
      }
     }
    },
+   "85d5537462de568e": {
+    "by": {
+     "architecture/04-policy-and-scope.md": {
+      "r": "1184-1203"
+     }
+    }
+   },
    "8847032bad8136ae": {
     "by": {
      "architecture/overview.md": {
-      "r": "1490-1501"
+      "r": "1479-1490"
      }
     }
    },
    "885ddfe8d58f4ea9": {
     "by": {
      "architecture/04-policy-and-scope.md": {
-      "r": "1965"
-     }
-    }
-   },
-   "889e31248ed77e93": {
-    "by": {
-     "architecture/06-discovery-state.md": {
-      "r": "1583-1592"
+      "r": "1954"
      }
     }
    },
    "89367c9ab47cbfc0": {
     "by": {
+     "architecture/02-cli.md": {
+      "r": "1482-1493"
+     },
      "architecture/11-progress.md": {
-      "r": "1493-1504"
+      "r": "1482-1493"
      }
     }
    },
    "8a8b3584d63313ef": {
     "by": {
      "architecture/02-cli.md": {
-      "r": "1589-1598"
+      "r": "1578-1587"
      },
      "architecture/13-orchestration.md": {
-      "r": "1589-1598"
+      "r": "1578-1587"
      }
     }
    },
@@ -8684,21 +8822,20 @@
    "8ac470278d986879": {
     "by": {
      "architecture/04-policy-and-scope.md": {
-      "r": "1309-1316"
-     }
-    }
-   },
-   "8b01ae7e3c7fef8d": {
-    "by": {
-     "architecture/10-reporting.md": {
-      "r": "1274-1279"
+      "r": "1298-1305"
+     },
+     "architecture/13-orchestration.md": {
+      "r": "1298-1305"
      }
     }
    },
    "8b2610cab0926191": {
     "by": {
      "architecture/06-discovery-state.md": {
-      "r": "2018-2023"
+      "r": "2007-2012"
+     },
+     "architecture/13-orchestration.md": {
+      "r": "2007-2012"
      }
     }
    },
@@ -8715,17 +8852,17 @@
    "8c5ec6a39d29fac7": {
     "by": {
      "architecture/10-reporting.md": {
-      "r": "1651"
+      "r": "1640"
      }
     }
    },
    "8d00d0ce666a3f6c": {
     "by": {
      "architecture/05-discovery.md": {
-      "r": "1509-1513"
+      "r": "1498-1502"
      },
      "architecture/06-discovery-state.md": {
-      "r": "1509-1513"
+      "r": "1498-1502"
      }
     }
    },
@@ -8749,7 +8886,7 @@
    "8ff31af0001b1ba3": {
     "by": {
      "architecture/11-progress.md": {
-      "r": "1427"
+      "r": "1416"
      }
     }
    },
@@ -8763,28 +8900,21 @@
    "93e718aabc4f6af3": {
     "by": {
      "architecture/11-progress.md": {
-      "r": "1786"
+      "r": "1775"
      }
     }
    },
    "9505f9c952dcc533": {
     "by": {
      "architecture/06-discovery-state.md": {
-      "r": "1483-1486"
-     }
-    }
-   },
-   "9516172c83554b43": {
-    "by": {
-     "architecture/04-policy-and-scope.md": {
-      "r": "1148-1256"
+      "r": "1472-1475"
      }
     }
    },
    "9650d992cda5a55a": {
     "by": {
      "architecture/13-orchestration.md": {
-      "r": "1465"
+      "r": "1454"
      }
     }
    },
@@ -8839,7 +8969,14 @@
    "9be43dec38031319": {
     "by": {
      "architecture/04-policy-and-scope.md": {
-      "r": "1406-1411"
+      "r": "1395-1400"
+     }
+    }
+   },
+   "9d60a806079e68d6": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "1470"
      }
     }
    },
@@ -8857,13 +8994,6 @@
      }
     }
    },
-   "9df0a5930fd04ed5": {
-    "by": {
-     "architecture/10-reporting.md": {
-      "r": "1245-1251"
-     }
-    }
-   },
    "9ea8f8484b02f467": {
     "by": {
      "architecture/10-reporting.md": {
@@ -8874,21 +9004,28 @@
    "9ed62a96993f1790": {
     "by": {
      "architecture/05-discovery.md": {
-      "r": "1467-1473"
+      "r": "1456-1462"
+     }
+    }
+   },
+   "a37ea8978568dcec": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "1173-1203"
+     }
+    }
+   },
+   "a3dca1d67487378c": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "2028"
      }
     }
    },
    "a4b94b3c5ff2d7c7": {
     "by": {
      "architecture/10-reporting.md": {
-      "r": "1808"
-     }
-    }
-   },
-   "a4f623022e772995": {
-    "by": {
-     "architecture/03-config-and-editor.md": {
-      "r": "1376-1379"
+      "r": "1797"
      }
     }
    },
@@ -8899,17 +9036,17 @@
      }
     }
    },
-   "a7cea859827dcb95": {
+   "a7954f50ac8c79eb": {
     "by": {
-     "architecture/05-discovery.md": {
-      "r": "1850-1854"
+     "architecture/13-orchestration.md": {
+      "r": "2018-2023"
      }
     }
    },
    "a87883f1c2887db4": {
     "by": {
      "architecture/10-reporting.md": {
-      "r": "1659-1667"
+      "r": "1648-1656"
      }
     }
    },
@@ -8923,38 +9060,38 @@
    "a9a01853cbca62a5": {
     "by": {
      "architecture/overview.md": {
-      "r": "1453-1457"
+      "r": "1442-1446"
      }
     }
    },
    "a9aa23ee4becb507": {
     "by": {
      "architecture/13-orchestration.md": {
-      "r": "1993-2011"
+      "r": "1982-2000"
      }
     }
    },
    "a9af88a37e0a36a0": {
     "by": {
      "architecture/02-cli.md": {
-      "r": "2057"
+      "r": "2046"
      }
     }
    },
    "aa6028de7d8ac2dc": {
     "by": {
      "architecture/04-policy-and-scope.md": {
-      "r": "1684"
+      "r": "1673"
      },
      "architecture/overview.md": {
-      "r": "1684"
+      "r": "1673"
      }
     }
    },
    "aa72c462b0f7f756": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "1378"
+      "r": "1367"
      }
     }
    },
@@ -8998,17 +9135,27 @@
    "ae76860270021f4e": {
     "by": {
      "architecture/04-policy-and-scope.md": {
-      "r": "1376-1447"
+      "r": "1365-1436"
+     },
+     "architecture/13-orchestration.md": {
+      "r": "1365-1436"
      },
      "architecture/overview.md": {
-      "r": "1376-1447"
+      "r": "1365-1436"
+     }
+    }
+   },
+   "af1833fe73232a04": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "1442-1496"
      }
     }
    },
    "af9043e9d36527f3": {
     "by": {
      "architecture/10-reporting.md": {
-      "r": "1772-1789"
+      "r": "1761-1778"
      }
     }
    },
@@ -9019,31 +9166,17 @@
      }
     }
    },
-   "afa190d4fa66706c": {
-    "by": {
-     "architecture/04-policy-and-scope.md": {
-      "r": "1340-1341"
-     }
-    }
-   },
    "b033cf27772393c2": {
     "by": {
      "architecture/06-discovery-state.md": {
-      "r": "1589-1592"
-     }
-    }
-   },
-   "b141b373ecc0b95d": {
-    "by": {
-     "architecture/04-policy-and-scope.md": {
-      "r": "1184-1198"
+      "r": "1578-1581"
      }
     }
    },
    "b1797a53d951db66": {
     "by": {
      "architecture/11-progress.md": {
-      "r": "1480-1481"
+      "r": "1469-1470"
      }
     }
    },
@@ -9056,42 +9189,49 @@
    },
    "b22c52f772b893db": {
     "by": {
+     "architecture/02-cli.md": {
+      "r": "2033"
+     },
      "architecture/11-progress.md": {
-      "r": "2044"
+      "r": "2033"
+     },
+     "architecture/13-orchestration.md": {
+      "r": "2033"
+     }
+    }
+   },
+   "b3514cb4160e32b4": {
+    "by": {
+     "architecture/05-discovery.md": {
+      "r": "2159-2161"
      }
     }
    },
    "b47a2f472854916b": {
     "by": {
-     "architecture/02-cli.md": {
-      "r": "1289-1308"
-     },
      "architecture/06-discovery-state.md": {
-      "r": "1289-1308"
-     },
-     "architecture/13-orchestration.md": {
-      "r": "1289-1308"
+      "r": "1278-1297"
      }
     }
    },
    "b4f39cb6083a7ce9": {
     "by": {
      "architecture/13-orchestration.md": {
-      "r": "1700-1723"
+      "r": "1689-1712"
      }
     }
    },
    "b65756524cbb77b5": {
     "by": {
      "architecture/06-discovery-state.md": {
-      "r": "1759-1771"
+      "r": "1748-1760"
      }
     }
    },
    "b6b2db5d2eae5bb5": {
     "by": {
      "architecture/overview.md": {
-      "r": "1280-1286"
+      "r": "1269-1275"
      }
     }
    },
@@ -9125,10 +9265,10 @@
    "b81074f0879c2ede": {
     "by": {
      "architecture/08-traverse.md": {
-      "r": "1600-1608"
+      "r": "1589-1597"
      },
      "architecture/11-progress.md": {
-      "r": "1600-1608"
+      "r": "1589-1597"
      }
     }
    },
@@ -9142,13 +9282,29 @@
    "b8843e04cec94d92": {
     "by": {
      "architecture/02-cli.md": {
-      "r": "1475-1479"
+      "r": "1464-1468"
      },
      "architecture/10-reporting.md": {
-      "r": "1475-1479"
+      "r": "1464-1468"
      },
      "architecture/11-progress.md": {
-      "r": "1475-1479"
+      "r": "1464-1468"
+     },
+     "architecture/13-orchestration.md": {
+      "r": "1464-1468"
+     }
+    }
+   },
+   "b8f74e1bea2357b4": {
+    "by": {
+     "architecture/02-cli.md": {
+      "r": "1492"
+     },
+     "architecture/11-progress.md": {
+      "r": "1492"
+     },
+     "architecture/13-orchestration.md": {
+      "r": "1492"
      }
     }
    },
@@ -9156,6 +9312,16 @@
     "by": {
      "architecture/02-cli.md": {
       "r": "1160"
+     }
+    }
+   },
+   "b91731e184672946": {
+    "by": {
+     "architecture/03-config-and-editor.md": {
+      "r": "1173-1183"
+     },
+     "architecture/04-policy-and-scope.md": {
+      "r": "1173-1183"
      }
     }
    },
@@ -9183,6 +9349,26 @@
      }
     }
    },
+   "bb57eebd2e9a9eb7": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "1172-1243"
+     },
+     "architecture/overview.md": {
+      "r": "1172-1243"
+     }
+    }
+   },
+   "bb765efcbb0c6253": {
+    "by": {
+     "architecture/04-policy-and-scope.md": {
+      "r": "1184-1190"
+     },
+     "architecture/13-orchestration.md": {
+      "r": "1184-1190"
+     }
+    }
+   },
    "bc61de6bbcb2e818": {
     "by": {
      "architecture/10-reporting.md": {
@@ -9193,14 +9379,7 @@
    "bc701e7739e14375": {
     "by": {
      "architecture/11-progress.md": {
-      "r": "1966"
-     }
-    }
-   },
-   "bcc1d3d8d62570be": {
-    "by": {
-     "architecture/04-policy-and-scope.md": {
-      "r": "1173-1179"
+      "r": "1955"
      }
     }
    },
@@ -9214,17 +9393,14 @@
    "be1c53e75c219440": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "2153-2162"
+      "r": "2142-2151"
      }
     }
    },
    "be7ceb676bd62c3a": {
     "by": {
-     "architecture/13-orchestration.md": {
-      "r": "1589"
-     },
      "architecture/overview.md": {
-      "r": "1589"
+      "r": "1578"
      }
     }
    },
@@ -9242,30 +9418,40 @@
      }
     }
    },
-   "c0b0f65bf073bf32": {
-    "by": {
-     "architecture/02-cli.md": {
-      "r": "1205"
-     }
-    }
-   },
    "c0ca165993268ff0": {
     "by": {
      "architecture/10-reporting.md": {
-      "r": "1749"
+      "r": "1738"
+     }
+    }
+   },
+   "c15137863c521ed4": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "1225-1230"
+     }
+    }
+   },
+   "c1da5c7c057a0428": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "1903-1945"
      }
     }
    },
    "c232399f4a4ff2d0": {
     "by": {
      "architecture/02-cli.md": {
-      "r": "1468-1474"
+      "r": "1457-1463"
      },
      "architecture/10-reporting.md": {
-      "r": "1468-1474"
+      "r": "1457-1463"
      },
      "architecture/11-progress.md": {
-      "r": "1468-1474"
+      "r": "1457-1463"
+     },
+     "architecture/13-orchestration.md": {
+      "r": "1457-1463"
      }
     }
    },
@@ -9290,45 +9476,38 @@
      }
     }
    },
+   "c67366b6ba60fdf6": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "1705-1711"
+     }
+    }
+   },
    "c6bcb0b631922859": {
     "by": {
      "architecture/11-progress.md": {
-      "r": "1431"
+      "r": "1420"
      }
     }
    },
    "c7b4ffcc8a400290": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "2170"
+      "r": "2159"
+     }
+    }
+   },
+   "c7ff809df2704d3f": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "706-708"
      }
     }
    },
    "c92484b937353ba2": {
     "by": {
      "architecture/13-orchestration.md": {
-      "r": "1946-1951"
-     }
-    }
-   },
-   "ca6ba1ee56985eb8": {
-    "by": {
-     "architecture/04-policy-and-scope.md": {
-      "r": "1246-1252"
-     }
-    }
-   },
-   "caa88456be842a10": {
-    "by": {
-     "architecture/04-policy-and-scope.md": {
-      "r": "1176-1179"
-     }
-    }
-   },
-   "cae4db9d0847649d": {
-    "by": {
-     "architecture/02-cli.md": {
-      "r": "1189-1190"
+      "r": "1935-1940"
      }
     }
    },
@@ -9341,8 +9520,11 @@
    },
    "cb3b3c81d4ef1f45": {
     "by": {
+     "architecture/04-policy-and-scope.md": {
+      "r": "1636-1639"
+     },
      "architecture/11-progress.md": {
-      "r": "1647-1650"
+      "r": "1636-1639"
      }
     }
    },
@@ -9366,7 +9548,7 @@
    "ce85fc8c43f3141c": {
     "by": {
      "architecture/overview.md": {
-      "r": "1411-1434"
+      "r": "1400-1423"
      }
     }
    },
@@ -9393,7 +9575,14 @@
    "d0d8d67d5749adf3": {
     "by": {
      "architecture/13-orchestration.md": {
-      "r": "1489"
+      "r": "1478"
+     }
+    }
+   },
+   "d103126c3143cbdc": {
+    "by": {
+     "architecture/03-config-and-editor.md": {
+      "r": "1686-1690"
      }
     }
    },
@@ -9403,7 +9592,7 @@
       "r": "385"
      },
      "architecture/06-discovery-state.md": {
-      "r": "1535"
+      "r": "1524"
      }
     }
    },
@@ -9417,14 +9606,24 @@
    "d175f00c1c5b5bfc": {
     "by": {
      "architecture/06-discovery-state.md": {
-      "r": "1797-1882"
+      "r": "1786-1871"
+     }
+    }
+   },
+   "d18025c3f632de6a": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "1471-1476"
      }
     }
    },
    "d1a49ced58efa1b0": {
     "by": {
      "architecture/11-progress.md": {
-      "r": "1487"
+      "r": "1476"
+     },
+     "architecture/13-orchestration.md": {
+      "r": "1476"
      }
     }
    },
@@ -9480,31 +9679,38 @@
    "d47517bfef3f1dc0": {
     "by": {
      "architecture/02-cli.md": {
-      "r": "1741-1745"
+      "r": "1730-1734"
      },
      "architecture/05-discovery.md": {
-      "r": "1741-1745"
+      "r": "1730-1734"
      }
     }
    },
    "d4779b6f1aae9303": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "1667"
+      "r": "1656"
      }
     }
    },
    "d488479451256cd0": {
     "by": {
      "architecture/overview.md": {
-      "r": "1289-1315"
+      "r": "1278-1304"
      }
     }
    },
    "d4df39de30c86512": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "1666-1670"
+      "r": "1655-1659"
+     }
+    }
+   },
+   "d5536db648c7cbc9": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "1269-1276"
      }
     }
    },
@@ -9519,6 +9725,13 @@
     "by": {
      "architecture/06-discovery-state.md": {
       "r": "981"
+     }
+    }
+   },
+   "d83065243fa3b3d3": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "1393-1423"
      }
     }
    },
@@ -9563,13 +9776,6 @@
      }
     }
    },
-   "da8bb60a6d7b99c2": {
-    "by": {
-     "architecture/02-cli.md": {
-      "r": "1231-1247"
-     }
-    }
-   },
    "dc2b82d63c09766b": {
     "by": {
      "architecture/02-cli.md": {
@@ -9577,17 +9783,10 @@
      }
     }
    },
-   "dd4194b1f550dfc0": {
-    "by": {
-     "architecture/10-reporting.md": {
-      "r": "1230-1239"
-     }
-    }
-   },
    "df47609b99b12dcc": {
     "by": {
      "architecture/02-cli.md": {
-      "r": "1407-1410"
+      "r": "1396-1399"
      }
     }
    },
@@ -9625,13 +9824,13 @@
    "e281db7e8746e09d": {
     "by": {
      "architecture/02-cli.md": {
-      "r": "2036-2041"
+      "r": "2025-2030"
      },
      "architecture/10-reporting.md": {
-      "r": "2036-2041"
+      "r": "2025-2030"
      },
      "architecture/11-progress.md": {
-      "r": "2036-2041"
+      "r": "2025-2030"
      }
     }
    },
@@ -9656,13 +9855,6 @@
      }
     }
    },
-   "e34179a43067fb81": {
-    "by": {
-     "architecture/10-reporting.md": {
-      "r": "1254-1269"
-     }
-    }
-   },
    "e3a4cd9bc847052e": {
     "by": {
      "architecture/01-domain-and-errors.md": {
@@ -9678,6 +9870,9 @@
    },
    "e4b728950337a712": {
     "by": {
+     "architecture/13-orchestration.md": {
+      "r": "102-109"
+     },
      "architecture/overview.md": {
       "r": "102-109"
      }
@@ -9686,10 +9881,17 @@
    "e50e67182611d915": {
     "by": {
      "architecture/04-policy-and-scope.md": {
-      "r": "1315-1319"
+      "r": "1304-1308"
      },
      "architecture/10-reporting.md": {
-      "r": "1315-1319"
+      "r": "1304-1308"
+     }
+    }
+   },
+   "e65849763422ab85": {
+    "by": {
+     "architecture/02-cli.md": {
+      "r": "1195-1196"
      }
     }
    },
@@ -9700,17 +9902,20 @@
      }
     }
    },
-   "e871f63f6a95af22": {
+   "e79e52ccb307162a": {
     "by": {
-     "architecture/overview.md": {
-      "r": "1946"
+     "architecture/04-policy-and-scope.md": {
+      "r": "1148-1245"
+     },
+     "architecture/13-orchestration.md": {
+      "r": "1148-1245"
      }
     }
    },
-   "ea790710baaff9bf": {
+   "e871f63f6a95af22": {
     "by": {
-     "architecture/04-policy-and-scope.md": {
-      "r": "1207-1245"
+     "architecture/overview.md": {
+      "r": "1935"
      }
     }
    },
@@ -9724,7 +9929,7 @@
    "eaaf8c8b4aded390": {
     "by": {
      "architecture/10-reporting.md": {
-      "r": "1771-1864"
+      "r": "1760-1853"
      }
     }
    },
@@ -9759,7 +9964,7 @@
    "ed1562aec8cff351": {
     "by": {
      "architecture/06-discovery-state.md": {
-      "r": "1827"
+      "r": "1816"
      }
     }
    },
@@ -9773,7 +9978,7 @@
    "ee906723a8d310e3": {
     "by": {
      "architecture/11-progress.md": {
-      "r": "1973"
+      "r": "1962"
      }
     }
    },
@@ -9791,6 +9996,13 @@
      }
     }
    },
+   "ef5bbdbaac5751a6": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "1215-1224"
+     }
+    }
+   },
    "f076a60f7b93806b": {
     "by": {
      "architecture/overview.md": {
@@ -9801,10 +10013,10 @@
    "f0c723aaf036f85b": {
     "by": {
      "architecture/01-domain-and-errors.md": {
-      "r": "1968"
+      "r": "1957"
      },
      "architecture/04-policy-and-scope.md": {
-      "r": "1968"
+      "r": "1957"
      }
     }
    },
@@ -9818,23 +10030,26 @@
    "f1977ca32d7f3d3a": {
     "by": {
      "architecture/10-reporting.md": {
-      "r": "1680"
+      "r": "1669"
      },
      "architecture/11-progress.md": {
-      "r": "1680"
+      "r": "1669"
      }
     }
    },
    "f320d36eed466798": {
     "by": {
      "architecture/02-cli.md": {
-      "r": "2030-2035"
+      "r": "2019-2024"
      },
      "architecture/10-reporting.md": {
-      "r": "2030-2035"
+      "r": "2019-2024"
      },
      "architecture/11-progress.md": {
-      "r": "2030-2035"
+      "r": "2019-2024"
+     },
+     "architecture/13-orchestration.md": {
+      "r": "2019-2024"
      }
     }
    },
@@ -9859,6 +10074,26 @@
      }
     }
    },
+   "f475687d843e17e3": {
+    "by": {
+     "architecture/02-cli.md": {
+      "r": "717-736"
+     },
+     "architecture/13-orchestration.md": {
+      "r": "717-736"
+     }
+    }
+   },
+   "f4a87a99f37f0603": {
+    "by": {
+     "architecture/02-cli.md": {
+      "r": "1465-1468"
+     },
+     "architecture/13-orchestration.md": {
+      "r": "1465-1468"
+     }
+    }
+   },
    "f82319405fdd5ad2": {
     "by": {
      "architecture/16-interactive.md": {
@@ -9869,10 +10104,17 @@
    "f8e0918b9e0a229b": {
     "by": {
      "architecture/06-discovery-state.md": {
-      "r": "1964"
+      "r": "1953"
      },
      "architecture/07-workspace.md": {
-      "r": "1964"
+      "r": "1953"
+     }
+    }
+   },
+   "f97e9309285dadc4": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "1177-1183"
      }
     }
    },
@@ -9920,14 +10162,24 @@
    "fd3c48d5f66f10f1": {
     "by": {
      "architecture/06-discovery-state.md": {
-      "r": "1684-1690"
+      "r": "1673-1679"
+     }
+    }
+   },
+   "fe75777ff0e4f24c": {
+    "by": {
+     "architecture/02-cli.md": {
+      "r": "2134-2151"
+     },
+     "architecture/13-orchestration.md": {
+      "r": "2134-2151"
      }
     }
    },
    "feabb79d1cf93351": {
     "by": {
      "architecture/05-discovery.md": {
-      "r": "1434-1437"
+      "r": "1423-1426"
      }
     }
    },
@@ -9935,13 +10187,6 @@
     "by": {
      "architecture/12-self-update.md": {
       "r": "100"
-     }
-    }
-   },
-   "ff76ba10bec6e64b": {
-    "by": {
-     "architecture/04-policy-and-scope.md": {
-      "r": "1332-1339"
      }
     }
    }
@@ -10326,6 +10571,13 @@
     "by": {
      "architecture/overview.md": {
       "r": "106-116"
+     }
+    }
+   },
+   "57b3880f935d8372": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "180-208"
      }
     }
    },
@@ -13281,9 +13533,6 @@
     "by": {
      "architecture/10-reporting.md": {
       "r": "129-133"
-     },
-     "architecture/13-orchestration.md": {
-      "r": "129-133"
      }
     }
    },
@@ -13478,6 +13727,13 @@
     "by": {
      "architecture/10-reporting.md": {
       "r": "128-135"
+     }
+    }
+   },
+   "7bd04a8a8bf6144c": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "139-144"
      }
     }
    },
@@ -14315,7 +14571,7 @@
    "041525b8f813a3a1": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1431"
+      "r": "1440"
      }
     }
    },
@@ -14350,7 +14606,7 @@
    "064de5400cdda639": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1416-1427"
+      "r": "1425-1436"
      }
     }
    },
@@ -14364,7 +14620,7 @@
    "07aff10defc6809e": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1440"
+      "r": "1449"
      }
     }
    },
@@ -14420,7 +14676,7 @@
    "0e15e7bfb53f5756": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "2486"
+      "r": "2492"
      }
     }
    },
@@ -14469,7 +14725,7 @@
    "15095e6982f525af": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1485"
+      "r": "1491"
      }
     }
    },
@@ -14477,13 +14733,6 @@
     "by": {
      "architecture/12-self-update.md": {
       "r": "758-760"
-     }
-    }
-   },
-   "16663778e2cb793e": {
-    "by": {
-     "architecture/12-self-update.md": {
-      "r": "910-919"
      }
     }
    },
@@ -14497,7 +14746,7 @@
    "17d8d8e2ae38bc2b": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1296-1300"
+      "r": "1305-1309"
      }
     }
    },
@@ -14511,7 +14760,7 @@
    "1a904e0897285b09": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1410-1412"
+      "r": "1419-1421"
      }
     }
    },
@@ -14539,7 +14788,7 @@
    "218bb7f77ef3677b": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1933"
+      "r": "1939"
      }
     }
    },
@@ -14598,21 +14847,21 @@
    "26c6874143c4fcaa": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1343-1347"
+      "r": "1352-1356"
      }
     }
    },
    "28d86778615f6af4": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "3245"
+      "r": "3251"
      }
     }
    },
    "28fe93c28b1d9fcc": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "1586"
+      "r": "1592"
      }
     }
    },
@@ -14647,7 +14896,7 @@
    "2f7b923be80dda48": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "3230"
+      "r": "3236"
      }
     }
    },
@@ -14689,21 +14938,21 @@
    "3689d5d9838181e6": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "3228-3230"
+      "r": "3234-3236"
      }
     }
    },
    "368ca74fd7e30092": {
     "by": {
      "architecture/overview.md": {
-      "r": "1479"
+      "r": "1485"
      }
     }
    },
    "379e271ffc38a54b": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1517"
+      "r": "1523"
      }
     }
    },
@@ -14717,28 +14966,28 @@
    "391889d0f8c6c7a3": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1538"
+      "r": "1544"
      }
     }
    },
    "3a63c28b12fbd5b9": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1404-1408"
+      "r": "1413-1417"
      }
     }
    },
    "3b9465140d1b2e37": {
     "by": {
      "architecture/overview.md": {
-      "r": "1413-1418"
+      "r": "1422-1427"
      }
     }
    },
    "3ba26fb40505d5e6": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1484"
+      "r": "1490"
      }
     }
    },
@@ -14746,13 +14995,6 @@
     "by": {
      "architecture/12-self-update.md": {
       "r": "288"
-     }
-    }
-   },
-   "3cd00c19ab6a89f0": {
-    "by": {
-     "architecture/12-self-update.md": {
-      "r": "909-921"
      }
     }
    },
@@ -14780,21 +15022,14 @@
    "4145b40b0794bd5c": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "2750"
+      "r": "2756"
      }
     }
    },
    "4254ac7eb6f7eb82": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "1495"
-     }
-    }
-   },
-   "43c17ff603293ad9": {
-    "by": {
-     "architecture/12-self-update.md": {
-      "r": "1277-1289"
+      "r": "1501"
      }
     }
    },
@@ -14822,6 +15057,13 @@
      }
     }
    },
+   "46e1538156aa2ec4": {
+    "by": {
+     "architecture/12-self-update.md": {
+      "r": "1289-1482"
+     }
+    }
+   },
    "48d0f35782b0b167": {
     "by": {
      "architecture/12-self-update.md": {
@@ -14832,7 +15074,7 @@
    "4a67e6d855f9fb1d": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1434"
+      "r": "1443"
      }
     }
    },
@@ -14853,7 +15095,7 @@
    "4b056b765efab02e": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "3197"
+      "r": "3203"
      }
     }
    },
@@ -14895,14 +15137,14 @@
    "5160ebd8767ae5d3": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1718-1727"
+      "r": "1724-1733"
      }
     }
    },
    "51b27b41d6883909": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1850"
+      "r": "1856"
      }
     }
    },
@@ -14937,7 +15179,7 @@
    "5664e789c8d13658": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "1498"
+      "r": "1504"
      }
     }
    },
@@ -14972,14 +15214,14 @@
    "58a7bf5a4f24d329": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "2694-2701"
+      "r": "2700-2707"
      }
     }
    },
    "5cdae17b652326e5": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "2689"
+      "r": "2695"
      }
     }
    },
@@ -15007,7 +15249,7 @@
    "628e42d96f5f61f4": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "2960"
+      "r": "2966"
      }
     }
    },
@@ -15021,7 +15263,7 @@
    "65145180bcf0821f": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1548"
+      "r": "1554"
      }
     }
    },
@@ -15035,7 +15277,7 @@
    "66d3a0d5afd6799f": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1306-1311"
+      "r": "1315-1320"
      }
     }
    },
@@ -15063,7 +15305,7 @@
    "6a351cf159b20da4": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1456-1475"
+      "r": "1462-1481"
      }
     }
    },
@@ -15074,10 +15316,10 @@
      }
     }
    },
-   "6ced4c331754a0b7": {
+   "6da843a96d98773f": {
     "by": {
-     "architecture/12-self-update.md": {
-      "r": "1446-1454"
+     "architecture/overview.md": {
+      "r": "1457"
      }
     }
    },
@@ -15119,7 +15361,7 @@
    "73a37e171f46b6f5": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1407-1408"
+      "r": "1416-1417"
      }
     }
    },
@@ -15140,14 +15382,14 @@
    "7771c9ed298fc493": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1615"
+      "r": "1621"
      }
     }
    },
    "778583ac994f10fd": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1341-1342"
+      "r": "1350-1351"
      }
     }
    },
@@ -15161,7 +15403,7 @@
    "7a749f9a6ca84df1": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "2849-2852"
+      "r": "2855-2858"
      }
     }
    },
@@ -15189,7 +15431,7 @@
    "7bc6d666cdd6e355": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "2392"
+      "r": "2398"
      }
     }
    },
@@ -15224,7 +15466,7 @@
    "8369b22ca206e2cd": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1398-1403"
+      "r": "1407-1412"
      }
     }
    },
@@ -15238,7 +15480,7 @@
    "83ed479839e12db2": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "3055"
+      "r": "3061"
      }
     }
    },
@@ -15280,14 +15522,14 @@
    "8ab3edbca93c0ef3": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1295-1435"
+      "r": "1304-1444"
      }
     }
    },
    "8bd63f16724fa04d": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1413-1415"
+      "r": "1422-1424"
      }
     }
    },
@@ -15322,21 +15564,21 @@
    "922edd6c937c3436": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "2839"
+      "r": "2845"
      }
     }
    },
    "936cc37604a42d48": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "1502"
+      "r": "1508"
      }
     }
    },
    "9543101fea1721f7": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1401-1406"
+      "r": "1410-1415"
      }
     }
    },
@@ -15371,7 +15613,7 @@
    "96742f0a44d96b9e": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "3225-3227"
+      "r": "3231-3233"
      }
     }
    },
@@ -15379,6 +15621,13 @@
     "by": {
      "architecture/12-self-update.md": {
       "r": "206-212"
+     }
+    }
+   },
+   "973a25e816fbf09b": {
+    "by": {
+     "architecture/12-self-update.md": {
+      "r": "1453-1459"
      }
     }
    },
@@ -15406,6 +15655,13 @@
      }
     }
    },
+   "9d1955348bc4ae98": {
+    "by": {
+     "architecture/overview.md": {
+      "r": "1281-1287"
+     }
+    }
+   },
    "9dfb001d50c56869": {
     "by": {
      "architecture/12-self-update.md": {
@@ -15416,28 +15672,28 @@
    "9e8ddfe4ddca8c51": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "1414"
+      "r": "1423"
      }
     }
    },
    "9ea3af7624c5d553": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "2672"
+      "r": "2678"
      }
     }
    },
    "9eb42fb19ac92170": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "3109"
+      "r": "3115"
      }
     }
    },
    "a09d58c5d608d756": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "3011"
+      "r": "3017"
      }
     }
    },
@@ -15458,7 +15714,7 @@
    "a6de850769113d19": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "2917"
+      "r": "2923"
      }
     }
    },
@@ -15472,7 +15728,7 @@
    "ab5d86e44b8a46ad": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1285-1292"
+      "r": "1294-1301"
      }
     }
    },
@@ -15500,7 +15756,7 @@
    "b0b7641eb3a887b7": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1294"
+      "r": "1303"
      }
     }
    },
@@ -15521,7 +15777,7 @@
    "b29b7ea41fce95e3": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "2762"
+      "r": "2768"
      }
     }
    },
@@ -15539,17 +15795,10 @@
      }
     }
    },
-   "b52069764a7b9057": {
-    "by": {
-     "architecture/12-self-update.md": {
-      "r": "1280-1476"
-     }
-    }
-   },
    "b53aa07ac0655267": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1384-1396"
+      "r": "1393-1405"
      }
     }
    },
@@ -15587,7 +15836,7 @@
    "b7ff0618c5711424": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1636-1638"
+      "r": "1642-1644"
      }
     }
    },
@@ -15646,10 +15895,10 @@
    "bdfcbdc94b12baa9": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "2528"
+      "r": "2534"
      },
      "architecture/overview.md": {
-      "r": "2528"
+      "r": "2534"
      }
     }
    },
@@ -15670,14 +15919,14 @@
    "c675a66117e45c5b": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "3075"
+      "r": "3081"
      }
     }
    },
    "c75ce9d7dce1e7e9": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1313-1339"
+      "r": "1322-1348"
      }
     }
    },
@@ -15698,35 +15947,42 @@
    "c8fc1096629d6fb2": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1430-1434"
+      "r": "1439-1443"
      }
     }
    },
    "c9d689b00deb5413": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "2405"
+      "r": "2411"
+     }
+    }
+   },
+   "c9e153a686e0b94b": {
+    "by": {
+     "architecture/12-self-update.md": {
+      "r": "913-919"
      }
     }
    },
    "ca0404426faa5262": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "2373"
+      "r": "2379"
      }
     }
    },
    "ca242daf7f5b2b7c": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "3224"
+      "r": "3230"
      }
     }
    },
    "cae5a02be3a59d2f": {
     "by": {
      "architecture/14-testing-and-verification.md": {
-      "r": "2702"
+      "r": "2708"
      }
     }
    },
@@ -15740,14 +15996,14 @@
    "cc34f3870c9efb91": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1495-1709"
+      "r": "1501-1715"
      }
     }
    },
    "ccd9d1ff72f1c603": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1417-1424"
+      "r": "1426-1433"
      }
     }
    },
@@ -15768,7 +16024,7 @@
    "cddfa6c0ec41aa68": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1715"
+      "r": "1721"
      }
     }
    },
@@ -15901,7 +16157,7 @@
    "d8edf444207a1767": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "2893"
+      "r": "2899"
      }
     }
    },
@@ -15950,7 +16206,7 @@
    "e07247f37321eddd": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "3139"
+      "r": "3145"
      }
     }
    },
@@ -16034,10 +16290,10 @@
    "e99aa4ea50ce4984": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1379"
+      "r": "1388"
      },
      "architecture/overview.md": {
-      "r": "1379"
+      "r": "1388"
      }
     }
    },
@@ -16089,28 +16345,28 @@
    "ecc6004bc1df7006": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "3190"
+      "r": "3196"
      }
     }
    },
    "eda55b8b5dd7b5ab": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1359"
+      "r": "1368"
      }
     }
    },
    "ee1421c0a1ef5189": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1349-1354"
+      "r": "1358-1363"
      }
     }
    },
    "ee9fc50cb7c6c03a": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1378"
+      "r": "1387"
      }
     }
    },
@@ -16166,7 +16422,7 @@
    "f5af7ceefdb5faf9": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1382"
+      "r": "1391"
      }
     }
    },
@@ -16195,6 +16451,13 @@
     "by": {
      "architecture/12-self-update.md": {
       "r": "978-979"
+     }
+    }
+   },
+   "f80c50eb84c24da5": {
+    "by": {
+     "architecture/overview.md": {
+      "r": "3280"
      }
     }
    },
@@ -16236,7 +16499,7 @@
    "fd7f0a6caa852ea2": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "2338"
+      "r": "2344"
      }
     }
    },
@@ -16250,7 +16513,7 @@
    "ff2666f5318ae491": {
     "by": {
      "architecture/12-self-update.md": {
-      "r": "1287"
+      "r": "1296"
      }
     }
    },
@@ -17722,6 +17985,13 @@
      }
     }
    },
+   "7763a97a66f8c96e": {
+    "by": {
+     "architecture/13-orchestration.md": {
+      "r": "1047"
+     }
+    }
+   },
    "795bc82633a660e1": {
     "by": {
      "architecture/14-testing-and-verification.md": {
@@ -17801,13 +18071,6 @@
      },
      "architecture/14-testing-and-verification.md": {
       "r": "3678"
-     }
-    }
-   },
-   "9772d7f3c41ded2c": {
-    "by": {
-     "architecture/13-orchestration.md": {
-      "r": "735"
      }
     }
    },
@@ -17953,6 +18216,13 @@
     "by": {
      "architecture/10-reporting.md": {
       "r": "1494"
+     }
+    }
+   },
+   "d6c5f956002ca863": {
+    "by": {
+     "architecture/overview.md": {
+      "r": "5517"
      }
     }
    },

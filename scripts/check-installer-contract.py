@@ -182,6 +182,8 @@ def check(root: Path, recorded_mode: str) -> list[str]:
 
     posix = install_sh.read_text(encoding="utf-8")
     powershell = install_ps1.read_text(encoding="utf-8")
+    posix_code = without_comments(posix)
+    powershell_code = without_comments(powershell)
 
     posix_published, posix_fallback = posix_mapping(posix)
     if not posix_published:
@@ -222,9 +224,11 @@ def check(root: Path, recorded_mode: str) -> list[str]:
     for triple in sorted(windows_targets):
         if triple not in powershell:
             fail(f"packaging/install.ps1 does not name contracted target {triple}")
-    if "$asset.sha256" not in posix and "SIDECAR=" not in posix:
+    if "$asset.sha256" not in posix_code and not re.search(
+        r'(?m)^\s*(?:export\s+)?SIDECAR=(?!"")\S', posix_code
+    ):
         fail("packaging/install.sh does not require a checksum sidecar")
-    if "algorithm sha256" not in powershell.lower():
+    if "algorithm sha256" not in powershell_code.lower():
         fail("packaging/install.ps1 does not require a SHA-256 sidecar")
 
     # Install names must be derived from the contract so `cargo cleanme` keeps
@@ -272,26 +276,24 @@ def check(root: Path, recorded_mode: str) -> list[str]:
     # Placement must stage beside the destination and rename over it only
     # after verification. A cross-directory temp or a direct copy can truncate
     # or delete a working binary when the install is interrupted or fails.
-    # Comments are stripped first: a commented-out placement command performs
+    # Comments were stripped once above: a commented-out command performs
     # nothing and must not satisfy (or trip) these checks.
-    posix_placement = without_comments(posix)
-    powershell_placement = without_comments(powershell)
-    if re.search(r'mv\s+-f\s+"\$TMP_DIR/\.place"\s+"\$DEST"', posix_placement):
+    if re.search(r'mv\s+-f\s+"\$TMP_DIR/\.place"\s+"\$DEST"', posix_code):
         fail("packaging/install.sh moves a temp file from outside the destination directory")
-    if 'mktemp "$INSTALL_DIR/' not in posix_placement:
+    if 'mktemp "$INSTALL_DIR/' not in posix_code:
         fail("packaging/install.sh does not create its placement temp inside the install directory")
-    if not re.search(r'mv\s+-f\s+"\$[A-Za-z_][A-Za-z0-9_]*"\s+"\$DEST"', posix_placement):
+    if not re.search(r'mv\s+-f\s+"\$[A-Za-z_][A-Za-z0-9_]*"\s+"\$DEST"', posix_code):
         fail("packaging/install.sh does not rename a staged file into the destination")
     if re.search(
         r"Copy-Item[^\n]*-LiteralPath\s+\$source\s+-Destination\s+\$destination",
-        powershell_placement,
+        powershell_code,
     ):
         fail("packaging/install.ps1 copies directly over the destination")
-    if "Join-Path $Directory" not in powershell_placement:
+    if "Join-Path $Directory" not in powershell_code:
         fail("packaging/install.ps1 does not create its placement temp inside the install directory")
     if (
-        "[System.IO.File]::Move" not in powershell_placement
-        or "[System.IO.File]::Replace" not in powershell_placement
+        "[System.IO.File]::Move" not in powershell_code
+        or "[System.IO.File]::Replace" not in powershell_code
     ):
         fail("packaging/install.ps1 does not replace the destination by rename")
 
@@ -578,6 +580,24 @@ def self_test() -> int:
             '# mv -f "$_place_temp" "$DEST"',
         ),
         "does not rename a staged file into the destination",
+    )
+    expect(
+        "a commented-out POSIX sidecar assignment is rejected",
+        edit(
+            "packaging/install.sh",
+            'SIDECAR="$ASSET.sha256"',
+            '# SIDECAR="$ASSET.sha256"',
+        ),
+        "does not require a checksum sidecar",
+    )
+    expect(
+        "a commented-out PowerShell SHA-256 check is rejected",
+        edit(
+            "packaging/install.ps1",
+            "Get-FileHash -Algorithm sha256 $sidecar",
+            "# Get-FileHash -Algorithm sha256 $sidecar",
+        ),
+        "does not require a SHA-256 sidecar",
     )
     expect(
         "a direct PowerShell copy over the destination is rejected",

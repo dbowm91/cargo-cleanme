@@ -1170,87 +1170,76 @@ fn resolve_cleanup_roots(
         // `scan.root` is an exclusive Explicit override, otherwise bounded
         // seed roots plus active learned roots form the Routine scope.
         CleanupScope::Maintenance => {
-            let policy = cargo_cleanme::policy::resolve(
-                cargo_cleanme::domain::ScanRequest {
-                    cli_root: None,
-                    full: false,
-                },
-                &config.scan,
-            )?;
-            match policy.scope {
-                // The configured-root override is the scope that gets
-                // cleaned. Discarding it produced a bare maintenance run that
-                // reported a successful Explicit no-op it never performed.
-                ScanScope::Explicit(root) => {
-                    let classified = cargo_cleanme::policy::classify_cleanup_roots(vec![(
-                        root,
-                        cargo_cleanme::policy::RootProvenance::Explicit,
-                    )])?;
-                    Ok(resolved_explicit(
-                        collapse_roots(classified.admitted),
-                        match cargo_cleanme::discovery_state::load_default() {
-                            cargo_cleanme::discovery_state::StateLoad::Loaded(state) => {
-                                state.last_full_at
-                            }
-                            _ => None,
-                        },
-                    ))
-                }
-                ScanScope::ExplicitRoots(roots) => {
-                    let entries = roots
-                        .into_iter()
-                        .map(|r| (r, cargo_cleanme::policy::RootProvenance::Explicit))
-                        .collect();
-                    let classified = cargo_cleanme::policy::classify_cleanup_roots(entries)?;
-                    Ok(resolved_explicit(collapse_roots(classified.admitted), None))
-                }
-                ScanScope::Routine(_) => {
-                    // Cleanup admission classifies the raw candidates —
-                    // never the canonicalized `policy.scope` set, whose
-                    // collapse would already have resolved a symlinked root
-                    // into its target and hidden the invalid identity.
-                    let home = directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf());
-                    let Some(home) = home else {
-                        return admit_automatic(Vec::new(), Vec::new(), "routine", None);
-                    };
-                    let (entries, warning) = cargo_cleanme::policy::routine_cleanup_candidates(
-                        &home,
-                        config.scan.learned_root_retention_days,
-                        cargo_cleanme::discovery_state::load_default(),
-                    );
-                    if let Some(warning) = warning {
-                        stderr_line(&format!(
-                            "cargo-cleanme: {}; using seed/configured Routine roots",
-                            cargo_cleanme::report::escape_path_text(&warning)
-                        ));
-                    }
-                    let generation = match cargo_cleanme::discovery_state::load_default() {
+            if config.scan.root.is_some() {
+                // The configured-root override is the scope that gets cleaned.
+                // Discarding it produced a bare maintenance run that reported a
+                // successful Explicit no-op it never performed.
+                let policy = cargo_cleanme::policy::resolve(
+                    cargo_cleanme::domain::ScanRequest {
+                        cli_root: None,
+                        full: false,
+                    },
+                    &config.scan,
+                )?;
+                let ScanScope::Explicit(root) = policy.scope else {
+                    return Err(AppError::Config(
+                        "maintenance scope resolved to a global scan, which is unreachable; \
+                         refusing to treat it as an empty cleanup scope"
+                            .into(),
+                    ));
+                };
+                let classified = cargo_cleanme::policy::classify_cleanup_roots(vec![(
+                    root,
+                    cargo_cleanme::policy::RootProvenance::Explicit,
+                )])?;
+                return Ok(resolved_explicit(
+                    collapse_roots(classified.admitted),
+                    match cargo_cleanme::discovery_state::load_default() {
                         cargo_cleanme::discovery_state::StateLoad::Loaded(state) => {
                             state.last_full_at
                         }
                         _ => None,
-                    };
-                    // The working directory joins the maintenance
-                    // scope. The universe may only ever grow, so the
-                    // operator's roots are *added* to the routine candidates
-                    // — never substituted for them. A narrower scope would
-                    // promote `shared` bytes to `private`, the only class that
-                    // authorizes deletion.
-                    admit_automatic(
-                        entries,
-                        working_directory_entries(runner),
-                        "routine",
-                        generation,
-                    )
-                }
-                // A non-Full resolve never produces Global. Failing closed
-                // beats silently treating it as "nothing to do".
-                ScanScope::Global(_) => Err(AppError::Config(
-                    "maintenance scope resolved to a global scan, which is unreachable; \
-                         refusing to treat it as an empty cleanup scope"
-                        .into(),
-                )),
+                    },
+                ));
             }
+            // Cleanup admission classifies the raw candidates — never the
+            // canonicalized `policy.scope` set, whose collapse would already
+            // have resolved a symlinked root into its target and hidden the
+            // invalid identity. With no configured root the discarded
+            // `policy::resolve` call would only load state a second time and
+            // print its diagnostic twice, so load state once here.
+            let home = directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf());
+            let Some(home) = home else {
+                return admit_automatic(Vec::new(), Vec::new(), "routine", None);
+            };
+            let load = cargo_cleanme::discovery_state::load_default();
+            let generation = match &load {
+                cargo_cleanme::discovery_state::StateLoad::Loaded(state) => state.last_full_at,
+                _ => None,
+            };
+            let (entries, warning) = cargo_cleanme::policy::routine_cleanup_candidates(
+                &home,
+                config.scan.learned_root_retention_days,
+                load,
+            );
+            if let Some(warning) = warning {
+                stderr_line(&format!(
+                    "cargo-cleanme: {}; using seed/configured Routine roots",
+                    cargo_cleanme::report::escape_path_text(&warning)
+                ));
+            }
+            // The working directory joins the maintenance
+            // scope. The universe may only ever grow, so the
+            // operator's roots are *added* to the routine candidates
+            // — never substituted for them. A narrower scope would
+            // promote `shared` bytes to `private`, the only class that
+            // authorizes deletion.
+            admit_automatic(
+                entries,
+                working_directory_entries(runner),
+                "routine",
+                generation,
+            )
         }
     }
 }

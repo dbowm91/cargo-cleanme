@@ -366,6 +366,15 @@ fn step_error(step: &str, e: std::io::Error) -> std::io::Error {
     std::io::Error::new(e.kind(), format!("{step} failed: {e}"))
 }
 
+/// Format a staging-cleanup warning with human-unsafe characters escaped.
+fn staging_cleanup_warning(path: &Path, error: &std::io::Error) -> String {
+    let message = format!(
+        "cargo-cleanme: could not remove staging file {}: {error}",
+        path.display()
+    );
+    crate::report::escape_path_text(&message).into_owned()
+}
+
 fn create_initial(path: &Path) -> Result<(), AppError> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -442,10 +451,7 @@ fn create_initial(path: &Path) -> Result<(), AppError> {
             // Staging cleanup failure must not become a masked success: the
             // publish above already succeeded, so warn loudly and keep Ok.
             if let Err(e) = fs::remove_file(&temp) {
-                crate::output::stderr_line(&format!(
-                    "cargo-cleanme: could not remove staging file {}: {e}",
-                    temp.display()
-                ));
+                crate::output::stderr_line(&staging_cleanup_warning(&temp, &e));
             }
             Ok(())
         })();
@@ -1375,5 +1381,22 @@ mod tests {
             "the fallback must not overwrite a config another process published"
         );
         let _ = fs::remove_file(&probe_src);
+    }
+
+    #[test]
+    fn staging_cleanup_warning_escapes_path_and_error() {
+        let path = Path::new("/tmp/\u{1b}bad\u{202e}.tmp");
+        let error = std::io::Error::other("failure\nsecond line");
+        let warning = staging_cleanup_warning(path, &error);
+        assert!(
+            warning.starts_with("cargo-cleanme: could not remove staging file "),
+            "the warning keeps its human prefix: {warning:?}"
+        );
+        assert!(warning.contains("\\u{1b}"), "{warning:?}");
+        assert!(warning.contains("\\u{202e}"), "{warning:?}");
+        assert!(warning.contains("\\u{a}"), "{warning:?}");
+        assert!(!warning.contains('\u{1b}'), "{warning:?}");
+        assert!(!warning.contains('\u{202e}'), "{warning:?}");
+        assert_eq!(warning.lines().count(), 1, "{warning:?}");
     }
 }
