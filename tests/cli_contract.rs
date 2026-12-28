@@ -5199,6 +5199,17 @@ fn a_scope_selector_on_a_read_only_subcommand_is_a_usage_error() {
             "{args:?} must not emit a document: {}",
             String::from_utf8_lossy(&output.stdout)
         );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if args.contains(&"config") {
+            assert!(
+                stderr.contains("`config path`, `config show`, or `config edit`"),
+                "{args:?}: the config remedy must name an action: {stderr}"
+            );
+            assert!(
+                !stderr.contains("run `config` on its own"),
+                "{args:?}: bare `config` is itself a usage error: {stderr}"
+            );
+        }
     }
 }
 

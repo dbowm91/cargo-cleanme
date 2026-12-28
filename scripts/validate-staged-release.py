@@ -80,7 +80,11 @@ def sha256_of(path: Path) -> str:
 def resolve_tag(tag: str) -> str | None:
     """The commit a tag points at, or None if it cannot be determined."""
     result = subprocess.run(
-        ["git", "rev-list", "-n", "1", tag], capture_output=True, text=True, check=False
+        ["git", "rev-list", "-n", "1", tag],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     if result.returncode != 0:
         return None

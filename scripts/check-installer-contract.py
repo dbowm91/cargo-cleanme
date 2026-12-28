@@ -416,7 +416,9 @@ def check(root: Path, recorded_mode: str) -> list[str]:
     if "algorithm sha256" not in powershell_code.lower():
         fail("packaging/install.ps1 does not require a SHA-256 sidecar")
     for core_only in ("IsWindows", "IsLinux", "IsMacOS"):
-        if re.search(rf"\${core_only}\b", powershell_code):
+        if re.search(
+            r"(?i)\$\{?" + re.escape(core_only) + r"\b\}?", powershell_code
+        ):
             fail(
                 "packaging/install.ps1 uses the PowerShell Core-only automatic variable "
                 f"${core_only}"
@@ -818,6 +820,33 @@ def self_test() -> int:
         lambda root: (root / "packaging/install.ps1").write_text(
             (root / "packaging/install.ps1").read_text(encoding="utf-8")
             + "\nif (-not $IsWindows) { exit 1 }\n",
+            encoding="utf-8",
+        ),
+        "Core-only automatic variable $IsWindows",
+    )
+    expect(
+        "a lower-case PowerShell Core-only IsWindows check is rejected",
+        lambda root: (root / "packaging/install.ps1").write_text(
+            (root / "packaging/install.ps1").read_text(encoding="utf-8")
+            + "\nif (-not $iswindows) { exit 1 }\n",
+            encoding="utf-8",
+        ),
+        "Core-only automatic variable $IsWindows",
+    )
+    expect(
+        "a braced PowerShell Core-only IsWindows check is rejected",
+        lambda root: (root / "packaging/install.ps1").write_text(
+            (root / "packaging/install.ps1").read_text(encoding="utf-8")
+            + "\nif (-not ${IsWindows}) { exit 1 }\n",
+            encoding="utf-8",
+        ),
+        "Core-only automatic variable $IsWindows",
+    )
+    expect(
+        "a lower-case braced PowerShell Core-only IsWindows check is rejected",
+        lambda root: (root / "packaging/install.ps1").write_text(
+            (root / "packaging/install.ps1").read_text(encoding="utf-8")
+            + "\nif (-not ${iswindows}) { exit 1 }\n",
             encoding="utf-8",
         ),
         "Core-only automatic variable $IsWindows",

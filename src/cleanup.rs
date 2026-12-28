@@ -275,42 +275,60 @@ fn finite_output_directories(workspace_root: &Path) -> Option<Vec<PathBuf>> {
     let mut target: Option<(String, PathBuf)> = None;
     let mut build: Option<(String, PathBuf)> = None;
     let mut consider = |file: &Path| -> bool {
-        match std::fs::read_to_string(file) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
-            Err(_) => false,
-            Ok(text) => match text.parse::<toml::Value>() {
-                Err(_) => false,
-                Ok(value) => {
-                    let Some(table) = value.get("build") else {
-                        return true;
-                    };
-                    let take = |key: &str, slot: &mut Option<(String, PathBuf)>| -> bool {
-                        match table.get(key) {
-                            None => true,
-                            Some(toml::Value::String(text)) => {
-                                if slot.is_none() {
-                                    *slot = Some((text.clone(), file.to_path_buf()));
-                                }
-                                true
-                            }
-                            Some(_) => false,
-                        }
-                    };
-                    take("target-dir", &mut target) && take("build-dir", &mut build)
-                }
-            },
+        let Ok(text) = std::fs::read_to_string(file) else {
+            return false;
+        };
+        let Ok(value) = text.parse::<toml::Value>() else {
+            return false;
+        };
+        if value.get("include").is_some() {
+            // Cargo 1.100 honors a top-level `include` while Cargo 1.89
+            // ignores it; the claim stays unbounded on both until the reader
+            // follows the wider set.
+            return false;
         }
+        let Some(table) = value.get("build") else {
+            return true;
+        };
+        let Some(base) = file.parent().and_then(|containing| containing.parent()) else {
+            return false;
+        };
+        let base = base.to_path_buf();
+        let take = |key: &str, slot: &mut Option<(String, PathBuf)>| -> bool {
+            match table.get(key) {
+                None => true,
+                Some(toml::Value::String(text)) => {
+                    if slot.is_none() {
+                        *slot = Some((text.clone(), base.clone()));
+                    }
+                    true
+                }
+                Some(_) => false,
+            }
+        };
+        take("target-dir", &mut target) && take("build-dir", &mut build)
     };
     // Cargo prefers the legacy file name when both exist in one directory
     // and ignores config.toml there entirely; one chosen file per directory.
+    // A broken symlink is absent to Cargo, so the selection follows metadata
+    // rather than symlink_metadata.
     let mut consider_directory = |directory: &Path| -> bool {
         let legacy = directory.join("config");
-        match std::fs::symlink_metadata(&legacy) {
-            Ok(_) => consider(&legacy),
+        let modern = directory.join("config.toml");
+        let selected = match std::fs::metadata(&legacy) {
+            Ok(_) => Some(legacy),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                consider(&directory.join("config.toml"))
+                match std::fs::metadata(&modern) {
+                    Ok(_) => Some(modern),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                    Err(_) => return false,
+                }
             }
-            Err(_) => false,
+            Err(_) => return false,
+        };
+        match selected {
+            Some(file) => consider(&file),
+            None => true,
         }
     };
     let mut dir = Some(workspace_root);
@@ -320,11 +338,25 @@ fn finite_output_directories(workspace_root: &Path) -> Option<Vec<PathBuf>> {
         }
         dir = current.parent();
     }
-    if let Some(home) = crate::discovery::effective_cargo_home()
+    // A relative CARGO_HOME is resolved by Cargo against its child working
+    // directory; effective_cargo_home only admits absolute paths, so a
+    // set-but-non-absolute value is an unaccounted config source.
+    let cargo_home = match std::env::var_os("CARGO_HOME") {
+        Some(value) => {
+            let path = PathBuf::from(value);
+            if path.as_os_str().is_empty() || !path.is_absolute() {
+                return None;
+            }
+            Some(path)
+        }
+        None => crate::discovery::effective_cargo_home(),
+    };
+    if let Some(home) = cargo_home
         && !consider_directory(&home)
     {
         return None;
     }
+    let env_base = workspace_root.to_path_buf();
     let from_env = |value: Option<std::ffi::OsString>| -> Option<Option<(String, PathBuf)>> {
         let Some(value) = value else {
             return Some(None);
@@ -333,34 +365,22 @@ fn finite_output_directories(workspace_root: &Path) -> Option<Vec<PathBuf>> {
         if text.is_empty() {
             return None;
         }
-        let base = std::env::current_dir().ok()?;
-        Some(Some((text.to_owned(), base)))
+        Some(Some((text.to_owned(), env_base.clone())))
     };
     let env_target = from_env(std::env::var_os("CARGO_TARGET_DIR"))?;
-    if let Some(pair) = env_target {
-        target = Some(pair);
-    }
     let env_build_target = from_env(std::env::var_os("CARGO_BUILD_TARGET_DIR"))?;
-    if target.is_none()
-        && let Some(pair) = env_build_target
-    {
+    if let Some(pair) = env_target.or(env_build_target) {
         target = Some(pair);
     }
     let env_build = from_env(std::env::var_os("CARGO_BUILD_BUILD_DIR"))?;
     if let Some(pair) = env_build {
         build = Some(pair);
     }
-    let resolve = |value: &str, base_file_or_dir: &Path| -> Option<PathBuf> {
+    let resolve = |value: &str, base: &Path| -> Option<PathBuf> {
         if value.is_empty() {
             return None;
         }
         let raw = Path::new(value);
-        let base = if base_file_or_dir.is_dir() {
-            base_file_or_dir
-        } else {
-            let containing = base_file_or_dir.parent()?;
-            containing.parent().unwrap_or(containing)
-        };
         let absolute = if raw.is_absolute() {
             raw.to_path_buf()
         } else {
@@ -14507,6 +14527,218 @@ mod tests {
             report.scope_blocked.as_ref().map(|block| block.reason),
             Some(ScopeBlockReason::OwnershipUnproven)
         );
+
+        // A broken legacy config symlink is absent to Cargo; it reads
+        // config.toml in the same directory. The claim must follow it.
+        #[cfg(unix)]
+        {
+            let d = tempfile::tempdir().unwrap();
+            let base = d.path().canonicalize().unwrap();
+            let (broken, healthy) = project_pair(&base, "broken-symlink", "healthy");
+            write_target_dir(&broken, &healthy.join("target"));
+            std::os::unix::fs::symlink(broken.join("missing-config"), broken.join(".cargo/config"))
+                .unwrap();
+            let mut runner = StagedCargo::new();
+            runner.add(&broken, broken.join("target"), None);
+            runner.fail_metadata_from(0, 1);
+            runner.add(&healthy, healthy.join("target"), None);
+            retouch_sources(&broken);
+            let report = execute_roots_recency(&[base], &CleanupSelection::All, &runner, 300);
+            assert!(
+                runner.clean_calls().is_empty(),
+                "a broken legacy config symlink must read config.toml: {:?}",
+                runner.clean_calls()
+            );
+            assert!(
+                report
+                    .results
+                    .iter()
+                    .any(|row| row.reason_code == CleanupReasonCode::SkippedOutputClaim),
+                "{:?}",
+                report.results
+            );
+        }
+
+        // CARGO_BUILD_TARGET_DIR overrides a config build.target-dir; the
+        // healthy target it names must be held.
+        {
+            let d = tempfile::tempdir().unwrap();
+            let base = d.path().canonicalize().unwrap();
+            let (broken, healthy) = project_pair(&base, "broken-env-target", "healthy");
+            write_target_dir(&broken, &broken.join("config-target"));
+            let mut runner = StagedCargo::new();
+            runner.add(&broken, broken.join("target"), None);
+            runner.fail_metadata_from(0, 1);
+            runner.add(&healthy, healthy.join("target"), None);
+            retouch_sources(&broken);
+            // SAFETY: the probe runs in a marker-armed child process with
+            // exactly one test, so no other thread observes the mutation.
+            unsafe {
+                std::env::set_var(
+                    "CARGO_BUILD_TARGET_DIR",
+                    healthy.join("target").into_os_string(),
+                );
+            }
+            let report = execute_roots_recency(&[base], &CleanupSelection::All, &runner, 300);
+            unsafe {
+                std::env::remove_var("CARGO_BUILD_TARGET_DIR");
+            }
+            assert!(
+                runner.clean_calls().is_empty(),
+                "CARGO_BUILD_TARGET_DIR must override config: {:?}",
+                runner.clean_calls()
+            );
+            assert!(
+                report
+                    .results
+                    .iter()
+                    .any(|row| row.reason_code == CleanupReasonCode::SkippedOutputClaim),
+                "{:?}",
+                report.results
+            );
+        }
+
+        // CARGO_TARGET_DIR takes precedence over CARGO_BUILD_TARGET_DIR.
+        {
+            let d = tempfile::tempdir().unwrap();
+            let base = d.path().canonicalize().unwrap();
+            let (broken, healthy) = project_pair(&base, "broken-env-precedence", "healthy");
+            write_target_dir(&broken, &broken.join("config-target"));
+            let mut runner = StagedCargo::new();
+            runner.add(&broken, broken.join("target"), None);
+            runner.fail_metadata_from(0, 1);
+            runner.add(&healthy, healthy.join("target"), None);
+            retouch_sources(&broken);
+            // SAFETY: same single-test child process as above.
+            unsafe {
+                std::env::set_var(
+                    "CARGO_BUILD_TARGET_DIR",
+                    broken.join("env-build-target").into_os_string(),
+                );
+                std::env::set_var("CARGO_TARGET_DIR", healthy.join("target").into_os_string());
+            }
+            let report = execute_roots_recency(&[base], &CleanupSelection::All, &runner, 300);
+            unsafe {
+                std::env::remove_var("CARGO_TARGET_DIR");
+                std::env::remove_var("CARGO_BUILD_TARGET_DIR");
+            }
+            assert!(
+                runner.clean_calls().is_empty(),
+                "CARGO_TARGET_DIR must beat the other env vars: {:?}",
+                runner.clean_calls()
+            );
+            assert!(
+                report
+                    .results
+                    .iter()
+                    .any(|row| row.reason_code == CleanupReasonCode::SkippedOutputClaim),
+                "{:?}",
+                report.results
+            );
+        }
+
+        // A top-level config include is unaccounted across Cargo versions, so
+        // the claim must be unbounded rather than finite.
+        {
+            let d = tempfile::tempdir().unwrap();
+            let base = d.path().canonicalize().unwrap();
+            let (broken, healthy) = project_pair(&base, "broken-include", "healthy");
+            fs::create_dir_all(broken.join(".cargo")).unwrap();
+            fs::write(
+                broken.join(".cargo/config.toml"),
+                "include = [\"extra.toml\"]\n",
+            )
+            .unwrap();
+            let rendered = format!("{:?}", healthy.join("target"));
+            fs::write(
+                broken.join(".cargo/extra.toml"),
+                format!("[build]\ntarget-dir = {rendered}\n"),
+            )
+            .unwrap();
+            let mut runner = StagedCargo::new();
+            runner.add(&broken, broken.join("target"), None);
+            runner.fail_metadata_from(0, 1);
+            runner.add(&healthy, healthy.join("target"), None);
+            retouch_sources(&broken);
+            let report = execute_roots_recency(&[base], &CleanupSelection::All, &runner, 300);
+            assert_eq!(
+                report.scope_blocked.as_ref().map(|block| block.reason),
+                Some(ScopeBlockReason::OwnershipUnproven),
+                "an include config is an unaccounted source: {:?}",
+                report.scope_blocked
+            );
+            assert!(runner.clean_calls().is_empty());
+        }
+
+        // A relative CARGO_HOME is an unaccounted config source, so the claim
+        // must be unbounded rather than silently skip the home config.
+        {
+            let d = tempfile::tempdir().unwrap();
+            let base = d.path().canonicalize().unwrap();
+            let (broken, healthy) = project_pair(&base, "broken-relhome", "healthy");
+            let mut runner = StagedCargo::new();
+            runner.add(&broken, broken.join("target"), None);
+            runner.fail_metadata_from(0, 1);
+            runner.add(&healthy, healthy.join("target"), None);
+            retouch_sources(&broken);
+            let original = std::env::var_os("CARGO_HOME").expect("claim probe CARGO_HOME");
+            // SAFETY: same single-test child process as above.
+            unsafe {
+                std::env::set_var("CARGO_HOME", "relative-cargo-home");
+            }
+            let report = execute_roots_recency(&[base], &CleanupSelection::All, &runner, 300);
+            unsafe {
+                std::env::set_var("CARGO_HOME", original);
+            }
+            assert_eq!(
+                report.scope_blocked.as_ref().map(|block| block.reason),
+                Some(ScopeBlockReason::OwnershipUnproven),
+                "a relative CARGO_HOME is an unaccounted source: {:?}",
+                report.scope_blocked
+            );
+            assert!(runner.clean_calls().is_empty());
+        }
+
+        // Relative env paths resolve against the Cargo spawn cwd, the
+        // unresolved workspace root, not the tool process cwd.
+        {
+            let d = tempfile::tempdir().unwrap();
+            let base = d.path().canonicalize().unwrap();
+            let tree = base.join("tree");
+            fs::create_dir_all(&tree).unwrap();
+            let cwd = base.join("cwd");
+            fs::create_dir_all(&cwd).unwrap();
+            let (broken, healthy) = project_pair(&tree, "unresolved", "healthy");
+            let original_cwd = std::env::current_dir().unwrap();
+            std::env::set_current_dir(&cwd).unwrap();
+            // SAFETY: same single-test child process as above.
+            unsafe {
+                std::env::set_var("CARGO_TARGET_DIR", "../healthy/target");
+            }
+            let mut runner = StagedCargo::new();
+            runner.add(&broken, broken.join("target"), None);
+            runner.fail_metadata_from(0, 1);
+            runner.add(&healthy, healthy.join("target"), None);
+            retouch_sources(&broken);
+            let report = execute_roots_recency(&[base], &CleanupSelection::All, &runner, 300);
+            unsafe {
+                std::env::remove_var("CARGO_TARGET_DIR");
+            }
+            std::env::set_current_dir(&original_cwd).unwrap();
+            assert!(
+                runner.clean_calls().is_empty(),
+                "a relative env path must resolve from the workspace root: {:?}",
+                runner.clean_calls()
+            );
+            assert!(
+                report
+                    .results
+                    .iter()
+                    .any(|row| row.reason_code == CleanupReasonCode::SkippedOutputClaim),
+                "{:?}",
+                report.results
+            );
+        }
 
         // A relative target-dir in a custom CARGO_HOME resolves against the
         // parent of the directory holding config.toml. The probe CARGO_HOME

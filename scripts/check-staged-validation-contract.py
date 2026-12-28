@@ -656,6 +656,36 @@ def self_test() -> int:
                 "  ok   matching, mismatched, and unresolvable tag bindings are discriminated"
             )
 
+        # resolve_tag must run git in the script's checkout, not the caller's
+        # working directory: otherwise a tag resolves to the wrong repository
+        # or fails to resolve at all.
+        recorded: list[dict] = []
+        original_run = validator.subprocess.run
+
+        def fake_run(*args, **kwargs):
+            recorded.append(kwargs)
+
+            class Completed:
+                returncode = 0
+                stdout = "a" * 40 + "\n"
+
+            return Completed()
+
+        validator.subprocess.run = fake_run
+        try:
+            validator.resolve_tag("v0.1.0")
+        finally:
+            validator.subprocess.run = original_run
+        if recorded and recorded[0].get("cwd") == validator.ROOT:
+            print("  ok   resolve_tag runs git in the script's repository root")
+        else:
+            failures.append(
+                f"resolve_tag did not root git at the script checkout: {recorded}"
+            )
+            print(
+                f"  FAIL resolve_tag did not root git at the script checkout: {recorded}"
+            )
+
     if failures:
         print(
             f"check-staged-validation-contract: self test FAILED ({len(failures)} case(s))",

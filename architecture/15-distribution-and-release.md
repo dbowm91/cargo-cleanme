@@ -168,8 +168,8 @@ set, then parses each installer to extract the triples it can select
 `powershell_mapping` at `scripts/check-installer-contract.py:94`) and fails if
 either can select a triple with no published asset. Since C022 the check takes a
 fixture root and the exec bit git recorded rather than reading the repository
-(`check` at `scripts/check-installer-contract.py:155`), which is what lets
-`--self-test` (`scripts/check-installer-contract.py:423`) build isolated trees
+(`check` at `scripts/check-installer-contract.py:337`), which is what lets
+`--self-test` (`scripts/check-installer-contract.py:623`) build isolated trees
 and require a rejection for each defect class instead of only reporting that
 today's tree passes.
 
@@ -473,7 +473,7 @@ than merely policed.
 ### 5.1 The `include` allowlist
 
 `Cargo.toml` carries an explicit `include` allowlist, and
-`scripts/check-release-contract.py:606-610` fails if that allowlist is absent or
+`scripts/check-release-contract.py:1626-1630` fails if that allowlist is absent or
 omits `config.toml`:
 
 ```
@@ -497,7 +497,7 @@ the project: `tests/`, `scripts/`, `xtask/`, `docs/`, `man/`, `completions/`,
 exclusion is load-bearing, not merely tidy — a crate shipping its own CI
 scripts, installers, and generator would invite consumers to depend on files
 that are not a stable API. The check enforces the boundary from the outside too:
-`check-release-contract.py:615-617` fails if the allowlist is ever widened to
+`check-release-contract.py:1636-1637` fails if the allowlist is ever widened to
 include the xtask generator.
 
 ### 5.2 Why `/config.toml` is a hard requirement
@@ -579,7 +579,7 @@ passed to `eggpack ci _resolve-release`
 (`release-binaries.yml:55`), the runner matrix, and the contracted asset set in
 `release/eggpack/distribution.toml`. `check-release-contract.py` reports
 `len(contracted) * 2 + 1` release assets — a binary and a `.sha256` sidecar per
-target, plus one aggregate (`check-release-contract.py:694-697`).
+target, plus one aggregate (`check-release-contract.py:1715-1718`).
 
 Two details carry real weight. The **toolchain is pinned to an exact version**,
 `+1.99.0`, not to a channel — that is what `check_release_toolchains` exists to
@@ -596,7 +596,7 @@ use (`release-binaries.yml:148-160`). The contract check enforces a specific and
 subtle invariant about how the glibc fact may be described: the README may
 *mention* the glibc 2.17 floor, but only alongside an explicit non-claim such
 as "not yet claimed" or "no runtime evidence"
-(`check-release-contract.py:639-655`). A plain "the string may never appear" rule
+(`check-release-contract.py:1664-1675`). A plain "the string may never appear" rule
 was deliberately rejected as forbidding the honest explanation of the floor's
 status.
 
@@ -611,7 +611,7 @@ The most important thing this workflow does is **refuse to publish**. The final
 job is named `stage` (`release-binaries.yml:1009`), its steps are
 `_prepare-stage` and `_stage-github-draft`
 (`release-binaries.yml:1045-1052`), and `check_workflow_cannot_publish` (called at
-`check-release-contract.py:673`) fails the contract check if the generated
+`check-release-contract.py:1693`) fails the contract check if the generated
 workflow contains any publication or clobber path. The candidate build stages a
 **draft** release and stops. Publication is a separate, deliberate, human step.
 
@@ -795,7 +795,7 @@ Its six checks, in the script's own order:
    `release-manifest.json`, and **four** installers: the two product-owned
    public wrappers `install.sh` and `install.ps1` plus the two Eggpack
    exact-release bootstrap installers `install-exact.sh` and `install-exact.ps1`
-   (`scripts/validate-staged-release.py:168-177`). A missing *or extra* asset is
+   (`scripts/validate-staged-release.py:194-215`). A missing *or extra* asset is
    a hard failure, because "exactly the required qualified inventory" is a
    publication precondition.
 2. **Sidecar integrity** — every sidecar must name its own asset and its digest
@@ -823,8 +823,8 @@ this host" (6/6 against `v0.1.2`,
 
 **Stated limitation, from that same record:** step 6 runs **only on the host
 platform**. The script skips it on a non-POSIX host
-(`scripts/validate-staged-release.py:319-321`) and on a host whose own asset is
-not in the staged set (`scripts/validate-staged-release.py:329-331`); the record
+(`scripts/validate-staged-release.py:349-351`) and on a host whose own asset is
+not in the staged set (`scripts/validate-staged-release.py:359-361`); the record
 states the same thing at `c014-status.md:196` and `c014-status.md:212`. So the
 live, real-bytes installer evidence is single-platform; the five-target coverage
 for the installer contract comes from §3.4's fixtures and the
@@ -833,7 +833,7 @@ for the installer contract comes from §3.4's fixtures and the
 **One reporting defect to be aware of when reading its output.** The validator's
 `report()` collects its evidence notes and then discards them — the loop that
 would print them is `for message in notes: pass`
-(`scripts/validate-staged-release.py:410-420`). The *failures* are still printed
+(`scripts/validate-staged-release.py:442-443`). The *failures* are still printed
 and the exit code is still correct, so the gate is fail-closed; but the positive
 evidence it produced — the measured glibc floor per Linux target, the manifest
 agreement summary, the "installed bytes match the release asset digest exactly"
@@ -843,16 +843,13 @@ documentation-and-diagnostics gap in the script, not a soundness gap in the
 gate, and it is recorded here rather than fixed because this review owns
 documentation only.
 
-**One place where the script's own docstring is out of date.** The module
-docstring still describes the staged inventory as "the two exact-release
-bootstrap installers"
-(`scripts/validate-staged-release.py:9-12`), but the code requires **four**
-installers — the two Eggpack exact-release ones *and* the two product-owned
-public wrappers — and says so in a comment of its own
-(`scripts/validate-staged-release.py:168-170`). The code is authoritative and is
-what this document describes; the docstring is the stale side of the pair. The
-shape of the mistake is the one this repository keeps meeting: a prose summary
-of an invariant that was later widened, where the prose was not widened with it.
+**The docstring and inventory comment agree on four installers.** The module
+docstring names "the four installer wrappers (the two exact-release bootstrap
+installers and the two public wrappers)" (`scripts/validate-staged-release.py:9-13`),
+and the code requires all four in its inventory comment
+(`scripts/validate-staged-release.py:195-197`) and required-asset set
+(`scripts/validate-staged-release.py:198-201`). The earlier two-installer
+summary is gone; the prose and code are consistent here.
 
 ### 7.4 `release-drift.yml`
 
@@ -1225,7 +1222,7 @@ Reported as determined, not assumed.
 | **Unsupported platform/arch — clear message or confusing 404?** | A clear message, and deliberately not a raw 404. An unrecognised OS or arch fails immediately with a pointer to `cargo install --locked` (`install.sh:161`, `install.sh:168`); a recognised family with no published binary enters the Cargo source build (`install.sh:182-186`, `install.ps1:96-100`); a 404 on a contracted asset is treated as genuine absence and also falls back, while a 5xx or transport fault stays fatal precisely so an outage cannot silently become a local build (`install.sh:546-554`, `install.sh:718-736`, `install.ps1:208-218`). Fixtures cover the path: `case_binary_404_falls_back`, `case_cargo_missing`, `case_cargo_produces_nothing`. |
 | **Is `cargo install --locked` guaranteed to resolve with zero non-registry sources?** | The lockfile is in the allowlist so resolution data ships, and the identity gate checks that `Cargo.lock` agrees with `Cargo.toml` on the version. I did **not** find a check that asserts a zero-non-registry-source count for the published crate, and the installers' own fallback builds invoke Cargo against whatever source configuration the host has. Not established. |
 | **Are `Cargo.toml` version, `CHANGELOG.md` version, git tag, and published crate version checked against each other?** | **Yes, and in one function.** `check_identity` (`scripts/check-release-identity.py:91-144`) asserts, in order: the tag is an exact `v<major.minor.patch>` with no pre-release or build metadata; the tag's version equals `Cargo.toml`'s; `Cargo.lock` records the same version (with the stated reason — "a `--locked` release build would fail, or would build a different version than the tag names"); the tag resolves to an existing commit **and** points at the revision being released; and `CHANGELOG.md` has an entry for that exact version. `check_clean_tree` (line 147) then rejects a dirty checkout. The published crate version is the manifest version, so the four are tied together transitively. |
-| **Any manual step in the release process?** | Yes, enumerated: (1) **publishing the staged draft** — the release workflow deliberately cannot do it, and that separation is the point; (2) **reading the automatic smoke** — since M011C the rehearsal itself runs automatically on `release: published`, with `workflow_dispatch` retained only as a recovery surface (§8.2.1, §8.3), but nothing forces anyone to read the result; (3) the staging validation's **real-installer step runs on one host platform only** — since M011B the validation itself is a hosted workflow, but that step is unchanged — the other four targets rest on the contract check and hosted CI (`c014-status.md:196`, `c014-status.md:212`); (4) deciding **whether the glibc 2.17 floor may be advertised** — it is a build fact from `cargo_zigbuild` with no runtime qualification behind it, which is why the contract check requires an explicit non-claim in the README (`check-release-contract.py:639-655`). |
+| **Any manual step in the release process?** | Yes, enumerated: (1) **publishing the staged draft** — the release workflow deliberately cannot do it, and that separation is the point; (2) **reading the automatic smoke** — since M011C the rehearsal itself runs automatically on `release: published`, with `workflow_dispatch` retained only as a recovery surface (§8.2.1, §8.3), but nothing forces anyone to read the result; (3) the staging validation's **real-installer step runs on one host platform only** — since M011B the validation itself is a hosted workflow, but that step is unchanged — the other four targets rest on the contract check and hosted CI (`c014-status.md:196`, `c014-status.md:212`); (4) deciding **whether the glibc 2.17 floor may be advertised** — it is a build fact from `cargo_zigbuild` with no runtime qualification behind it, which is why the contract check requires an explicit non-claim in the README (`check-release-contract.py:1664-1675`). |
 | **Blast radius of a compromised release — is there signature verification?** | **Closed for the first time by M011A, and narrowly.** Immutable releases are enabled for `dbowm91/cargo-cleanme` (repository policy, enabled `2026-10-05T13:34:38Z`), so a published release's assets and tag can no longer be replaced, and GitHub issues a signed attestation binding the release to its repository, tag, commit, and every asset digest. `scripts/verify-release-attestation.py` verifies it and fails closed on policy-off, release-mutable, attestation-missing/unparseable, wrong-repository/tag, unattested-asset, digest-mismatch, inventory drift, and missing-or-old-`gh` states. Two limits are worth stating plainly. The policy is **not owner-enforced** (`enforced_by_owner: false`), so a repository administrator can turn it off. And **the trust root is still GitHub's release and attestation infrastructure**: this is not an independent maintainer-key signature and not SLSA build provenance, and it does not become one by being described loosely. A compromise of the GitHub release account still yields a self-consistent artefact every check accepts. Releases v0.1.0–v0.1.6 predate the policy, remain mutable, and must not be described as attested or recreated. |
 
 ## 10. Review checklist
@@ -1248,7 +1245,7 @@ the release workflows.
    `src/config.rs` (`Cargo.toml:14-21`).
 4. **Did you add anything to the allowlist that is maintenance-only?** The
    contract check rejects the xtask generator explicitly
-   (`scripts/check-release-contract.py:615-617`); the same reasoning applies to
+   (`scripts/check-release-contract.py:1636-1637`); the same reasoning applies to
    any new build-time tool.
 5. **Does your installer change add a triple, an asset name, or an install
    name?** `scripts/check-installer-contract.py` compares both installers
@@ -1273,7 +1270,7 @@ the release workflows.
    indistinguishable from a persisted entry. See the C027 closure record §6.
 9. **Did you touch the release workflow?** The contract check fails if a
    publication or clobber path reappears
-   (`scripts/check-release-contract.py:673`), and `release-drift.yml` fails if
+   (`scripts/check-release-contract.py:1693`), and `release-drift.yml` fails if
    the workflow's shape stops matching what `pack.toml`, the bindings, and
    `distribution.toml` derive (`scripts/gen-release-workflow-shape.py --check`).
    Do not add a publish step to the build workflow; the draft-staging separation
@@ -1286,7 +1283,7 @@ the release workflows.
     rejects a dirty tree. Run these locally before tagging.
 11. **Are you adding a README claim about the glibc floor?** Mentioning it
     requires an explicit non-claim nearby
-    (`scripts/check-release-contract.py:639-655`). The floor is a build fact
+    (`scripts/check-release-contract.py:1664-1675`). The floor is a build fact
     until runtime qualification exists.
 12. **Are you relying on the smoke as proof the updater works?** It is not. The
     per-target consumer validator proves the artefact runs and self-identifies

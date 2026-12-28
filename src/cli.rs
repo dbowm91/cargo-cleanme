@@ -652,10 +652,15 @@ impl Cli {
         if given.is_empty() {
             return None;
         }
+        let remedy = if subcommand == "config" {
+            "run `config path`, `config show`, or `config edit` without cleanup flags".to_owned()
+        } else {
+            format!("run `{subcommand}` on its own")
+        };
         Some(format!(
             "`{subcommand}` does not accept {}: these are cleanup flags, and \
              `cargo cleanme {subcommand}` is not a cleanup command. Run the cleanup \
-             without the subcommand, or run `{subcommand}` on its own.",
+             without the subcommand, or {remedy}.",
             given.join(", ")
         ))
     }

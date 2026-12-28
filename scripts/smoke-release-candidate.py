@@ -282,8 +282,8 @@ def main() -> int:
         print(f"release smoke passed for {PRODUCT} {direct}")
         return 0
     except SmokeFailure as exc:
-        # Write the report next to the candidate as well as to stderr, so a CI
-        # failure that swallows the validator's output is still diagnosable.
+        # Report the failure on stderr only; the validator writes nothing
+        # beside the candidate, preserving its no-external-writes invariant.
         print(f"release smoke failed for {candidate.name}: {exc}", file=sys.stderr)
         return 1
     finally:

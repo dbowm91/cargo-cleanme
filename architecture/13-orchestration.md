@@ -271,11 +271,11 @@ Five of those rows are worth calling out:
   now a bounded cleanup of `.`, not a usage error.
 - **`clean` with no scope selector is the same thing.**
   `src/cli.rs:522-526` maps `(None, false, _)` to `CleanupScope::Maintenance`,
-  and `src/cli.rs:1513-1518` asserts that `["cargo-cleanme", "clean"]` and
+  and `src/cli.rs:1518-1523` asserts that `["cargo-cleanme", "clean"]` and
   `["cargo-cleanme"]` produce identical `invocation()` values. This is why
   `main.rs` needs no "no root source" error branch (§2).
 - **A cleanup flag handed to a non-cleanup subcommand is a usage error
-  (M019).** `reject_cleanup_flags_for` (`src/cli.rs:620-662`) rejects `--full`,
+  (M019).** `reject_cleanup_flags_for` (`src/cli.rs:620-666`) rejects `--full`,
   ROOT, and the seven policy overrides on `scan`, `config` and `update` before
   those arms run. A discarded flag would look exactly like a honoured one.
 - **A bare `scan` is no longer a thing.** M014 made the scope selector
@@ -662,7 +662,7 @@ changing the default. Deliberate choice, not a defect.
 **Selector** (`:340-349`): `profile.map(…).or_else(|| package.map(…))` looks
 like silent-precedence, but **it is unreachable**. clap already enforces mutual
 exclusion: `src/cli.rs:143` gives `profile` `conflicts_with = "package"` and
-`src/cli.rs:145-151` gives `package` `conflicts_with = "profile"`; `src/cli.rs:1762-1773` asserts
+`src/cli.rs:145-151` gives `package` `conflicts_with = "profile"`; `src/cli.rs:1767-1778` asserts
 the combined forms are `Err`. The `.or_else` is defensive dead code, and a user
 supplying both gets a clap usage error and exit 2 — correct, by a different
 mechanism than the expression suggests.
@@ -701,7 +701,7 @@ split exists because `cli.rs` resolves argv but must not perform IO.
 `CleanupSelection::WorkingDirectory` to the two maintenance spellings (bare
 invocation and `clean --known`), whose Routine scope spans the machine, and
 `CleanupSelection::All` to `clean ROOT` and `clean --full`, which already bound
-their own scope. `src/cli.rs:1393-1429` asserts exactly that split.
+their own scope. `src/cli.rs:1398-1434` asserts exactly that split.
 
 **With `-i`**, three refusals happen *before* anything is spawned, in this
 order: the machine formats first (`:659-665` — `--format json` and `--format log`
@@ -714,7 +714,7 @@ worse than an early refusal.
 
 The listing goes through the *same*
 `cleanup::list_cleanup_candidates` pipeline the engine uses
-(`src/cleanup.rs:3453`), so the offered rows are the engine's own units. A
+(`src/cleanup.rs:3473`), so the offered rows are the engine's own units. A
 blocked listing is refused outright (`:677-686`) — offering rows from an
 unproven universe would be the ADR 006 shape in a new costume. The session
 result maps to `SelectionOutcome::Chosen(Roots(..))`, `Cancelled`, or
@@ -764,12 +764,12 @@ alone (`main.rs:1525`). The JSON and log branches are untouched by `--verbose`.
 **Exit code** (`main.rs:998-1015`): `1` if `report.failed > 0 || report.scope_blocked.is_some() || !unproven.is_empty() || held`.
 `failed > 0` means at least one `CleanOutcome::Failed`, counted in
 `CleanReport::render` — the verbose shape's `failed` counter
-(`src/cleanup.rs:1279-1281`) and the quiet tally's (`src/cleanup.rs:1157`),
+(`src/cleanup.rs:1299-1301`) and the quiet tally's (`src/cleanup.rs:1177`),
 which renders it as a "N failed" note on the tally line
-(`src/cleanup.rs:1173-1175`).
+(`src/cleanup.rs:1193-1195`).
 `scope_blocked.is_some()` means the scan boundary itself was refused and no work
-was attempted; the block is a typed `ScopeBlock` (`src/cleanup.rs:817-822`) whose
-`message` is what renders (`src/cleanup.rs:1017-1021`). Pinned by
+was attempted; the block is a typed `ScopeBlock` (`src/cleanup.rs:837-842`) whose
+`message` is what renders (`src/cleanup.rs:1037-1041`). Pinned by
 `json_scope_block_is_emitted_with_nonzero_exit_status` (`tests/cli_contract.rs:1047`,
 `Some(1)` at `:1069`, `scope_blocked == true` at `:1071`).
 
@@ -798,10 +798,10 @@ copy will be looking for.
 **The boundary is the selection, not the machine.** An unprovable participant
 *inside* the selected scope blocks the run; one *outside* it is reported and
 never blocks. The `CleanReport` carries the two apart in two distinct fields
-(`src/cleanup.rs:666-679`): `scope_blocked` / `unresolved_ownership` for the
+(`src/cleanup.rs:686-699`): `scope_blocked` / `unresolved_ownership` for the
 boundary-relevant case, and `out_of_scope_unresolved` for the count of
 manifests that did not resolve outside it. The human report renders the latter
-as one bounded line (`src/cleanup.rs:581-585`) so that "boundary clean" cannot
+as one bounded line (`src/cleanup.rs:601-605`) so that "boundary clean" cannot
 read as "system clean".
 
 **`main.rs` participates in the reporting, not the blocking.** The four
@@ -848,15 +848,15 @@ C028 such a path never reaches this function through the automatic scopes:
 proven-absent roots were already omitted and uncertain ones already blocked,
 so only admitted real directories (plus strict explicit roots) arrive here.
 The absolute-root invariant the cleanup boundary depends on is established
-*earlier*, by `absolutize_root` (`src/cli.rs:925-934`), and only for the
+*earlier*, by `absolutize_root` (`src/cli.rs:930-939`), and only for the
 explicit-`ROOT` source. For the other two sources the roots were admitted as
 real directories by classification (`src/policy.rs:271-273`), so in practice they
-resolve; the engine's own strict validation (`src/cleanup.rs:4066`) plus
+resolve; the engine's own strict validation (`src/cleanup.rs:4086`) plus
 the admission→validation race defence (`run_engine_guarded`, `:856-932`)
 cover the residual window.
 
 **The engine re-collapses, fail-closed.** `cleanup.rs` has its *own*
-`collapse_roots` (`src/cleanup.rs:4086-4097`), and it is the strict one: a
+`collapse_roots` (`src/cleanup.rs:4106-4117`), and it is the strict one: a
 canonicalize failure is an `InvalidRoot`, not a passthrough. So the permissive
 `unwrap_or` in `main.rs` is not the last word — the engine re-derives the
 canonical set and refuses to continue if a root stopped resolving between
@@ -1204,13 +1204,13 @@ version bump.
 
 ### Ordering divergence between the two cleanup projections
 
-**Confirmed.** `CleanReport::render` takes `&self` (`src/cleanup.rs:644`) and
+**Confirmed.** `CleanReport::render` takes `&self` (`src/cleanup.rs:664`) and
 therefore **cannot** reorder its own data. Since M020 it is also a **dispatcher**:
 it picks `render_verbose` (`:877-881`) or `render_quiet` (`:738`) from
 `options.verbose` (`:702-704`). Each shape builds its own local
-`ordered: Vec<&CleanResult>` — the quiet one at `src/cleanup.rs:663`, the
+`ordered: Vec<&CleanResult>` — the quiet one at `src/cleanup.rs:683`, the
 verbose one at `:945` — sorts by `before_bytes` descending with a
-`display_path` ascending tie-break (`cleanup.rs:1051-1056` and `cleanup.rs:1246-1251`), and iterates
+`display_path` ascending tie-break (`cleanup.rs:1071-1076` and `cleanup.rs:1266-1271`), and iterates
 *that* (`:760-771` and `:934-942`). `output::cleanup` takes `&CleanReport`
 (`src/output.rs:174-175`) and iterates `report.results` in **original insertion
 order** (`src/output.rs:180-202`) with no sort at all.
@@ -1299,9 +1299,9 @@ I/O error becomes `AppError::Io` (exit 2). `output::stderr_line` is best-effort
 on the same boundary. The JSON update branch writes through `write_stdout`
 (`src/main.rs:210-215`) — the library seam supplies the trailing newline — and
 the closed-pipe contract is pinned by
-`a_closed_stdout_pipe_keeps_the_success_exit_code` (`tests/cli_contract.rs:5265`),
-`a_closed_stdout_pipe_keeps_the_exit_one_report_code` (`tests/cli_contract.rs:5293`)
-and `a_closed_stderr_pipe_keeps_the_fatal_exit_code` (`tests/cli_contract.rs:5338`).
+`a_closed_stdout_pipe_keeps_the_success_exit_code` (`tests/cli_contract.rs:5276`),
+`a_closed_stdout_pipe_keeps_the_exit_one_report_code` (`tests/cli_contract.rs:5304`)
+and `a_closed_stderr_pipe_keeps_the_fatal_exit_code` (`tests/cli_contract.rs:5349`).
 **Definitive: piped JSON output cannot be truncated by `process::exit`.** The
 corollary is the actual risk: safety comes from the explicit write+flush helpers,
 not from an implicit `LineWriter`, so a new non-newline-terminated path must use
@@ -1489,7 +1489,7 @@ tested: `Cli::invocation` is now a pure function with its own unit tests in
 `src/cli.rs`, and the M012A behaviours are pinned through the binary by name.
 What M014 and M017 did well is keep the *bounds* in the library:
 `CleanupSelection` is `src/cleanup.rs`'s type, not `main.rs`'s, and the
-anchor's fail-closed property is a unit test in `src/cli.rs:1431-1439`. What is still
+anchor's fail-closed property is a unit test in `src/cli.rs:1436-1444`. What is still
 un-testable in place is the *wiring*: which arm a given invocation reaches, and
 what `run_scan` writes when called from inside `resolve_cleanup_roots`.
 `end_to_end.rs` re-implements `run_scan`'s call sequence in the test body, which
@@ -1554,7 +1554,7 @@ to a module are the ones with no coverage.
    not from an implicit `LineWriter`. A closed pipe is quiet success on that
    boundary (preserving the computed 0/1 exit code), other stdout errors become
    `AppError::Io` and exit 2, and stderr is best-effort — pinned by the three
-   closed-pipe tests at `tests/cli_contract.rs:5265`, `:5293`, `:5338`. The JSON
+   closed-pipe tests at `tests/cli_contract.rs:5276`, `:5304`, `:5349`. The JSON
    update branch writes through `write_stdout` (`src/main.rs:210-215`), and the
    library seam supplies the trailing newline. A new buffered writer or a
    non-newline-terminated path must keep using those helpers — and the log
@@ -1575,14 +1575,14 @@ to a module are the ones with no coverage.
     (`src/config.rs:483-485` does the same). The third site that omitted the
     prefix was removed with the old empty-roots branch (§8), so this is now the
     only inconsistency left.
-11. **Redundant root echo.** `src/main.rs:1515-1523` and `src/cleanup.rs:1221-1231`
+11. **Redundant root echo.** `src/main.rs:1515-1523` and `src/cleanup.rs:1241-1251`
     print the same root list, in two formats, as the first two lines of a human
     `clean` report (`selected_roots` is `roots.clone()`,
-    `src/cleanup.rs:2368`). **M020 moved both under `--verbose`**, so the default
+    `src/cleanup.rs:2388`). **M020 moved both under `--verbose`**, so the default
     surface no longer echoes the roots at all — the redundancy survives only on
     the verbose surface.
-12. **Human/JSON cleanup ordering divergence.** `src/cleanup.rs:1246-1251`
-    (verbose) and `src/cleanup.rs:1051-1056` (quiet) sort local vectors that
+12. **Human/JSON cleanup ordering divergence.** `src/cleanup.rs:1266-1271`
+    (verbose) and `src/cleanup.rs:1071-1076` (quiet) sort local vectors that
     `output::cleanup` (`src/output.rs:180-208`) never sees, so
     JSON `units[]` is insertion-ordered while human rows are size-descending.
     The scan side is self-consistent (`src/report.rs:139-144` sorts in place).
@@ -1595,15 +1595,15 @@ to a module are the ones with no coverage.
     `src/main.rs:1611-1620` delegates to `traverse::collapse_outermost`, which
     keeps a root's own spelling when it does not resolve, so a missing or
     unresolvable root passes through unvalidated. The engine's own
-    `collapse_roots` (`src/cleanup.rs:4086`) is the fail-closed one and is what
+    `collapse_roots` (`src/cleanup.rs:4106`) is the fail-closed one and is what
     actually guards the boundary. Confirm the permissive version in `main.rs` is
     understood to be a *pre*-pass, and that the `sort()` at `src/main.rs:1373` is
     understood to be *required* by the containment filter at `:1480`.
 15. **Explicit `ROOT` skips `policy::resolve`.** `src/main.rs:1179-1189` never
     calls it (only `Maintenance` with a configured root does, `main.rs:1200-1206`), so the exists/is-a-directory/
     is-not-a-symlink checks at `src/policy.rs:32-41` never run for `clean ROOT` —
-    a promise `src/cli.rs:724-726` makes while naming a different layer. The
-    engine's own validation (`src/cleanup.rs:4066`) is what actually holds
+    a promise `src/cli.rs:729-731` makes while naming a different layer. The
+    engine's own validation (`src/cleanup.rs:4086`) is what actually holds
     the line there.
 16. **`main.rs` is almost untested.** Fourteen inline tests here; 28 in `output.rs`; 13 in
     `report.rs`. The machine contract *is* pinned by `tests/cli_contract.rs`

@@ -61,8 +61,8 @@ C001–C009 and C010–C018 are all corrective passes. That is the pattern: a
 material defect found after a milestone gets a **new** plan, and the original
 closure record keeps the original verdict.
 
-The corpus is now **61** correctives in `plans/implementation/`: IDs `C001`–`C034`
-and `C036`–`C062`. They are grouped by subsystem, not one directory: `C010`–`C018`,
+The corpus is now **62** correctives in `plans/implementation/`: IDs `C001`–`C034`
+and `C036`–`C063`. They are grouped by subsystem, not one directory: `C010`–`C018`,
 `C022`–`C027`, `C057` and `C058` live under `distribution-release-update/`, `C049`–`C052`
 plus `C056` under `code-quality/`, and the rest under `artifact-discovery-cleanup/`.
 **`C035` is absent on purpose**: it is superseded, it lives on a separate branch,

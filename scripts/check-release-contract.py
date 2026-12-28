@@ -403,10 +403,51 @@ def _parse_entry(raw: str, number: int) -> dict | None:
     }
 
 
+def _flow_state(text: str) -> tuple[int, str | None]:
+    """Net `{`/`[` depth and open quote after scanning `text`."""
+    depth = 0
+    quote: str | None = None
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if quote == '"':
+            if char == "\\":
+                index += 2
+                continue
+            if char == '"':
+                quote = None
+        elif quote == "'":
+            if char == "'":
+                if index + 1 < len(text) and text[index + 1] == "'":
+                    index += 2
+                    continue
+                quote = None
+        else:
+            if char in ("'", '"'):
+                quote = char
+            elif char in "{[":
+                depth += 1
+            elif char in "}]":
+                depth -= 1
+        index += 1
+    return depth, quote
+
+
+def _entry_starts_flow(entry: dict) -> bool:
+    if entry["flow"] is not None:
+        return entry["flow"].lstrip().startswith(("{", "["))
+    return entry["value"].lstrip().startswith(("{", "["))
+
+
 def _structure_entries(workflow: str) -> list[dict]:
     entries: list[dict] = []
+    lines = workflow.splitlines()
     block_indent: int | None = None
-    for number, raw in enumerate(workflow.splitlines(), 1):
+    index = 0
+    while index < len(lines):
+        raw = lines[index]
+        number = index + 1
+        index += 1
         if block_indent is not None:
             if raw.strip() == "" or _yaml_indent(raw) > block_indent:
                 continue
@@ -414,6 +455,18 @@ def _structure_entries(workflow: str) -> list[dict]:
         entry = _parse_entry(raw, number)
         if entry is None:
             continue
+        if _entry_starts_flow(entry):
+            code = entry["code"]
+            depth, quote = _flow_state(code)
+            while (depth > 0 or quote is not None) and index < len(lines):
+                continuation = lines[index]
+                index += 1
+                next_code, _ = _strip_yaml_comment(continuation)
+                code = f"{code} {next_code.strip()}"
+                depth, quote = _flow_state(code)
+            folded = _parse_entry(code, number)
+            if folded is not None:
+                entry = folded
         entries.append(entry)
         if entry["key"] is not None and re.fullmatch(r"[|>][0-9+-]*", entry["value"]):
             block_indent = entry["item_indent"]
@@ -1017,6 +1070,40 @@ def self_test() -> int:
             ),
             False,
         ),
+        (
+            "a multi-line flow top-level read-only default is accepted",
+            draft_only.replace(
+                "permissions:\n  contents: read\n",
+                "permissions: {\n  contents: read\n}\n",
+                1,
+            ),
+            False,
+        ),
+        (
+            "a multi-line flow top-level write default is rejected",
+            draft_only.replace(
+                "permissions:\n  contents: read\n",
+                "permissions: {\n  contents: write\n}\n",
+                1,
+            ),
+            True,
+        ),
+        (
+            "a multi-line flow job header with write permissions is rejected",
+            draft_only.replace(
+                "  build:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n",
+                "  build: {\n    runs-on: ubuntu-latest,\n    permissions: { contents: write }\n  }\n",
+            ),
+            True,
+        ),
+        (
+            "a multi-line flow job header with read permissions is accepted",
+            draft_only.replace(
+                "  build:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n",
+                "  build: {\n    runs-on: ubuntu-latest,\n    permissions: { contents: read }\n  }\n",
+            ),
+            False,
+        ),
     ]
     for name, workflow, expect_problem in publish_cases:
         problems = check_workflow_cannot_publish(workflow)
@@ -1127,6 +1214,34 @@ def self_test() -> int:
                 "permissions: { contents: write }\n",
                 1,
             ),
+            True,
+        ),
+        (
+            "a multi-line flow-map write permission is rejected",
+            pin_base.replace(
+                "permissions:\n  contents: read\n",
+                "permissions: {\n  contents: write\n}\n",
+                1,
+            ),
+            True,
+        ),
+        (
+            "a multi-line flow-map read-only permissions block is accepted",
+            pin_base.replace(
+                "permissions:\n  contents: read\n",
+                "permissions: {\n  contents: read\n}\n",
+                1,
+            ),
+            False,
+        ),
+        (
+            "a multi-line flow job header with write permissions is rejected",
+            "permissions:\n  contents: read\n"
+            "jobs:\n"
+            "  build: {\n"
+            "    permissions: { contents: write },\n"
+            "    runs-on: ubuntu-latest\n"
+            "  }\n",
             True,
         ),
         (
@@ -1311,6 +1426,16 @@ def self_test() -> int:
             ),
             True,
         ),
+        (
+            "a rust-toolchain step with a multi-line flow-map with input is accepted",
+            action_workflow(
+                f"      - uses: dtolnay/rust-toolchain@{toolchain_sha} # stable\n"
+                "        with: {\n"
+                "          toolchain: stable\n"
+                "        }\n"
+            ),
+            False,
+        ),
     ]
     for name, workflow, expect_problem in toolchain_cases:
         problems = check_workflow_action_pinning(workflow)
@@ -1367,6 +1492,18 @@ def self_test() -> int:
         (
             "job-level write is accepted when the generated-workflow exception is allowed",
             check_workflow_action_pinning(pin_job_write, allow_job_write=True),
+            False,
+        ),
+        (
+            "multi-line flow write scope is accepted when write is explicitly allowed",
+            check_workflow_action_pinning(
+                pin_base.replace(
+                    "permissions:\n  contents: read\n",
+                    "permissions: {\n  contents: write\n}\n",
+                    1,
+                ),
+                allow_write=True,
+            ),
             False,
         ),
     ]
