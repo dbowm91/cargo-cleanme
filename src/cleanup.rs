@@ -847,7 +847,8 @@ impl ScopeBlock {
 
 /// Snapshot of output-placement variables for cleanup's final proof.
 ///
-/// Covers `CARGO_TARGET_DIR` and `CARGO_BUILD_BUILD_DIR`.
+/// Covers `CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET_DIR`, and
+/// `CARGO_BUILD_BUILD_DIR` — every variable `finite_output_directories` reads.
 /// `output_env_matches` compares fresh values.
 /// `None` and empty values are distinct.
 /// Cleanup rechecks before every dispatch.
@@ -855,6 +856,7 @@ impl ScopeBlock {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OutputProvenanceSnapshot {
     pub cargo_target_dir: Option<OsString>,
+    pub cargo_build_target_dir: Option<OsString>,
     pub cargo_build_build_dir: Option<OsString>,
 }
 
@@ -864,6 +866,7 @@ pub struct OutputProvenanceSnapshot {
 fn snapshot_output_env(get: &dyn Fn(&str) -> Option<OsString>) -> OutputProvenanceSnapshot {
     OutputProvenanceSnapshot {
         cargo_target_dir: get("CARGO_TARGET_DIR"),
+        cargo_build_target_dir: get("CARGO_BUILD_TARGET_DIR"),
         cargo_build_build_dir: get("CARGO_BUILD_BUILD_DIR"),
     }
 }
@@ -1963,6 +1966,7 @@ fn discover_and_resolve_universe(
     runner: &dyn CleanupRunner,
     observer: &dyn ProgressObserver,
     selection: &CleanupSelection,
+    discovery_filters: &DiscoveryFilters,
 ) -> Result<ResolvedUniverse, AppError> {
     // Validate every root before doing anything observable: an invalid
     // invocation must not spawn a process, and the runtime capability verdict
@@ -2004,7 +2008,7 @@ fn discover_and_resolve_universe(
         let resolved = crate::domain::EffectiveScanPolicy {
             recency: Duration::from_secs(recency_seconds),
             scope: ScanScope::ExplicitRoots(vec![root.clone()]),
-            discovery_filters: crate::domain::DiscoveryFilters::Bypassed,
+            discovery_filters: discovery_filters.clone(),
         };
         let start = diagnostics.len();
         let discovered = discovery::discover_manifests(&resolved, observer)?;
@@ -2102,7 +2106,6 @@ fn discover_and_resolve_universe(
 // Out-of-boundary participants remain diagnostic-only.
 struct CleanupBoundaryAssessment {
     per_root: bool,
-    blocking_participants: Vec<UnresolvedOwnershipParticipant>,
     unbounded_participants: Vec<UnresolvedOwnershipParticipant>,
     finite_claims: Vec<FiniteClaim>,
     root_blocks: Vec<LearnedRootBlock>,
@@ -2212,7 +2215,6 @@ fn assess_cleanup_boundary(
 
     Some(CleanupBoundaryAssessment {
         per_root,
-        blocking_participants,
         unbounded_participants,
         finite_claims,
         root_blocks,
@@ -2349,6 +2351,40 @@ pub fn clean_with_roots_policy_selector_guarded(
     premise: Option<AdmissionPremise>,
     selection: &CleanupSelection,
 ) -> Result<CleanReport, AppError> {
+    clean_with_roots_policy_selector_guarded_with_filters(
+        roots,
+        recency_seconds,
+        allowed_output_roots,
+        mode,
+        runner,
+        observer,
+        policy,
+        selector,
+        premise,
+        selection,
+        &DiscoveryFilters::Bypassed,
+    )
+}
+
+/// Guarded cleanup with explicit discovery filters.
+///
+/// `ScanScope::ExplicitRoots` honors `scan.ignore` / `scan.unignore` when the
+/// caller passes `DiscoveryFilters::Active` (automatic Routine and Full
+/// scopes); explicit roots and the legacy entry point pass `Bypassed`.
+#[allow(clippy::too_many_arguments)]
+pub fn clean_with_roots_policy_selector_guarded_with_filters(
+    roots: &[PathBuf],
+    recency_seconds: u64,
+    allowed_output_roots: &[PathBuf],
+    mode: CleanMode,
+    runner: &dyn CleanupRunner,
+    observer: &dyn ProgressObserver,
+    policy: &CleanupPolicy,
+    selector: Option<CleanupSelector>,
+    premise: Option<AdmissionPremise>,
+    selection: &CleanupSelection,
+    discovery_filters: &DiscoveryFilters,
+) -> Result<CleanReport, AppError> {
     let includes = compile_policy_globs(&policy.include)?;
     let excludes = compile_policy_globs(&policy.exclude)?;
     let (host_cargo, selector_capabilities) = if selector.is_some() {
@@ -2356,8 +2392,15 @@ pub fn clean_with_roots_policy_selector_guarded(
     } else {
         (None, CargoCleanCapabilities::default())
     };
-    let universe =
-        discover_and_resolve_universe(roots, recency_seconds, mode, runner, observer, selection)?;
+    let universe = discover_and_resolve_universe(
+        roots,
+        recency_seconds,
+        mode,
+        runner,
+        observer,
+        selection,
+        discovery_filters,
+    )?;
     let ResolvedUniverse {
         roots,
         cleanup_phase,
@@ -2418,7 +2461,6 @@ pub fn clean_with_roots_policy_selector_guarded(
     );
     let Some(CleanupBoundaryAssessment {
         per_root,
-        blocking_participants,
         unbounded_participants,
         finite_claims,
         root_blocks,
@@ -2509,12 +2551,12 @@ pub fn clean_with_roots_policy_selector_guarded(
             &finite_fingerprint,
             unbounded_count,
             &provenance,
-            &blocking_participants,
             &initial_manifests,
             policy,
             &mut report,
             cleanup_phase,
             observer,
+            discovery_filters,
         )? {
             PhaseOutcome::Proceed(proof) => proof,
             PhaseOutcome::Skipped => continue,
@@ -2818,6 +2860,7 @@ fn revalidate_manifest_universe_after_proof(
     blocked_root_paths: &[PathBuf],
     counters: &mut ScanCounters,
     report: &mut CleanReport,
+    discovery_filters: &DiscoveryFilters,
 ) -> bool {
     // The walk is whole-scope, not per-candidate: a manifest appearing under
     // any root after proof must block all later units, including unrelated
@@ -2831,7 +2874,7 @@ fn revalidate_manifest_universe_after_proof(
         let rediscovery_policy = crate::domain::EffectiveScanPolicy {
             recency: Duration::ZERO,
             scope: ScanScope::ExplicitRoots(vec![root.clone()]),
-            discovery_filters: crate::domain::DiscoveryFilters::Bypassed,
+            discovery_filters: discovery_filters.clone(),
         };
         match discovery::discover_manifests(&rediscovery_policy, &crate::progress::NoopObserver) {
             Ok(fresh) => {
@@ -2894,12 +2937,12 @@ fn cleanup_proof_phase(
     finite_fingerprint: &[(PathBuf, Vec<PathBuf>)],
     unbounded_count: usize,
     provenance: &OutputProvenanceSnapshot,
-    blocking_participants: &[UnresolvedOwnershipParticipant],
     initial_manifests: &[PathBuf],
     policy: &CleanupPolicy,
     report: &mut CleanReport,
     cleanup_phase: ScanPhase,
     observer: &dyn ProgressObserver,
+    discovery_filters: &DiscoveryFilters,
 ) -> Result<PhaseOutcome<ExecutionProof>, AppError> {
     // One final proof serves all modes over the complete bounded universe.
     // Simulate runs every gate without spawning Cargo. Lazily refresh the
@@ -2916,6 +2959,7 @@ fn cleanup_proof_phase(
             selection,
             blocked_root_paths,
             recency_seconds,
+            discovery_filters,
         )
     });
     // An unprovable universe blocks all candidates (exit 1), unlike a
@@ -3016,6 +3060,7 @@ fn cleanup_proof_phase(
         blocked_root_paths,
         counters,
         report,
+        discovery_filters,
     ) {
         return Ok(PhaseOutcome::ScopeBlocked);
     }
@@ -3033,11 +3078,25 @@ fn cleanup_proof_phase(
         report.counters = counters.clone();
         return Ok(PhaseOutcome::ScopeBlocked);
     }
-    // Re-read the claim immediately before the spawn. A config
-    // or environment change that the snapshot did not already catch
-    // blocks every unit not yet spawned. An intersection holds this
-    // unit and leaves the others to the same check.
-    let (fresh_unbounded, fresh_claims) = classify_output_claims(blocking_participants);
+    // Re-read the claim immediately before the spawn from the refreshed
+    // participants: the boundary-assessed list can name a manifest that was
+    // stale then and became active mid-run. A config or environment change
+    // that the snapshot did not already catch blocks every unit not yet
+    // spawned, and any claimant-set change against the initial fingerprint
+    // does the same. An intersection holds this unit and leaves the others to
+    // the same check.
+    let fresh_participants = match hoisted.get() {
+        Ok(refreshed) => refreshed.blocking_participants.as_slice(),
+        Err(failure) => {
+            report.scope_blocked = Some(ScopeBlock::new(
+                ScopeBlockReason::OwnershipUnproven,
+                format!("{}; no cleanup commands were run", failure.detail),
+            ));
+            report.counters = counters.clone();
+            return Ok(PhaseOutcome::ScopeBlocked);
+        }
+    };
+    let (fresh_unbounded, fresh_claims) = classify_output_claims(fresh_participants);
     if claim_fingerprint(&fresh_claims).as_slice() != finite_fingerprint
         || fresh_unbounded.len() != unbounded_count
     {
@@ -3478,8 +3537,37 @@ pub fn list_cleanup_candidates(
     observer: &dyn ProgressObserver,
     selection: &CleanupSelection,
 ) -> Result<CandidateListing, AppError> {
-    let universe =
-        discover_and_resolve_universe(roots, recency_seconds, mode, runner, observer, selection)?;
+    list_cleanup_candidates_with_filters(
+        roots,
+        recency_seconds,
+        mode,
+        runner,
+        observer,
+        selection,
+        &DiscoveryFilters::Bypassed,
+    )
+}
+
+/// Resolve selected units without cleaning them, honoring explicit discovery
+/// filters for automatic scopes.
+pub fn list_cleanup_candidates_with_filters(
+    roots: &[PathBuf],
+    recency_seconds: u64,
+    mode: CleanMode,
+    runner: &dyn CleanupRunner,
+    observer: &dyn ProgressObserver,
+    selection: &CleanupSelection,
+    discovery_filters: &DiscoveryFilters,
+) -> Result<CandidateListing, AppError> {
+    let universe = discover_and_resolve_universe(
+        roots,
+        recency_seconds,
+        mode,
+        runner,
+        observer,
+        selection,
+        discovery_filters,
+    )?;
     // The listing applies the identical boundary gates as the
     // engine — candidates are the selected units, and the scope blocks only
     // on in-boundary poison. Out-of-scope poison never blocks the offer.
@@ -4275,12 +4363,20 @@ fn refresh_proof_universe(
 /// One hoisted re-resolution of the complete bounded ownership universe.
 ///
 /// Refresh the shared universe once per run rather than once per candidate; each candidate still re-resolves its own workspace through Cargo, catching changes before cleanup.
+/// The hoisted refresh result: re-resolved workspaces plus the blocking
+/// unresolved participants that refresh observed.
+struct RefreshedUniverse {
+    workspaces: Vec<ResolvedWorkspace>,
+    blocking_participants: Vec<UnresolvedOwnershipParticipant>,
+}
+
 struct ProofUniverse {
-    fresh: Option<Vec<ResolvedWorkspace>>,
+    fresh: Option<RefreshedUniverse>,
     failure: Option<ProofFailure>,
 }
 
 impl ProofUniverse {
+    #[allow(clippy::too_many_arguments)]
     fn refresh(
         universe: &[ResolvedWorkspace],
         clean_roots: &[PathBuf],
@@ -4289,6 +4385,7 @@ impl ProofUniverse {
         selection: &CleanupSelection,
         blocked_roots: &[PathBuf],
         recency_seconds: u64,
+        discovery_filters: &DiscoveryFilters,
     ) -> Self {
         match refresh_combined_universe(
             universe,
@@ -4298,9 +4395,10 @@ impl ProofUniverse {
             selection,
             blocked_roots,
             recency_seconds,
+            discovery_filters,
         ) {
-            Ok(fresh) => Self {
-                fresh: Some(fresh),
+            Ok(refreshed) => Self {
+                fresh: Some(refreshed),
                 failure: None,
             },
             Err(reason) => Self {
@@ -4314,7 +4412,7 @@ impl ProofUniverse {
     /// Proof errors use `ProofFailure::new` with an explicit code, never message-derived classification. The legacy `From<String>` fallback is external only.
     /// `scripts/check-proof-reason-codes.py` fails the build if a proof
     /// failure is ever constructed from a string.
-    fn get(&self) -> Result<&[ResolvedWorkspace], ProofFailure> {
+    fn get(&self) -> Result<&RefreshedUniverse, ProofFailure> {
         match (&self.fresh, &self.failure) {
             (Some(fresh), _) => Ok(fresh),
             (None, Some(reason)) => Err(reason.clone()),
@@ -4327,6 +4425,7 @@ impl ProofUniverse {
 }
 
 /// Rediscover and resolve every selected source root for each candidate's final proof.
+#[allow(clippy::too_many_arguments)]
 fn refresh_combined_universe(
     initial: &[ResolvedWorkspace],
     roots: &[PathBuf],
@@ -4335,7 +4434,8 @@ fn refresh_combined_universe(
     selection: &CleanupSelection,
     blocked_roots: &[PathBuf],
     recency_seconds: u64,
-) -> Result<Vec<ResolvedWorkspace>, ProofFailure> {
+    discovery_filters: &DiscoveryFilters,
+) -> Result<RefreshedUniverse, ProofFailure> {
     // The refresh walks per root, for the same reason the initial
     // discovery does — a traversal error carries no path, so the root that
     // produced it is the only attribution available. The refresh applies the
@@ -4348,7 +4448,7 @@ fn refresh_combined_universe(
         let policy = crate::domain::EffectiveScanPolicy {
             recency: Duration::ZERO,
             scope: ScanScope::ExplicitRoots(vec![root.clone()]),
-            discovery_filters: crate::domain::DiscoveryFilters::Bypassed,
+            discovery_filters: discovery_filters.clone(),
         };
         let discovered = discovery::discover_manifests(&policy, &crate::progress::NoopObserver)
             .map_err(|e| {
@@ -4411,6 +4511,7 @@ fn refresh_combined_universe(
         &mut counters.proof_cargo_locate_nanos,
         refreshed_counters.cargo_locate_nanos,
     );
+    let mut refreshed_blocking: Vec<UnresolvedOwnershipParticipant> = Vec::new();
     if !coverage.unresolved.is_empty() {
         // Reapply the boundary against fresh workspaces: out-of-boundary
         // unknowns remain ignored, passengers/scope notes reported, and only
@@ -4443,6 +4544,10 @@ fn refresh_combined_universe(
                 ),
             ));
         }
+        // Retain the fresh blocking set (finite claims included) for the
+        // pre-dispatch claim check; discarding it hid a participant that was
+        // stale at boundary assessment and became active during the run.
+        refreshed_blocking = blocking;
     }
     let fresh = coverage.workspaces;
     let ids: std::collections::HashSet<_> = fresh.iter().map(|w| w.id.clone()).collect();
@@ -4452,7 +4557,11 @@ fn refresh_combined_universe(
             "ownership could not be re-proven: a workspace changed identity or disappeared from the initial combined universe",
         ));
     }
-    refresh_proof_universe(&fresh, runner, counters)
+    let workspaces = refresh_proof_universe(&fresh, runner, counters)?;
+    Ok(RefreshedUniverse {
+        workspaces,
+        blocking_participants: refreshed_blocking,
+    })
 }
 
 fn refresh_proof_universe_with_limit(
@@ -4576,6 +4685,7 @@ pub fn final_cleanup_proof(
         &CleanupSelection::All,
         &[],
         recency_seconds,
+        &DiscoveryFilters::Bypassed,
     );
     final_cleanup_proof_roots(
         unit,
@@ -4607,11 +4717,10 @@ fn refresh_candidate_proof_universe(
     // re-proven once per run (see `ProofUniverse`) rather than once per
     // candidate. Comparisons are canonicalized so `/tmp` vs `/private/tmp`
     // (macOS symlink) does not falsely report a change.
-    let hoisted_universe = hoisted.get()?;
+    let mut fresh_universe = hoisted.get()?.workspaces.clone();
     // 2b. Re-resolve *this* candidate now, immediately before its own gates:
     // the hoisted snapshot is a moment old, and this is the workspace whose
     // output is about to be cleaned.
-    let mut fresh_universe = hoisted_universe.to_vec();
     if refresh_candidate {
         // Look the candidate up by identity in the *refreshed* universe: the
         // refresh preserves order only because the proof requires it elsewhere.
@@ -5726,7 +5835,8 @@ mod tests {
     use std::sync::Mutex;
     use tempfile::TempDir;
 
-    /// Test-only cleanup runner that strips ambient Cargo output redirects.
+    /// Test-only cleanup runner that strips ambient Cargo output redirects
+    /// (`CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET_DIR`, `CARGO_BUILD_BUILD_DIR`).
     struct IsolatedSystemCleanupRunner;
 
     impl CargoRunner for IsolatedSystemCleanupRunner {
@@ -5747,6 +5857,7 @@ mod tests {
         ) -> io::Result<ProcessOutput> {
             let mut command = workspace::cargo_command(cwd);
             command.env_remove("CARGO_TARGET_DIR");
+            command.env_remove("CARGO_BUILD_TARGET_DIR");
             command.env_remove("CARGO_BUILD_BUILD_DIR");
             command.args(args);
             for (key, value) in env {
@@ -6466,6 +6577,93 @@ mod tests {
             workspaces[1].clone(),
             workspaces[2].clone(),
         )
+    }
+
+    /// D13: the automatic cleanup scope applies discovery filters to both
+    /// the listing and the engine, while the unfiltered entry points keep
+    /// seeing the whole universe.
+    #[test]
+    fn cleanup_listing_and_engine_prune_an_ignored_subtree() {
+        let d = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(d.path()).unwrap();
+        let kept = ws_root(&base, "kept");
+        let ignored = ws_root(&base.join("archive"), "skipped");
+        cargo_output(&kept.join("target"), 4096);
+        cargo_output(&ignored.join("target"), 2048);
+        backdate(&base, SystemTime::now() - Duration::from_secs(3600));
+        let mut runner = StagedCargo::new();
+        runner.add(&kept, kept.join("target"), None);
+        runner.add(&ignored, ignored.join("target"), None);
+        let filters = DiscoveryFilters::Active {
+            ignore: vec![base.join("archive").to_string_lossy().into_owned()],
+            unignore: Vec::new(),
+        };
+        let noop = NoopObserver;
+        let listing = list_cleanup_candidates_with_filters(
+            std::slice::from_ref(&base),
+            0,
+            CleanMode::Simulate,
+            &runner,
+            &noop,
+            &CleanupSelection::All,
+            &filters,
+        )
+        .unwrap();
+        assert!(
+            listing.scope_blocked.is_none(),
+            "{:?}",
+            listing.scope_blocked
+        );
+        let listed: Vec<&PathBuf> = listing.candidates.iter().map(|c| &c.root).collect();
+        assert_eq!(
+            listed,
+            vec![&kept],
+            "listing prunes the ignored subtree: {listed:?}"
+        );
+
+        let report = clean_with_roots_policy_selector_guarded_with_filters(
+            std::slice::from_ref(&base),
+            0,
+            &[],
+            CleanMode::Execute,
+            &runner,
+            &noop,
+            &CleanupPolicy::default(),
+            None,
+            None,
+            &CleanupSelection::All,
+            &filters,
+        )
+        .unwrap();
+        let considered: Vec<&PathBuf> = report
+            .results
+            .iter()
+            .filter(|r| r.reason_code != CleanupReasonCode::SkippedOutsideSelection)
+            .map(|r| &r.display_path)
+            .collect();
+        assert_eq!(
+            considered,
+            vec![&kept],
+            "engine prunes the ignored subtree: {considered:?}"
+        );
+        assert_eq!(runner.clean_calls().len(), 1, "only the kept unit cleans");
+        assert!(runner.clean_calls()[0].0.starts_with(&kept));
+
+        let unfiltered = list_cleanup_candidates(
+            std::slice::from_ref(&base),
+            0,
+            CleanMode::Simulate,
+            &runner,
+            &noop,
+            &CleanupSelection::All,
+        )
+        .unwrap();
+        assert_eq!(
+            unfiltered.candidates.len(),
+            2,
+            "the bypassed listing still sees both units: {:?}",
+            unfiltered.candidates
+        );
     }
 
     #[test]
@@ -7434,6 +7632,15 @@ mod tests {
         assert!(
             naive_env_matches(&snapshot, &moved_build),
             "target-only naive misses build-dir moves: the control fails against it"
+        );
+        let moved_build_target = |key: &str| match key {
+            "CARGO_TARGET_DIR" => Some(OsString::from("/cache/target")),
+            "CARGO_BUILD_TARGET_DIR" => Some(OsString::from("/cache/other-target")),
+            _ => None,
+        };
+        assert!(
+            !output_env_matches(&snapshot, &moved_build_target),
+            "a CARGO_BUILD_TARGET_DIR move is an output-placement change"
         );
         let emptied_target = |key: &str| match key {
             "CARGO_TARGET_DIR" => Some(OsString::from("")),
@@ -8531,21 +8738,27 @@ mod tests {
     #[test]
     fn environment_change_blocks_remaining_units() {
         let exe = std::env::current_exe().unwrap();
-        let out = std::process::Command::new(exe)
-            .args([
-                "cleanup::tests::environment_change_probe",
-                "--exact",
-                "--nocapture",
-            ])
-            .env("CLEANME_ENV_PROBE_ARMED", "1")
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        assert!(out.status.success(), "probe child failed: {stdout}");
-        assert!(
-            stdout.contains("1 passed"),
-            "probe must execute exactly once (filter premise): {stdout}"
-        );
+        for variable in ["CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR"] {
+            let out = std::process::Command::new(&exe)
+                .args([
+                    "cleanup::tests::environment_change_probe",
+                    "--exact",
+                    "--nocapture",
+                ])
+                .env("CLEANME_ENV_PROBE_ARMED", "1")
+                .env("CLEANME_ENV_PROBE_VAR", variable)
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                out.status.success(),
+                "{variable} probe child failed: {stdout}"
+            );
+            assert!(
+                stdout.contains("1 passed"),
+                "{variable} probe must execute exactly once (filter premise): {stdout}"
+            );
+        }
     }
 
     /// Probe for the test above. Passes vacuously without the arming marker
@@ -8559,6 +8772,7 @@ mod tests {
         struct EnvPoisonRunner<'a> {
             inner: &'a dyn CleanupRunner,
             calls: AtomicUsize,
+            poison_variable: &'static str,
             poison: Option<OsString>,
         }
         impl CleanupRunner for EnvPoisonRunner<'_> {
@@ -8575,7 +8789,7 @@ mod tests {
                     // test, so no other thread can observe the mutation.
                     // A direct `cargo test` run returns before this point.
                     unsafe {
-                        std::env::set_var("CARGO_TARGET_DIR", value);
+                        std::env::set_var(self.poison_variable, value);
                     }
                 }
                 self.inner.run(cwd, args)
@@ -8592,12 +8806,16 @@ mod tests {
         if std::env::var("CLEANME_ENV_PROBE_ARMED").is_err() {
             return;
         }
+        let poison_variable = match std::env::var("CLEANME_ENV_PROBE_VAR").as_deref() {
+            Ok("CARGO_BUILD_TARGET_DIR") => "CARGO_BUILD_TARGET_DIR",
+            _ => "CARGO_TARGET_DIR",
+        };
         let d = tempfile::tempdir().unwrap();
         let (root_a, root_b, _orphan) = island_pair(&d);
         let mut staged = StagedCargo::new();
         staged.add(&root_a, root_a.join("target"), None);
         staged.add(&root_b, root_b.join("target"), None);
-        let poison = match std::env::var_os("CARGO_TARGET_DIR") {
+        let poison = match std::env::var_os(poison_variable) {
             Some(current) => {
                 let mut poisoned = current;
                 poisoned.push("-m017-poisoned");
@@ -8608,6 +8826,7 @@ mod tests {
         let runner = EnvPoisonRunner {
             inner: &staged,
             calls: AtomicUsize::new(0),
+            poison_variable,
             poison: Some(poison),
         };
         let report = clean_with_roots_policy_selector_guarded(
@@ -14673,6 +14892,39 @@ mod tests {
             Some(ScopeBlockReason::OwnershipUnproven)
         );
 
+        // A manifest that was stale at boundary assessment can become active
+        // during the proof-universe refresh. The refreshed blocking set must
+        // include its finite claim and block every unit before dispatch.
+        let d = tempfile::tempdir().unwrap();
+        let base = d.path().canonicalize().unwrap();
+        let (broken, healthy) = project_pair(&base, "broken-late-activity", "healthy");
+        let mut runner = StagedCargo::new();
+        runner.add(&broken, broken.join("target"), None);
+        runner.fail_metadata_from(0, 1);
+        runner.add(&healthy, healthy.join("target"), None);
+        let report = execute_roots_recency(
+            &[base],
+            &CleanupSelection::All,
+            &TouchOnSecondMetadataRunner {
+                inner: &runner,
+                manifest: fs::canonicalize(broken.join("Cargo.toml")).unwrap(),
+                root: broken.clone(),
+                metadata_calls: std::sync::atomic::AtomicUsize::new(0),
+            },
+            300,
+        );
+        assert_eq!(
+            report.scope_blocked.as_ref().map(|block| block.reason),
+            Some(ScopeBlockReason::OwnershipUnproven),
+            "a claim that became active during refresh must block dispatch: {:?}",
+            report.scope_blocked
+        );
+        assert!(
+            runner.clean_calls().is_empty(),
+            "no clean may run after the claimant set changed: {:?}",
+            runner.clean_calls()
+        );
+
         // A broken legacy config symlink is absent to Cargo; it reads
         // config.toml in the same directory. The claim must follow it.
         #[cfg(unix)]
@@ -14922,6 +15174,52 @@ mod tests {
             "{:?}",
             report.results
         );
+    }
+
+    /// Touches a workspace's sources on its second `metadata` call for that
+    /// manifest: the proof-universe refresh, after boundary assessment already
+    /// judged the unresolved manifest stale.
+    struct TouchOnSecondMetadataRunner<'a> {
+        inner: &'a StagedCargo,
+        manifest: PathBuf,
+        root: PathBuf,
+        metadata_calls: std::sync::atomic::AtomicUsize,
+    }
+
+    impl CargoRunner for TouchOnSecondMetadataRunner<'_> {
+        fn run(&self, cwd: &Path, args: &[OsString]) -> io::Result<ProcessOutput> {
+            let is_target = args.first().is_some_and(|arg| arg == "metadata")
+                && args
+                    .last()
+                    .map(Path::new)
+                    .and_then(|path| fs::canonicalize(path).ok())
+                    .is_some_and(|path| path == self.manifest);
+            let output = CargoRunner::run(self.inner, cwd, args)?;
+            if is_target
+                && self
+                    .metadata_calls
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                    + 1
+                    == 2
+            {
+                retouch_sources(&self.root);
+            }
+            Ok(output)
+        }
+    }
+
+    impl CleanupRunner for TouchOnSecondMetadataRunner<'_> {
+        fn run(&self, cwd: &Path, args: &[OsString]) -> io::Result<ProcessOutput> {
+            CargoRunner::run(self, cwd, args)
+        }
+        fn run_with_env(
+            &self,
+            cwd: &Path,
+            args: &[OsString],
+            env: &[(OsString, OsString)],
+        ) -> io::Result<ProcessOutput> {
+            self.inner.run_with_env(cwd, args, env)
+        }
     }
 
     /// Writes a redirect on the third metadata call, which is the refresh

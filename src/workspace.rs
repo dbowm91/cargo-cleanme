@@ -112,9 +112,10 @@ pub(crate) fn run_cargo_probe(
 
 /// Test-only probe that removes ambient output redirects before spawning.
 ///
-/// Production probes inherit `CARGO_TARGET_DIR` and `CARGO_BUILD_BUILD_DIR`
-/// so the claim and Cargo agree; unit fixtures remove both so a CI sandbox's
-/// global override cannot redirect a fixture out of its temporary tree.
+/// Production probes inherit `CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET_DIR`,
+/// and `CARGO_BUILD_BUILD_DIR` so the claim and Cargo agree; unit fixtures
+/// remove all three so a CI sandbox's global override cannot redirect a fixture
+/// out of its temporary tree.
 #[cfg(test)]
 pub(crate) fn run_cargo_probe_isolated(
     cwd: &Path,
@@ -122,6 +123,7 @@ pub(crate) fn run_cargo_probe_isolated(
 ) -> io::Result<ProcessOutput> {
     let mut command = cargo_command(cwd);
     command.env_remove("CARGO_TARGET_DIR");
+    command.env_remove("CARGO_BUILD_TARGET_DIR");
     command.env_remove("CARGO_BUILD_BUILD_DIR");
     command.args(args);
     if args

@@ -8,10 +8,16 @@ recorded size and SHA-256. The script adds product runtime evidence that a
 fixed-argv smoke cannot express:
 
   * candidate identity: `--version` is exactly `cargo-cleanme X.Y.Z`;
-  * command surface: `--help` advertises `scan`, `clean`, and `config`;
-  * Cargo external-subcommand argv normalization: the exact same candidate
-    answers `cargo cleanme --version` identically, which is what proves the
-    `cargo cleanme ...` spelling works on these exact published bytes;
+  * command surface: the top-level `--help` advertises the canonical commands
+    `scan`, `config`, and `update`, and the hidden `clean` alias answers its
+    own `--help` with its usage line;
+  * Cargo external-subcommand argv normalization: with Cargo's launch
+    environment (`CARGO` set), the exact same candidate answers
+    `cargo cleanme --version` identically and `cleanme --config <file> config
+    path` exactly as the direct `--config <file> config path` invocation does,
+    which proves the `cargo cleanme ...` spelling works on these exact
+    published bytes, because `--version` alone cannot distinguish a stripped
+    token from one clap tolerated before positional validation;
   * bounded read-only scan: a fixed on-disk Cargo fixture is scanned in JSON
     mode with progress disabled, stdout is exactly one JSON document that
     parses, and the fixture tree is byte-identical before and after.
@@ -130,8 +136,78 @@ def check_version(candidate: Path, cwd: Path, env: dict[str, str], argv: list[st
 def check_help(candidate: Path, cwd: Path, env: dict[str, str]) -> None:
     result = run(candidate, ["--help"], cwd, env)
     require(result.returncode == 0, f"--help exited with {result.returncode}")
-    for subcommand in ("scan", "clean", "config"):
-        require(subcommand in result.stdout, f"--help does not advertise {subcommand!r}")
+    # Match command-list entries, not substrings: `"clean" in stdout` is
+    # satisfied by the product name `cargo-cleanme` even when the hidden alias
+    # is absent from the command list.
+    for subcommand in ("scan", "config", "update"):
+        require(
+            re.search(rf"^  {re.escape(subcommand)}\s", result.stdout, re.MULTILINE)
+            is not None,
+            f"--help does not list the {subcommand!r} command",
+        )
+    clean_help = run(candidate, ["clean", "--help"], cwd, env)
+    require(
+        clean_help.returncode == 0,
+        f"clean --help exited with {clean_help.returncode}: {clean_help.stderr.strip()}",
+    )
+    require(
+        "Usage: cargo-cleanme clean" in clean_help.stdout,
+        "clean --help does not show its own usage line",
+    )
+
+
+def cargo_external_env(env: dict[str, str]) -> dict[str, str]:
+    """The candidate's environment when Cargo runs it as an external subcommand.
+
+    Cargo exports `CARGO` to the external subcommand it runs. Package-context
+    variables belong to a crate-launched child (`cargo run`) and not to an
+    external subcommand; removing them models that launch context even when the
+    validator itself runs under Cargo with those variables exported.
+    """
+    external = dict(env)
+    external["CARGO"] = "cargo"
+    for variable in ("CARGO_MANIFEST_DIR", "CARGO_MANIFEST_PATH", "CARGO_PKG_NAME"):
+        external.pop(variable, None)
+    return external
+
+
+def check_config_path_normalization(
+    candidate: Path, cwd: Path, env: dict[str, str], external_env: dict[str, str]
+) -> None:
+    """Prove the injected token is actually stripped, not merely tolerated.
+
+    `--version` is handled by clap before positional validation, so it answers
+    the same whether or not the leading `cleanme` token was removed. `config
+    path` keeps the token observable: unnormalized, `cleanme` becomes a ROOT
+    that the config command rejects; normalized, it prints the configured path
+    exactly as the direct invocation does.
+    """
+    app_config = cwd / "app-config.toml"
+    direct = run(candidate, ["--config", str(app_config), "config", "path"], cwd, env)
+    require(
+        direct.returncode == 0,
+        f"direct config path exited with {direct.returncode}: {direct.stderr.strip()}",
+    )
+    normalized = run(
+        candidate,
+        ["cleanme", "--config", str(app_config), "config", "path"],
+        cwd,
+        external_env,
+    )
+    require(
+        normalized.returncode == 0,
+        f"cargo cleanme config path exited with {normalized.returncode}: "
+        f"{normalized.stderr.strip()}",
+    )
+    require(
+        normalized.stdout == direct.stdout,
+        "argv normalization changed the config path answer "
+        f"({normalized.stdout.strip()!r} vs {direct.stdout.strip()!r})",
+    )
+    require(
+        direct.stdout.strip() == str(app_config),
+        f"config path reported {direct.stdout.strip()!r}, expected {str(app_config)!r}",
+    )
 
 
 def check_cargo_premise(fixture: Path, cwd: Path, env: dict[str, str]) -> None:
@@ -274,15 +350,17 @@ def main() -> int:
     work = Path(tempfile.mkdtemp(prefix="cargo-cleanme-release-smoke-"))
     try:
         env = smoke_env()
+        external_env = cargo_external_env(env)
         fixture = build_fixture(work)
 
         direct = check_version(candidate, work, env, ["--version"])
-        external = check_version(candidate, work, env, ["cleanme", "--version"])
+        external = check_version(candidate, work, external_env, ["cleanme", "--version"])
         require(
             direct == external,
             f"argv normalization changed the reported version ({direct} vs {external})",
         )
         check_help(candidate, work, env)
+        check_config_path_normalization(candidate, work, env, external_env)
         check_cargo_premise(fixture, work, env)
         check_bounded_scan(candidate, work, env, fixture)
         print(f"release smoke passed for {PRODUCT} {direct}")

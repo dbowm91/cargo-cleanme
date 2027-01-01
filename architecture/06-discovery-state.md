@@ -2,8 +2,8 @@
 
 > Component deep dive · part of the [architecture overview](overview.md)
 
-Subject: `src/discovery_state.rs` (1563 lines, of which 814 are inline tests —
-21 tests).
+Subject: `src/discovery_state.rs` (1597 lines, of which 841 are inline tests —
+22 tests).
 
 ## 1. Responsibility
 
@@ -32,7 +32,7 @@ What it does **not** own, and this boundary is the point of the module:
 
 An earlier revision of this document claimed the module was a leaf: no
 `crate::` import, no `super::` reference outside its own test module (which
-uses `use super::*;` at `:592`). **That claim is now false.** Since C030 the
+uses `use super::*;` at `:598`). **That claim is now false.** Since C030 the
 module calls into a sibling:
 
 ```rust
@@ -53,7 +53,7 @@ policy.rs:272, policy.rs:319, policy.rs:412, policy.rs:703
 ```
 
 All three edges are production (the test modules of `discovery.rs` and
-`policy.rs` start at `discovery.rs:1216` and `policy.rs:876`, far below those
+`policy.rs` start at `discovery.rs:1218` and `policy.rs:876`, far below those
 lines). So the production import graph contains
 `discovery_state → discovery → policy → discovery_state`, a three-module cycle
 that did not exist when this document was written. The
@@ -72,14 +72,14 @@ The module's import block is still three external crates plus `std` (`:1-9`):
 |---|---|---|
 | `directories::ProjectDirs` | `:1` | `state_path()` |
 | `serde::{Deserialize, Serialize}` | `:2` | state record derives |
-| `serde_json` (path-qualified) | `:616-619`, `:635`, `:658` | version pre-check, decode, encode |
-| `windows_sys::…::MoveFileExW` | `:731-733` | `#[cfg(windows)]` atomic replace |
+| `serde_json` (path-qualified) | `:622-625`, `:641`, `:664` | version pre-check, decode, encode |
+| `windows_sys::…::MoveFileExW` | `:737-739` | `#[cfg(windows)]` atomic replace |
 | `std::{collections, fs, io::Write, path, time}` | `:3-9` | — |
 
 The module is not pure either — `crate::traverse::canonical_or_raw` (`:120`,
-`:158-159`, `:252`, `:279`, `:296`, `:416`, `:420`), `fs::read` (`:603`),
-`fs::create_dir_all` (`discovery_state.rs:656`), `fs::OpenOptions` (`discovery_state.rs:712-715`)
-and the rename family (`:725-726`, `:729-748`) all perform real I/O. It is a
+`:158-159`, `:252`, `:279`, `:296`, `:416`, `:420`), `fs::read` (`:609`),
+`fs::create_dir_all` (`discovery_state.rs:662`), `fs::OpenOptions` (`discovery_state.rs:718-721`)
+and the rename family (`:731-732`, `:735-754`) all perform real I/O. It is a
 near-leaf in the *dependency* graph, not a pure function module.
 
 ## 2. The on-disk schema
@@ -101,10 +101,10 @@ pub struct DiscoveryState {
 
 | Field | Type | Meaning | When written |
 |---|---|---|---|
-| `schema_version` | `u32` | Format generation. `0` is treated as invalid on read (`:632-634`). | Every `reconcile_full` publish (`:227`); normalized in memory on every successful load (`:227-390`); passthrough on a Routine touch. |
+| `schema_version` | `u32` | Format generation. `0` is treated as invalid on read (`:638-640`). | Every `reconcile_full` publish (`:227`); normalized in memory on every successful load (`:227-390`); passthrough on a Routine touch. |
 | `last_full_at` | `Option<u64>` | The generation stamp: wall-clock seconds of the newest **complete** Full reconciliation that published. `None` = never reconciled. | `reconcile_full` only (`:227`). Never written by the Routine/Explicit touch branch. |
 | `projects` | `Vec<ProjectRecord>` | Exact project inventory from the last complete Full scan. Fully replaced, never merged. | `reconcile_full` only (`:227-390`). |
-| `learned_roots` | `Vec<LearnedRoot>` | Containers the Routine scan should search, each with a positive-observation stamp. | `reconcile_full` (`:233-343`), and `last_project_seen_at` only via `reconcile_scoped` (`:473-480`) called for a bounded `scan ROOT` (`main.rs:2026-2033`). |
+| `learned_roots` | `Vec<LearnedRoot>` | Containers the Routine scan should search, each with a positive-observation stamp. | `reconcile_full` (`:233-343`), and `last_project_seen_at` only via `reconcile_scoped` (`:479-486`) called for a bounded `scan ROOT` (`main.rs:2112-2119`). |
 
 `#[serde(default)]` sits on the **struct** (`:64`), so all four fields may be
 absent from the JSON and decode to `Default`. That is what lets a v1 file with
@@ -159,7 +159,7 @@ stores), Trash, temporary locations (platform temp root plus the `/tmp`,
 `/private/tmp`, `/var/tmp` aliases), system software locations (`/usr/local`,
 `/opt`), the `~/Downloads` drop zone, `node_modules`, and transient Codex
 worktrees are not promoted into Routine scope. Entries are compared by both
-canonical and raw spelling (`:191-1205`), so a missing candidate spelled through
+canonical and raw spelling (`:191-1211`), so a missing candidate spelled through
 a symlink (e.g. `/tmp` → `/private/tmp` on macOS) is still recognised. Two
 details of the implementation are load-bearing and easy to misread:
 
@@ -186,22 +186,22 @@ Three distinct outcomes, and only one of them is "migrate":
 
 | On-disk `schema_version` | Outcome | Behaviour |
 |---|---|---|
-| `> 2` | `StateLoad::UnsupportedNewer` (`:616-620`) | **Rejected.** Never overwritten, never used as a prior (`full_reconciliation_prior` returns `None`, `:53-59`). Matches ADR §7 (`:53-59`). |
-| `1` | `StateLoad::Loaded`, silently upgraded | **Migrated in memory only.** `discovery_state.rs:643` sets `state.schema_version = CURRENT_SCHEMA` in the loaded value; the file on disk is unchanged until some `publish` rewrites it. |
-| `0`, or `schema_version` absent | `StateLoad::RecoverableInvalid("invalid schema 0")` (`:632-634`) | **Recoverable.** An absent key decodes to `0` through the struct-level `#[serde(default)]`, so it lands on the *same* branch as a literal `0` — not on the serde-message branch below. |
-| non-numeric, or undecodable | `StateLoad::RecoverableInvalid(serde message)` (`:628-630`) | **Recoverable.** |
-| structurally invalid at the current version | `StateLoad::RecoverableInvalid(serde message)` (`:628-630`) | **Recoverable.** |
+| `> 2` | `StateLoad::UnsupportedNewer` (`:622-626`) | **Rejected.** Never overwritten, never used as a prior (`full_reconciliation_prior` returns `None`, `:53-59`). Matches ADR §7 (`:53-59`). |
+| `1` | `StateLoad::Loaded`, silently upgraded | **Migrated in memory only.** `discovery_state.rs:649` sets `state.schema_version = CURRENT_SCHEMA` in the loaded value; the file on disk is unchanged until some `publish` rewrites it. |
+| `0`, or `schema_version` absent | `StateLoad::RecoverableInvalid("invalid schema 0")` (`:638-640`) | **Recoverable.** An absent key decodes to `0` through the struct-level `#[serde(default)]`, so it lands on the *same* branch as a literal `0` — not on the serde-message branch below. |
+| non-numeric, or undecodable | `StateLoad::RecoverableInvalid(serde message)` (`:634-636`) | **Recoverable.** |
+| structurally invalid at the current version | `StateLoad::RecoverableInvalid(serde message)` (`:634-636`) | **Recoverable.** |
 
 The 1 → 2 bump is **semantic, not structural**. There is no field in `ProjectRecord`
 that a v1 file could carry and a v2 file could not. What changed is meaning: a v1
 record deserialized without `resolution` defaults to `Resolved` (`:84-88`), and
-`load_at` treats that default as authoritative — the comment at `:635` says so
+`load_at` treats that default as authoritative — the comment at `:641` says so
 ("v1 records deserialize with defaults as authoritative resolved projects"). The
 discriminating marker on disk is therefore the *presence* of
 `"resolution": "manifest_observed_unresolved"`, not any layout difference.
 
 A negative or float `schema_version` is a genuinely under-specified path: the
-pre-check's `as_u64` returns `None` (`:609-614`), so the file falls through to the
+pre-check's `as_u64` returns `None` (`:615-620`), so the file falls through to the
 typed decode, which fails, and the resulting message is serde's, **not**
 `"invalid schema 0"`. Only a literal `0` — or an absent key — gets the clear
 message.
@@ -221,8 +221,8 @@ message.
 `StateProblem` (`:15-17`) is the payload pair `Invalid` / `Unavailable`, and
 each carries a `path` and a `detail` string (`:15-17`) — the `detail` is what
 the diagnostic prints. The pairing with `StateLoad` variants is exact by
-construction: `RecoverableInvalid` only ever carries `Invalid` (`:622-627`),
-`Unavailable` only ever carries `Unavailable` (`:599-604`).
+construction: `RecoverableInvalid` only ever carries `Invalid` (`:628-633`),
+`Unavailable` only ever carries `Unavailable` (`:605-610`).
 
 ### The load-bearing distinction
 
@@ -243,42 +243,42 @@ Both `Missing` and `Unavailable` fail to produce a usable prior, but only
 
 The boolean is `replacing_invalid`. A successful Full scan publishes a
 replacement and pushes "replaced unusable discovery state after successful Full
-reconciliation" (`main.rs:1948-1951`); a successful bounded `scan ROOT` pushes
-the bounded-scan wording (`main.rs:2036-2040`). Both notices are emitted only
+reconciliation" (`main.rs:2034-2037`); a successful bounded `scan ROOT` pushes
+the bounded-scan wording (`main.rs:2122-2126`). Both notices are emitted only
 after `publish` succeeds, so a failed write never claims a replacement. The
 `--full` cleanup path does not publish; when its prior is unusable it names the
 diagnostic and says "Full cleanup has no learned roots to use"
-(`main.rs:1104-1132`), without claiming a replacement.
+(`main.rs:1190-1218`), without claiming a replacement.
 
 `Unavailable` and `UnsupportedNewer` returning `None` is the fail-closed half of
 the design: an unreadable file and a future-schema file are both treated as
 **unknown**, and unknown is never a licence to write. In the Full-scan branch,
-`main.rs:1996-2000` turns that `None` into a stderr warning and a skipped
+`main.rs:2082-2086` turns that `None` into a stderr warning and a skipped
 reconciliation.
 
-### `load_default` (`:589-594`)
+### `load_default` (`:595-600`)
 
 `state_path()?` → if `None`, return `StateLoad::Missing`. Note this collapses
 "the OS gave us no home directory" into `Missing`, i.e. fail-soft first-run
 behaviour, not `Unavailable`. Everything else delegates to `load_at`.
 
-### `load_at` (`:595-638`) — parse order
+### `load_at` (`:601-644`) — parse order
 
 1. `fs::read`. `NotFound` → `Missing` (`:21`). Any other error → `Unavailable`
-   with the OS message (`:532-537`).
-2. **Version pre-check before typed decode** (`:542-554`). The bytes are parsed
+   with the OS message (`:538-543`).
+2. **Version pre-check before typed decode** (`:548-560`). The bytes are parsed
    as `serde_json::Value`; only if the top level is an `Object` with a numeric
    `schema_version > 2` does it return `UnsupportedNewer`. The comment at
-   `:539-541` states the intent: a newer writer "may have added fields or
+   `:545-547` states the intent: a newer writer "may have added fields or
    changed record structure that this binary must leave untouched." Checking
    before decoding is what makes that promise meaningful — a v3 file whose
    `LearnedRoot` shape this binary cannot parse is still recognised and
    preserved rather than mangled into `RecoverableInvalid` and then replaced.
 3. Typed decode into `DiscoveryState`; failure → `RecoverableInvalid` with
-   serde's message (`:561-563`).
-4. `schema_version == 0` → `RecoverableInvalid("invalid schema 0")` (`:565-566`).
+   serde's message (`:567-569`).
+4. `schema_version == 0` → `RecoverableInvalid("invalid schema 0")` (`:571-572`).
 5. Normalize `schema_version` to `CURRENT_SCHEMA` in memory; return `Loaded`
-   (`:721-723`).
+   (`:727-729`).
 
 ### serde strictness — what is actually there
 
@@ -287,8 +287,8 @@ by grep over the whole module). Unknown fields are tolerated and silently
 dropped.
 
 That is a deliberate and *sufficient* design here, but only because step 2
-carries the forward-compatibility load. The v1→v2 test at `:790` and the
-structural test at `:831` both rely on tolerance: `{"schema_version":2,
+carries the forward-compatibility load. The v1→v2 test at `:796` and the
+structural test at `:837` both rely on tolerance: `{"schema_version":2,
 "projects":[{"not_workspace":"/work"}]}` is invalid not because `not_workspace`
 is unknown, but because the **required** `workspace` field is missing
 (`:74` has no `#[serde(default)]`).
@@ -298,7 +298,7 @@ changed `LearnedRoot`'s shape would be silently accepted by this binary. The
 version number is the only forward-compat mechanism; strictness is not a
 backstop.
 
-### `state_path` (`:578-585`) and what `None` means
+### `state_path` (`:584-591`) and what `None` means
 
 ```rust
 let dirs = ProjectDirs::from("", "", "cargo-cleanme")?;          // :390
@@ -329,7 +329,7 @@ Concretely, with an empty qualifier and organization, the file is
 ADR §7 (`:90-98`), which names `ProjectDirs::state_dir()` with
 `data_local_dir()` as the fallback.
 
-### `now_seconds` (`:572-577`)
+### `now_seconds` (`:578-583`)
 
 `SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()`.
 A pre-epoch clock yields `0` rather than panicking. The caller supplies this
@@ -342,7 +342,7 @@ Returns `Option<String>`: `None` for `Missing` and `Loaded` (both are normal
 outcomes that need no explanation), and a distinct sentence per failure —
 "ignoring unusable discovery state …" / "… uses unsupported schema N; update
 cargo-cleanme" / "cannot read discovery state …". It is consumed by
-`main.rs:1661-1667` and by `policy.rs:664` and `policy.rs:664`.
+`main.rs:1747-1753` and by `policy.rs:664` and `policy.rs:664`.
 
 ## 4. Reconciliation
 
@@ -472,14 +472,19 @@ Five facts, in the order the code applies them:
   "candidate learned search container, normally the workspace root's direct
   parent" (`:63-65`). The `.unwrap_or(project)` is the refusal case: when
   promoting to the parent would be too broad, the project root itself is
-  retained instead of the parent (ADR §2, `:48`, and §4, `:65`).
+  retained instead of the parent (ADR §2, `:48`, and §4, `:65`). For the
+  bounded `reconcile_scoped` path, C065 D3 adds a second constraint: promotion
+  happens only when the parent stays under the scan scope and is not a broad
+  root, so a scan of a project directory learns the canonical project itself
+  (`:468-478`); the regression test is
+  `scoped_reconcile_of_a_project_directory_learns_the_project_itself` (`:1534`).
 - **M-7's post-fallback recheck** (`:258-260`). The `unwrap_or(project)` fallback
   can yield `/` itself (parent `None`); `is_broad_root("/")` is true but was
   never re-tested on the fallback path. Broad roots are withheld from learning.
 - **C030's second check** (`:261-263`). The promoted *container* is checked
   separately from the *project*. **This check cannot independently fire today**,
   and that is worth knowing rather than assuming. The forbidden-location test
-  (`:191-1205`) is `starts_with`-based in both the canonical and the raw
+  (`:191-1211`) is `starts_with`-based in both the canonical and the raw
   spelling, and the `node_modules` component test (`:198-202`) also propagates
   downward; since `candidate` is either `project` itself or `project`'s parent,
   and `canonical(project)` always lies under `canonical(candidate)`, a
@@ -574,40 +579,40 @@ holds both facts.
 `Option<(DiscoveryState, bool)>` splits the two things a caller needs: the state
 (reconciliation input, or a fresh default for `Missing`/`RecoverableInvalid`),
 and a boolean reporting whether that state *replaces* something unusable — a
-purely operator-communication concern, used at `main.rs:1348-1367` and nowhere
+purely operator-communication concern, used at `main.rs:1434-1453` and nowhere
 else. Because the gate lives outside, a caller that forgets to consult it cannot
 silently clobber a newer binary's file. The one in-tree reconciliation caller
-does consult it (`main.rs:1571-1574`); `policy.rs` never reconciles.
+does consult it (`main.rs:1657-1660`); `policy.rs` never reconciles.
 
 ### How `main.rs` supplies the two gate inputs
 
-`uncertainty` — `main.rs:1847-1859`: `discovered.diagnostics` filtered to
+`uncertainty` — `main.rs:1933-1945`: `discovered.diagnostics` filtered to
 `DiagnosticCategory::PermissionDenied | Metadata | Vanished`, then
 `filter_map(|d| d.path.clone())`. `InvalidEntry`, `PlatformRoot`, and
 `CandidateUncertain` diagnostics are **excluded** and play no part in
 reconciliation. A diagnostic with `path: None` is silently dropped, which is
 fail-open for that entry — see §5, where this turns out to be load-bearing.
 
-`complete` — `main.rs:1576-1580`:
+`complete` — `main.rs:1662-1666`:
 `discovered.coverage_complete && !discovered.diagnostics.iter().any(|d| d.category == PlatformRoot && d.severity == Error)`.
 Only an `Error`-severity `PlatformRoot` diagnostic, or an incomplete traversal,
 makes a Full scan incomplete. Everything else — including every
-`Warning`-severity diagnostic — leaves the scan publishable. `main.rs:2086`
+`Warning`-severity diagnostic — leaves the scan publishable. `main.rs:2172`
 recomputes the identical predicate into `full_incomplete` for the exit code;
 the duplication is redundant but harmless.
 
-**The mode is a third input.** `main.rs:1915` copies `full_traversal_complete`,
-and `main.rs:1921-1925` turns it into a mode: `Complete` when
+**The mode is a third input.** `main.rs:2001` copies `full_traversal_complete`,
+and `main.rs:2007-2011` turns it into a mode: `Complete` when
 the traversal finished, and otherwise **the mode the caller passed in**.
-`run_scan` takes that mode as a parameter (`main.rs:1772-1778`), and the two callers
+`run_scan` takes that mode as a parameter (`main.rs:1858-1864`), and the two callers
 supply opposite answers:
 
 | Caller | Mode | Why |
 |---|---|---|
 | the read-only `scan --all` (`main.rs:107`) | `IncompleteDiscard` | an incomplete reconciliation must not rewrite the learned state |
-| the Full *cleanup* (`main.rs:1037`) | `IncompleteRetain` | M018: the cleanup's proof boundary is the learned root, so it needs a generation to judge coverage against even when the platform walk did not finish |
+| the Full *cleanup* (`main.rs:1123`) | `IncompleteRetain` | M018: the cleanup's proof boundary is the learned root, so it needs a generation to judge coverage against even when the platform walk did not finish |
 
-The mode is what decides whether the result is published: `main.rs:1945-1946`
+The mode is what decides whether the result is published: `main.rs:2031-2032`
 guards the `publish` call with `mode == ReconciliationMode::Complete`, so the
 `IncompleteRetain` generation is consumed **in memory** and the persisted state
 keeps describing the last complete reconciliation.
@@ -622,9 +627,9 @@ root == uncertain || root.starts_with(uncertain) || uncertain.starts_with(root)
 
 | Property | Value |
 |---|---|
-| Semantics | Symmetric path containment on **components**, not on string prefixes. `/work/a` does not match `/workspace/a` (tested at `:1176`). |
+| Semantics | Symmetric path containment on **components**, not on string prefixes. `/work/a` does not match `/workspace/a` (tested at `:1182`). |
 | Canonicalization | **None.** It is pure `Path` arithmetic; it never touches the filesystem. |
-| Symmetry | Explicitly both directions, tested at `:1370-1376`. |
+| Symmetry | Explicitly both directions, tested at `:1376-1382`. |
 
 Symmetry is the design choice. The two operands are not peers: `root` is a
 learned container to be retained, `uncertain` is a location the traversal could
@@ -670,21 +675,21 @@ no longer the case, and the current behaviour is stronger than the old finding:
 Three facts, each independently verifiable:
 
 1. **Every producer of the three uncertainty categories emits `path: None`.**
-   The aggregate global-walk diagnostic is built at `discovery.rs:988-1002` with
-   `path: None` (`discovery.rs:997`), and the explicit-root diagnostic at
-   `discovery.rs:1191-1209` with `path: None` (`discovery.rs:1200`). The comment at
-   `discovery.rs:962-966` states the reason: dua-core's error event carries no
+   The aggregate global-walk diagnostic is built at `discovery.rs:990-1004` with
+   `path: None` (`discovery.rs:999`), and the explicit-root diagnostic at
+   `discovery.rs:1193-1211` with `path: None` (`discovery.rs:1202`). The comment at
+   `discovery.rs:964-968` states the reason: dua-core's error event carries no
    child path, only a root index, and naming the root "would falsely identify
    the entire root as unreadable". These are the only two production emitters of
    `PermissionDenied` / `Vanished` / `Metadata` anywhere in `src/`.
-2. **`main.rs:1862` drops them.** `filter_map(|d| d.path.clone())` discards
+2. **`main.rs:1948` drops them.** `filter_map(|d| d.path.clone())` discards
    every diagnostic with no path, so the vector handed to `reconcile_full` is
    empty whenever those diagnostics are the only ones present.
 3. **The same events make the scan incomplete anyway.** A traversal error sets
-   `*coverage_complete = false` at `discovery.rs:817` (global walk) and
-   `discovery.rs:817` (explicit walk), so `full_traversal_complete` is false at
-   `main.rs:1842-1847`, `complete` is false at `main.rs:1915`, and
-   `reconcile_full` returns `NoPublication` at `:238-481`.
+   `*coverage_complete = false` at `discovery.rs:819` (global walk) and
+   `discovery.rs:819` (explicit walk), so `full_traversal_complete` is false at
+   `main.rs:1928-1933`, `complete` is false at `main.rs:2001`, and
+   `reconcile_full` returns `NoPublication` at `:238-487`.
 
 Therefore, in production, `reconcile_full` is **always** called with
 `complete == true` and `uncertainty == []`. The uncertainty machinery — the
@@ -700,12 +705,12 @@ The consequences are worth stating plainly, because they cut both ways:
   veto.
 - **The unit test no longer describes a reachable behaviour.**
   `localized_uncertainty_retains_intersecting_roots_and_publishes_positives`
-  (`:946`) asserts a behaviour that is correct for the function but that
+  (`:952`) asserts a behaviour that is correct for the function but that
   `main.rs` cannot currently produce. It is a green test whose premise the
   pipeline does not supply — the failure class `plans/registry.md` warns about.
-  The same is true of `uncertainty_containment_is_symmetric` (`:1370`).
+  The same is true of `uncertainty_containment_is_symmetric` (`:1376`).
 - **The fail-open edge is now the only path, and it is the live one.** A
-  diagnostic with `path: None` is dropped from `uncertainty` at `main.rs:1862`
+  diagnostic with `path: None` is dropped from `uncertainty` at `main.rs:1948`
   silently, with no way for the module to know. That is not a latent gap: it
   is the current, and only, production behaviour. The defence is the
   completeness gate, not the uncertainty veto.
@@ -716,16 +721,16 @@ coverage diagnostics and partial Full gating"
 above. The older C005 row that this document used to cite is no longer in the
 registry.
 
-### `is_broad_root` (`:528-570`)
+### `is_broad_root` (`:534-576`)
 
 A private helper with **two** call sites: the `.filter()` in the parent
 promotion (`:301`) and the M-7 post-fallback recheck (`:306`).
 
 | Rule | Line | Detail |
 |---|---|---|
-| Filesystem root | `:484-486` | `path.parent().is_none()` — catches `/` and `C:\`. |
-| unix system list | `:489-510` | **15** exact-match literals: `/Users`, `/home`, `/Volumes`, `/Applications`, `/Library`, `/opt`, `/System`, `/usr`, `/bin`, `/sbin`, `/dev`, `/proc`, `/sys`, `/run`, `/etc`. |
-| Windows directory names | `:513-525` | `users`, `documents and settings`, `windows`, `program files`, `program files (x86)`, `programdata` — matched by **final component**, case-insensitively, so `C:\Users\Alice` is caught by name. |
+| Filesystem root | `:490-492` | `path.parent().is_none()` — catches `/` and `C:\`. |
+| unix system list | `:495-516` | **15** exact-match literals: `/Users`, `/home`, `/Volumes`, `/Applications`, `/Library`, `/opt`, `/System`, `/usr`, `/bin`, `/sbin`, `/dev`, `/proc`, `/sys`, `/run`, `/etc`. |
+| Windows directory names | `:519-531` | `users`, `documents and settings`, `windows`, `program files`, `program files (x86)`, `programdata` — matched by **final component**, case-insensitively, so `C:\Users\Alice` is caught by name. |
 
 Its role is to be the guard that stops a learned root from being too broad to be
 trustworthy, which is ADR §2 (`:341-344`) and §4's "refuse promotion across
@@ -745,7 +750,7 @@ Three honest limits:
   withhold a root.)
 - The `home` comparison canonicalizes both sides with `canonical_or_raw`
   before the direct-child promotion test (`:249-253`, `:279`), matching
-  `reconcile_scoped`; the Unix test at `:1529` pins a symlinked home so a
+  `reconcile_scoped`; the Unix test at `:1563` pins a symlinked home so a
   project directly under it is learned as the project rather than promoting
   home itself. The comparison is still lexical rather than case-folded, and the
   `is_broad_root` list does not cover `$HOME` either.
@@ -757,41 +762,41 @@ Three honest limits:
 
 ### Atomicity — yes
 
-`publish` (`:640-645`) resolves the path and delegates to `publish_at`
-(`:647-664`):
+`publish` (`:646-651`) resolves the path and delegates to `publish_at`
+(`:653-670`):
 
-1. `fs::create_dir_all(parent)` (`:512-513`).
-2. `sweep_own_stale_temps(path)` (`:490`) — see below.
-3. `serde_json::to_vec_pretty(state)` (`:491`).
-4. `create_unique_temp` (`:697`, defined `:697-716`).
+1. `fs::create_dir_all(parent)` (`:518-519`).
+2. `sweep_own_stale_temps(path)` (`:496`) — see below.
+3. `serde_json::to_vec_pretty(state)` (`:497`).
+4. `create_unique_temp` (`:703`, defined `:703-722`).
 5. `file.write_all(&bytes)`, `file.sync_all()`, `drop(file)`, `replace_file(&tmp, path)`
-   (`:493-495`).
-6. On any failure, `fs::remove_file(&tmp)` and return `Err` (`:658-662`).
+   (`:499-501`).
+6. On any failure, `fs::remove_file(&tmp)` and return `Err` (`:664-668`).
 
 **It is temp-file + rename, never truncate-in-place.** `replace_file` is
-`fs::rename` on non-Windows (`:718-720`) and `MoveFileExW` with
+`fs::rename` on non-Windows (`:724-726`) and `MoveFileExW` with
 `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH` on Windows
-(`:566-585`). A reader therefore sees either the complete old generation or the
+(`:572-591`). A reader therefore sees either the complete old generation or the
 complete new one, never a truncated file. This is ADR §6's "built in memory and
 atomically replaces the old state" (`:88`).
 
 Temp naming is `.{name}.{pid}.{attempt}.tmp` with `create_new(true)` and up to 32
-attempts (`:548-560`), which is what makes two concurrent publishers in
-different processes collide-free, and what the test at `:869` pins.
+attempts (`:554-566`), which is what makes two concurrent publishers in
+different processes collide-free, and what the test at `:875` pins.
 
 ### Orphaned temp files are now swept — own-pid only
 
-`sweep_own_stale_temps` (`:668-696`) runs before every publish. It removes files
+`sweep_own_stale_temps` (`:674-702`) runs before every publish. It removes files
 in the state directory whose name matches `.{state-file-name}.{pid}.*.tmp`
 **for the current process id** and whose modification time is more than an hour
-old (`:528-536`). Two properties matter:
+old (`:534-542`). Two properties matter:
 
-- **Own-pid only** (`:518`). Another live publisher's temp files are never
+- **Own-pid only** (`:524`). Another live publisher's temp files are never
   touched, so the sweep cannot race a concurrent process.
-- **An hour old only** (`:533`). The 32-attempt skip in `create_unique_temp`
+- **An hour old only** (`:539`). The 32-attempt skip in `create_unique_temp`
   preserves a *fresh* colliding temp, and the sweep preserves it too.
 
-The limitation is explicit in the doc comment at `:505-510`: only pid reuse
+The limitation is explicit in the doc comment at `:511-516`: only pid reuse
 could exhaust the 32-attempt space, so this is a tidiness measure, not a
 correctness one. A crashed publisher under a *different* pid leaves its temp
 file behind permanently — the sweep will not remove it.
@@ -805,7 +810,7 @@ the code does not close it.
 ### Permissions — none are set
 
 There is no `set_permissions` call anywhere in the module (verified by grep).
-`fs::OpenOptions::new().write(true).create_new(true)` (`:525-528`) creates the
+`fs::OpenOptions::new().write(true).create_new(true)` (`:531-534`) creates the
 file with the process umask, i.e. typically `0644` on unix — **world-readable**.
 The file contains the canonical path of every Rust project on the machine, which
 is a mild but real information disclosure on a shared host. This is consistent
@@ -819,16 +824,16 @@ convention rather than an oversight in this module. It is still worth a decision
 failure as a warning, never as a scan failure:
 
 - Full branch: `pending_notices.push(format!("discovery state was not saved: {error}"))`
-  (`main.rs:1348-1367`).
-- Routine/Explicit touch: the same message at `main.rs:1677-1680`, guarded by
+  (`main.rs:1434-1453`).
+- Routine/Explicit touch: the same message at `main.rs:1763-1766`, guarded by
   `!observed.is_empty()` so an empty scan performs no write at all.
 
 `NoPublication` prints `"discovery state was not reconciled: {reason}"`
-(`main.rs:1986-1987`), and a `None` prior prints the `StateLoad::diagnostic()`
-message plus "; Full state reconciliation was skipped" (`main.rs:1996-2000`).
+(`main.rs:2072-2073`), and a `None` prior prints the `StateLoad::diagnostic()`
+message plus "; Full state reconciliation was skipped" (`main.rs:2082-2086`).
 Both Full-branch notices are collected into `pending_notices` and fanned out to
 stderr through `output::stderr_line` only after the progress renderer has been
-cleared (`main.rs:2113-2118`) — writing to stderr while the bars are live would
+cleared (`main.rs:2199-2204`) — writing to stderr while the bars are live would
 corrupt the frame.
 
 **One correction to the usual framing — and the correction has since been
@@ -844,12 +849,12 @@ alias) exited **1** when state could not be persisted, even though the scan
 report was complete and correct — and the Routine branch, which never cleared
 the same flag, exited **0** for the byte-identical warning.
 That contradicted the module's own stated invariant, *"State is an optimization
-only"*, which sits directly above `publish_at` in this file (`:646`).
+only"*, which sits directly above `publish_at` in this file (`:652`).
 
 The `state_reconciled` flag has been **removed**. The exit decision is now
-`if full_incomplete { return Ok(1); }` (`main.rs:1888-1894`) and nothing else, so
+`if full_incomplete { return Ok(1); }` (`main.rs:1974-1980`) and nothing else, so
 both branches leave the exit code alone and a failed save is a stderr notice
-only. The comment at `main.rs:1876-1887` records the reasoning: exit 1 means
+only. The comment at `main.rs:1962-1973` records the reasoning: exit 1 means
 "the requested scan did not fully complete", and a failed state save is not
 that. A genuinely incomplete Full scan still exits 1, through `full_incomplete`
 — which is computed from the same predicate as `complete`, not from the save
@@ -861,19 +866,19 @@ result.
 > corrupt a scan result.
 
 **Confirmed in code.** The scan pipeline's own results — `manifests`,
-`counters`, `diagnostics`, `workspaces` (`main.rs:1871`), `groups`
-(`main.rs:2059`), `physical` (`main.rs:2075`), `report` (`main.rs:2088`) —
+`counters`, `diagnostics`, `workspaces` (`main.rs:1957`), `groups`
+(`main.rs:2145`), `physical` (`main.rs:2161`), `report` (`main.rs:2174`) —
 are computed and rendered independently of persisted discovery state. Full-scan
 reconciliation runs after workspace resolution and before grouping
-(`main.rs:1885-1959`, `main.rs:2059`); a failed publish queues a stderr notice
-(`main.rs:1955-1958`) and does not affect the scan exit code (`main.rs:2258-2265`).
+(`main.rs:1971-2045`, `main.rs:2145`); a failed publish queues a stderr notice
+(`main.rs:2041-2044`) and does not affect the scan exit code (`main.rs:2344-2351`).
 `clean --full` takes a separate path through `resolve_full_from_learned`
-(`main.rs:1099`): it loads persisted state (`main.rs:1103-1106`), removes absent
-roots from its in-memory copy (`main.rs:1133-1149`), verifies coverage for each
-remaining learned root (`main.rs:1165-1174`), and asks
-`policy::full_cleanup_roots` for the verdict (`main.rs:1173-1174`,
+(`main.rs:1185`): it loads persisted state (`main.rs:1189-1192`), removes absent
+roots from its in-memory copy (`main.rs:1219-1235`), verifies coverage for each
+remaining learned root (`main.rs:1251-1260`), and asks
+`policy::full_cleanup_roots` for the verdict (`main.rs:1259-1260`,
 `policy.rs:569-573`). If saving the absent-root update fails, the resolver warns
-and continues with the in-memory roots (`main.rs:1135-1139`).
+and continues with the in-memory roots (`main.rs:1221-1225`).
 
 The cost of a failure is bounded and matches ADR §3 (`:52-54`): learned roots
 expire from Routine scope and are rediscoverable by a later Full scan.
@@ -891,18 +896,18 @@ it. Persistent targeted retirement remains decision-gated by proposed ADR 005.
 | `policy::routine_roots` | `policy.rs:669` | `load_default()` | Routine scan root set. |
 | `policy::routine_roots_from_state` | `policy.rs:687-717` | `StateLoad`, `learned_roots`, `last_project_seen_at`, `now_seconds()` | Re-implements the retention filter independently at `policy.rs:703-709` (same three clauses as `discovery_state.rs:92-95`, plus its own `now < r.last_project_seen_at` future-timestamp clause) and applies C030's maintainability check at `policy.rs:704`. Seeds are always unioned in first (`policy.rs:691-697`); a non-`Loaded` load falls back to seeds + one warning (`policy.rs:664-665`). |
 | `policy::routine_cleanup_candidates` | `policy.rs:639` | `StateLoad`, `learned_roots`, `last_project_seen_at`, `now_seconds()` | C028: the cleanup-only variant. Same age filter (`policy.rs:654-659`), but raw paths with provenance and no canonicalization, so classification (`policy.rs:273`) sees a symlink before any collapse could resolve it. |
-| `clean --full` roots | `main.rs:1174`, `policy.rs:569` | persisted learned roots and per-root coverage | `resolve_full_from_learned` (`main.rs:1099`) loads the state, removes absent roots in memory, verifies each remaining root, and asks `full_cleanup_roots` (`policy.rs:569-573`) for the per-root verdict; later, `admit_automatic` (`main.rs:1459`) classifies before collapsing. This path does not use a fresh Full reconciliation. |
-| `clean --full` / maintenance generation | `main.rs:1035-1040`, `main.rs:1082-1085` | `last_full_at` | `Option<u64>` → `state_generation`. |
-| `run_scan`, Full branch | `main.rs:1772-1778` | everything | Loads persisted state and builds observations, then calls `reconcile_full`; Complete results publish the reconciled state, while incomplete paths retain the prior generation and may only drop absent roots (`main.rs:1885-1970`). Returns only `ScanOutcome { code }`—no generation is returned (`main.rs:1768-1769`). |
-| `run_scan`, Routine/Explicit branch | `main.rs:1772-1778` | `learned_roots[].last_project_seen_at` | The touch branch. Mutates only timestamps; never adds roots, never removes them, never touches `projects` or `last_full_at`. Advances a root when `project.starts_with(&root.path)` (`main.rs:1671`) for an observed workspace root. |
-| Human output | `main.rs:520-523` | `state_generation` | `println!("state generation last_full_at={generation} (Unix seconds)")` — Human format only, and only when a generation exists. |
+| `clean --full` roots | `main.rs:1260`, `policy.rs:569` | persisted learned roots and per-root coverage | `resolve_full_from_learned` (`main.rs:1185`) loads the state, removes absent roots in memory, verifies each remaining root, and asks `full_cleanup_roots` (`policy.rs:569-573`) for the per-root verdict; later, `admit_automatic` (`main.rs:1545`) classifies before collapsing. This path does not use a fresh Full reconciliation. |
+| `clean --full` / maintenance generation | `main.rs:1121-1126`, `main.rs:1168-1171` | `last_full_at` | `Option<u64>` → `state_generation`. |
+| `run_scan`, Full branch | `main.rs:1858-1864` | everything | Loads persisted state and builds observations, then calls `reconcile_full`; Complete results publish the reconciled state, while incomplete paths retain the prior generation and may only drop absent roots (`main.rs:1971-2056`). Returns only `ScanOutcome { code }`—no generation is returned (`main.rs:1854-1855`). |
+| `run_scan`, Routine/Explicit branch | `main.rs:1858-1864` | `learned_roots[].last_project_seen_at` | The touch branch. Mutates only timestamps; never adds roots, never removes them, never touches `projects` or `last_full_at`. Advances a root when `project.starts_with(&root.path)` (`main.rs:1757`) for an observed workspace root. |
+| Human output | `main.rs:538-541` | `state_generation` | `println!("state generation last_full_at={generation} (Unix seconds)")` — Human format only, and only when a generation exists. |
 | JSON output | `output.rs:264` | `state_generation` | Serialized as `state_generation_last_full_at: Option<u64>` (`output.rs:65`, `output.rs:264`). |
 
 `cleanup.rs` has **no** import of this module (verified by grep over `src/`).
 Learned roots reach it only as admitted root paths plus an `AdmissionPremise`
 of safely omitted roots through
-`clean_with_roots_policy_selector_guarded` (`cleanup.rs:2340`, called from
-`run_engine_guarded` at `main.rs:885`). That is the structural expression of
+`clean_with_roots_policy_selector_guarded` (`cleanup.rs:2342`, called from
+`run_engine_guarded` at `main.rs:906`). That is the structural expression of
 ADR §8: the module that authorizes deletion has no access to the state that
 decides where to look, and the omitted set travels alongside only so the
 engine can re-prove the boundary before spawning.
@@ -915,18 +920,18 @@ divergence is intentional:
 
 - **Routine scope** (`policy.rs:696-716`): falls back to seed/configured roots
   with one warning. The scan still works; it is merely no longer adaptive.
-- **`clean --full`** (`main.rs:1103-1106`): it calls
+- **`clean --full`** (`main.rs:1189-1192`): it calls
   `full_reconciliation_prior` on the loaded state. `UnsupportedNewer` and `Unavailable` yield no prior;
   the resolver emits any available diagnostic and returns an empty Full scope.
   `Missing` and `RecoverableInvalid` instead provide a default state, not a
   requirement that the load be `Loaded` (`discovery_state.rs:54-60`).
-- **`run_scan` Full branch** (`main.rs:1772-1778`): skipped entirely with a
+- **`run_scan` Full branch** (`main.rs:1858-1864`): skipped entirely with a
   warning. The exit code stays 0 unless the scan was independently incomplete.
-- **Routine touch** (`main.rs:1671`): the `if let StateLoad::Loaded(prior)`
+- **Routine touch** (`main.rs:1757`): the `if let StateLoad::Loaded(prior)`
   pattern simply does not match, so no write occurs. Silent, and correctly so.
 
 In every case the newer file is left byte-for-byte intact. The test at
-`:879-891` pins exactly this: after a `schema_version: 99` file with an unknown
+`:885-897` pins exactly this: after a `schema_version: 99` file with an unknown
 `"future"` field, the bytes are asserted unchanged.
 
 ## 8. Invariants and edge cases
@@ -951,7 +956,7 @@ that matter:
    `/work/a/b` (candidate `/work/a`) means `covered` contains `/work/a` and
    `/work`, so `/work` is dropped and the learned set narrows from `/work` to
    `/work/a`. Uncertainty is irrelevant to this transition.
-2. **Containment collapse (`:444-478`).** A child root is folded into an already
+2. **Containment collapse (`:444-484`).** A child root is folded into an already
    represented ancestor and disappears from the array. Uncertainty-retained roots
    are subject to this: a fresh `/work` plus an uncertain old `/work/a` retains
    `/work/a` at `:332`, then collapse drops the *path* `/work/a` in favour of
@@ -996,7 +1001,7 @@ Two further qualifications, both load-bearing:
   fires and no root is retained for uncertainty. The behaviour the dismissal
   reasons about is reachable only from unit tests.
 - **A diagnostic with `path: None` is dropped from `uncertainty`** at
-  `main.rs:1862` via `filter_map`, silently, with no way for the module to
+  `main.rs:1948` via `filter_map`, silently, with no way for the module to
   know. That fail-open edge is now the *only* production path, and it is
   covered by the completeness gate rather than by the uncertainty veto.
 
@@ -1006,14 +1011,14 @@ Two further qualifications, both load-bearing:
 `IncompleteDiscard` returns before any mutation (`:238-240`), and it is the sole
 production `NoPublication` site; the read-only Full scan uses it
 (`main.rs:107`). `IncompleteRetain` — the Full *cleanup*'s mode
-(`main.rs:1037`) — publishes **nothing to disk**: `main.rs:1945-1946` guards the
+(`main.rs:1123`) — publishes **nothing to disk**: `main.rs:2031-2032` guards the
 `publish` call with `mode == ReconciliationMode::Complete`, so the retained
 generation is consumed in memory only and the persisted state keeps describing
 the last complete reconciliation.
 
 The exit code is carried by the independently computed `full_incomplete`
-at `main.rs:2086` with `main.rs:1945-1946`. The existing file is untouched —
-asserted directly at `:801`.
+at `main.rs:2172` with `main.rs:2031-2032`. The existing file is untouched —
+asserted directly at `:807`.
 
 ### What happens on the very first run?
 
@@ -1023,18 +1028,18 @@ asserted directly at `:801`.
 with a complete scan produces a `schema_version: 2` state with
 `last_full_at: Some(now)` and roots derived purely from this scan's
 observations. `replacing_invalid == false`, so **no** "replaced unusable state"
-message is printed. `publish_at` creates the state directory if needed (`:647-649`).
-Pinned by `full_reconciliation_creates_missing_and_migrates_v1_state` (`:997-1027`).
+message is printed. `publish_at` creates the state directory if needed (`:653-655`).
+Pinned by `full_reconciliation_creates_missing_and_migrates_v1_state` (`:1003-1033`).
 
 ### Two concurrent processes reconciling
 
 **There is no locking of any kind.** No lock file, no advisory `flock`, no
 `O_EXCL` on the destination, no CAS on the generation stamp. The module states
-the trade-off explicitly at `:579`: *"State is an optimization only: concurrent
+the trade-off explicitly at `:585`: *"State is an optimization only: concurrent
 publishers use atomic last-writer-wins replacement."*
 
 Therefore a **lost update is possible**: two Full scans both load generation *N*
-at `main.rs:1623`, both reconcile, and the second rename wins. The first scan's
+at `main.rs:1709`, both reconcile, and the second rename wins. The first scan's
 learned roots vanish from the file. The second scan's `last_full_at` is the one
 that survives, and because it is computed as `now.max(prior.last_full_at)`
 (`:261`) the stamp itself is monotone, so no generation appears to go backwards.
@@ -1047,13 +1052,13 @@ The consequence is bounded and non-destructive:
 - No scan result is affected; nothing is deleted on the strength of this state
   (ADR §8, `:121-134`).
 - The file is never corrupted: `create_unique_temp` uses `create_new` with
-  PID+attempt naming (`:548-560`) so the writers' temp files cannot collide, and
+  PID+attempt naming (`:554-566`) so the writers' temp files cannot collide, and
   the rename is atomic.
 
 The only genuinely contested resource is the file contents; the module has
 deliberately chosen availability over serialisation. Note the asymmetry with
-`create_unique_temp`'s 32-attempt budget (`:697-716`): that defends temp-name
-allocation, not the destination. `sweep_own_stale_temps` (`:668-696`) is scoped
+`create_unique_temp`'s 32-attempt budget (`:703-722`): that defends temp-name
+allocation, not the destination. `sweep_own_stale_temps` (`:674-702`) is scoped
 to the current pid for the same reason — it must not become a lever that lets
 one publisher delete another's in-flight work.
 
@@ -1076,9 +1081,9 @@ explicit future-timestamp guard (`:436`).
   re-learns them. Not destructive — learned roots are search scope, and Full
   scope is unaffected (ADR §3, `:50-54`) — but it silently removes the
   performance benefit the module exists to provide, and nothing warns. There is
-  no sanity bound on `now_seconds()` (`:572-577`) and no plausibility check on
+  no sanity bound on `now_seconds()` (`:578-583`) and no plausibility check on
   a stored `last_full_at` relative to the current clock.
-- `now_seconds` on a pre-epoch clock returns `0` (`unwrap_or_default`, `:572-577`),
+- `now_seconds` on a pre-epoch clock returns `0` (`unwrap_or_default`, `:578-583`),
   which would make every root look infinitely old and expire them all.
 
 ### Blast radius of a corrupted state file
@@ -1088,10 +1093,10 @@ yields `RecoverableInvalid`, not an error, and read-only scanning stays fully
 functional: `policy.rs:696-716` falls back to seed/configured roots with one
 warning. The *next complete Full scan* replaces it, sets
 `schema_version: CURRENT_SCHEMA`, and reports the replacement
-(`main.rs:1348-1367`). Pinned by
-`full_reconciliation_recovers_invalid_only_after_complete_scan` (`:947-980`),
+(`main.rs:1434-1453`). Pinned by
+`full_reconciliation_recovers_invalid_only_after_complete_scan` (`:953-986`),
 which also asserts the corrupt bytes are untouched while the scan is incomplete
-(`:863`).
+(`:869`).
 
 The exception: a `RecoverableInvalid` file is replaced *only* by a complete Full
 reconciliation. A user who never runs `--all` keeps getting the warning and the
@@ -1103,16 +1108,16 @@ A *truncated* file is indistinguishable from a corrupt one, and the rename
 protocol means truncation should not occur from this module — but a crash between
 `create_unique_temp` and `replace_file` can leave orphaned
 `.discovery-state.json.<pid>.<n>.tmp` files in the state directory. The failure
-path at `:592-595` cleans up, but a hard kill does not. `sweep_own_stale_temps`
-(`:668-696`) reclaims those **only** when the next publisher happens to run
+path at `:598-601` cleans up, but a hard kill does not. `sweep_own_stale_temps`
+(`:674-702`) reclaims those **only** when the next publisher happens to run
 under the same pid and the file is over an hour old; another pid's litter
 remains.
 
 ### Does the module ever delete anything from disk?
 
 **Only its own temp files.** The only production `fs::remove_file` in the file
-is `:593`, inside `publish_at`'s error path, and it removes the module's *own*
-temp file; `sweep_own_stale_temps` adds a second one at `:668-696`, scoped to the
+is `:599`, inside `publish_at`'s error path, and it removes the module's *own*
+temp file; `sweep_own_stale_temps` adds a second one at `:674-702`, scoped to the
 current pid and to files over an hour old. `grep` for `remove_dir`,
 `remove_dir_all`, and `remove_file` finds nothing else. This is the code-level
 expression of ADR §8: a module that decides what is remembered cannot decide
@@ -1121,27 +1126,27 @@ what is removable.
 ## 9. Testing
 
 `discovery_state.rs` **does** have an inline `#[cfg(test)]` module, at
-**`:643`** — 581 of the file's 1215 lines, and **17 tests**; the table cites each test's `fn` line in the `#` column and its `#[test]` attribute line in the `Line` column:
+**`:649`** — 581 of the file's 1215 lines, and **17 tests**; the table cites each test's `fn` line in the `#` column and its `#[test]` attribute line in the `Line` column:
 
 | # | Test | Line | What it pins |
 |---|---|---|---|
-| 776 | `unresolved_and_cache_manifests_never_create_routine_roots` | `:747` | An unresolved manifest and a cache/transient-location project create no learned root, while `projects` still keeps all four manifests. |
-| 837 | `system_and_transient_locations_never_create_routine_roots` | `:808` | C030: platform caches, the download drop zone, and system software locations never become learned roots, while a durable developer location still does. |
-| 913 | `shared_temp_aliases_are_non_maintainable` | `:884` | `/private/tmp/app`, `/tmp/app`, `/var/tmp/app` are non-maintainable with `home: None`. |
-| 922 | `v1_migrates_in_memory_and_newer_schema_is_rejected` | `:893` | v1 loads, `schema_version` becomes `CURRENT_SCHEMA`, `resolution` defaults to `Resolved`; v99 → `UnsupportedNewer`. |
-| 939 | `state_load_classifies_absent_invalid_newer_and_unavailable_paths` | `:910` | All five `StateLoad` outcomes, including a directory-as-file → `Unavailable` and `u64::MAX` → `UnsupportedNewer`. |
-| 963 | `supported_schema_with_invalid_structure_is_recoverable` | `:934` | Current version + structurally invalid record → `RecoverableInvalid`. |
-| 975 | `full_reconciliation_recovers_invalid_only_after_complete_scan` | `:946` | `replacing_invalid == true`; `complete=false` → `NoPublication` **and the corrupt bytes survive** (`discovery_state.rs:974`); then recovery to v2. |
-| 1011 | `full_reconciliation_never_selects_newer_or_unavailable_state_for_publication` | `:982` | `full_reconciliation_prior` → `None` for `UnsupportedNewer` and `Unavailable`; the `"future"` field's bytes are preserved verbatim. |
-| 1025 | `full_reconciliation_creates_missing_and_migrates_v1_state` | `:996` | First run and v1 run both publish; `replacing_invalid == false`; `last_full_at == Some(10)`. |
-| 1057 | `unique_temp_attempts_replace_existing_state` | `:1028` | A colliding `.{name}.{pid}.0.tmp` is skipped, not clobbered; the destination is replaced. |
-| 1078 | `localized_uncertainty_retains_intersecting_roots_and_publishes_positives` | `:1049` | Uncertain root retained, expired root dropped, `ManifestObservedUnresolved` recorded — from a complete scan. |
-| 1129 | `zero_retention_disables_expiration_and_nested_roots_collapse` | `:1100` | **Does not demonstrate what its name says** — see the coverage finding below. The assertion is `learned_roots.is_empty()`. |
-| 1230 | `complete_certain_full_prunes_only_positively_absent_learned_roots` | `:1200` | **Does not discriminate the rule it names** — see the coverage finding below. Both fixture roots are pruned, but by the C030 rule, not by the C028 absence probe. |
-| 1399 | `uncertainty_containment_is_symmetric` | `:1369` | Containment both directions; `/workspace/a` correctly does not match. |
-| 1408 | `failed_replacement_preserves_existing_destination_and_cleans_temp` | `:1378` | A failed replace leaves the destination intact **and** removes the temp file. |
-| 1434 | `duplicate_observations_for_one_workspace_fold_into_one_learned_root` | `:1404` | N members of one workspace contribute N observations that fold into one root. |
-| 1471 | `filesystem_root_workspace_is_never_a_learned_root` | `:1441` | M-7: a workspace at `/` is never learned. |
+| 776 | `unresolved_and_cache_manifests_never_create_routine_roots` | `:753` | An unresolved manifest and a cache/transient-location project create no learned root, while `projects` still keeps all four manifests. |
+| 837 | `system_and_transient_locations_never_create_routine_roots` | `:814` | C030: platform caches, the download drop zone, and system software locations never become learned roots, while a durable developer location still does. |
+| 913 | `shared_temp_aliases_are_non_maintainable` | `:890` | `/private/tmp/app`, `/tmp/app`, `/var/tmp/app` are non-maintainable with `home: None`. |
+| 922 | `v1_migrates_in_memory_and_newer_schema_is_rejected` | `:899` | v1 loads, `schema_version` becomes `CURRENT_SCHEMA`, `resolution` defaults to `Resolved`; v99 → `UnsupportedNewer`. |
+| 939 | `state_load_classifies_absent_invalid_newer_and_unavailable_paths` | `:916` | All five `StateLoad` outcomes, including a directory-as-file → `Unavailable` and `u64::MAX` → `UnsupportedNewer`. |
+| 963 | `supported_schema_with_invalid_structure_is_recoverable` | `:940` | Current version + structurally invalid record → `RecoverableInvalid`. |
+| 975 | `full_reconciliation_recovers_invalid_only_after_complete_scan` | `:952` | `replacing_invalid == true`; `complete=false` → `NoPublication` **and the corrupt bytes survive** (`discovery_state.rs:980`); then recovery to v2. |
+| 1011 | `full_reconciliation_never_selects_newer_or_unavailable_state_for_publication` | `:988` | `full_reconciliation_prior` → `None` for `UnsupportedNewer` and `Unavailable`; the `"future"` field's bytes are preserved verbatim. |
+| 1025 | `full_reconciliation_creates_missing_and_migrates_v1_state` | `:1002` | First run and v1 run both publish; `replacing_invalid == false`; `last_full_at == Some(10)`. |
+| 1057 | `unique_temp_attempts_replace_existing_state` | `:1034` | A colliding `.{name}.{pid}.0.tmp` is skipped, not clobbered; the destination is replaced. |
+| 1078 | `localized_uncertainty_retains_intersecting_roots_and_publishes_positives` | `:1055` | Uncertain root retained, expired root dropped, `ManifestObservedUnresolved` recorded — from a complete scan. |
+| 1129 | `zero_retention_disables_expiration_and_nested_roots_collapse` | `:1106` | **Does not demonstrate what its name says** — see the coverage finding below. The assertion is `learned_roots.is_empty()`. |
+| 1230 | `complete_certain_full_prunes_only_positively_absent_learned_roots` | `:1206` | **Does not discriminate the rule it names** — see the coverage finding below. Both fixture roots are pruned, but by the C030 rule, not by the C028 absence probe. |
+| 1399 | `uncertainty_containment_is_symmetric` | `:1375` | Containment both directions; `/workspace/a` correctly does not match. |
+| 1408 | `failed_replacement_preserves_existing_destination_and_cleans_temp` | `:1384` | A failed replace leaves the destination intact **and** removes the temp file. |
+| 1434 | `duplicate_observations_for_one_workspace_fold_into_one_learned_root` | `:1410` | N members of one workspace contribute N observations that fold into one root. |
+| 1471 | `filesystem_root_workspace_is_never_a_learned_root` | `:1447` | M-7: a workspace at `/` is never learned. |
 
 The count and the split agree with [the overview](overview.md) §3.1, which is the
 source of truth for module line counts. The module has exactly one `saturating_sub`
@@ -1153,36 +1158,36 @@ correctly.
 **There is now integration coverage for the read path**, added with C028 — the
 previous revision of this document claimed there was none, and that claim is
 obsolete. `tests/cli_contract.rs` has a dedicated C028 block
-(`tests/cli_contract.rs:3761-3778`)
-whose fixture (`StaleLearnedFixture`, `tests/cli_contract.rs:3780-4003`)
+(`tests/cli_contract.rs:3808-3825`)
+whose fixture (`StaleLearnedFixture`, `tests/cli_contract.rs:3827-4053`)
 overrides `$HOME` and `$XDG_STATE_HOME` and writes a real
 `discovery-state.json` at the path `state_path()` would resolve to
-(`tests/cli_contract.rs:3822-3849`). Ten cases follow:
+(`tests/cli_contract.rs:3869-3896`). Ten cases follow:
 
 | Test | Line | What it pins |
 |---|---|---|
-| `stale_learned_root_is_omitted_and_bare_routine_execute_cleans_the_sibling` | `tests/cli_contract.rs:4017` | A deleted learned root is omitted, the surviving sibling is cleaned. |
-| `stale_learned_root_simulate_agrees_with_execute_and_spawns_no_cargo_clean` | `tests/cli_contract.rs:4073` | Simulation parity; zero `cargo clean` spawns. |
-| `repeated_routine_runs_bound_stale_root_noise_without_mutating_state` | `tests/cli_contract.rs:4104` | 100 stale roots produce one bounded summary line, and the state file is **byte-identical** afterwards (`tests/cli_contract.rs:4137`). |
-| `missing_explicit_roots_stay_fatal_with_zero_cargo_clean_spawns` | `tests/cli_contract.rs:4146` | Explicit roots stay authoritative even alongside available learned paths. |
-| `all_automatic_roots_missing_is_a_successful_empty_no_op` | `tests/cli_contract.rs:4186` | Every automatic root missing is a successful no-op. |
-| `automatic_file_root_is_omitted_and_symlink_root_blocks_without_traversal` | `tests/cli_contract.rs:4213` | A file root is omitted; a symlink root blocks. |
-| `out_of_anchor_poison_does_not_block_bare_routine_cleanup` | `tests/cli_contract.rs:4289` | ADR 007 scoped proof: an out-of-boundary unprovable is reported, not blocking. |
-| `unreadable_automatic_root_blocks_instead_of_omitting` | `tests/cli_contract.rs:4328` | An unreadable automatic root blocks rather than being silently omitted. |
-| `incomplete_discovery_reports_actual_resolution_counts_and_spawns_no_clean` | `tests/cli_contract.rs:4361` | An incomplete discovery reports real counts and spawns no clean. |
-| `stale_and_blocked_automatic_roots_keep_the_bounded_log_contract` | `tests/cli_contract.rs:4397` | Stale and blocked roots keep the bounded log contract. |
+| `stale_learned_root_is_omitted_and_bare_routine_execute_cleans_the_sibling` | `tests/cli_contract.rs:4067` | A deleted learned root is omitted, the surviving sibling is cleaned. |
+| `stale_learned_root_simulate_agrees_with_execute_and_spawns_no_cargo_clean` | `tests/cli_contract.rs:4123` | Simulation parity; zero `cargo clean` spawns. |
+| `repeated_routine_runs_bound_stale_root_noise_without_mutating_state` | `tests/cli_contract.rs:4154` | 100 stale roots produce one bounded summary line, and the state file is **byte-identical** afterwards (`tests/cli_contract.rs:4187`). |
+| `missing_explicit_roots_stay_fatal_with_zero_cargo_clean_spawns` | `tests/cli_contract.rs:4196` | Explicit roots stay authoritative even alongside available learned paths. |
+| `all_automatic_roots_missing_is_a_successful_empty_no_op` | `tests/cli_contract.rs:4236` | Every automatic root missing is a successful no-op. |
+| `automatic_file_root_is_omitted_and_symlink_root_blocks_without_traversal` | `tests/cli_contract.rs:4263` | A file root is omitted; a symlink root blocks. |
+| `out_of_anchor_poison_does_not_block_bare_routine_cleanup` | `tests/cli_contract.rs:4339` | ADR 007 scoped proof: an out-of-boundary unprovable is reported, not blocking. |
+| `unreadable_automatic_root_blocks_instead_of_omitting` | `tests/cli_contract.rs:4378` | An unreadable automatic root blocks rather than being silently omitted. |
+| `incomplete_discovery_reports_actual_resolution_counts_and_spawns_no_clean` | `tests/cli_contract.rs:4411` | An incomplete discovery reports real counts and spawns no clean. |
+| `stale_and_blocked_automatic_roots_keep_the_bounded_log_contract` | `tests/cli_contract.rs:4447` | Stale and blocked roots keep the bounded log contract. |
 
 What that block does **not** cover is the Full write path: it seeds a state file
 and reads it, but never exercises `reconcile_full` or `publish` end to end, and
 `repeated_routine_runs_bound_stale_root_noise_without_mutating_state`
-(`tests/cli_contract.rs:4103`) asserts the opposite for the Routine branch — the
+(`tests/cli_contract.rs:4153`) asserts the opposite for the Routine branch — the
 state file must be untouched. The C064 case
 `invalid_discovery_state_is_disclosed_and_reported_when_bounded_scan_replaces_it`
-(`tests/cli_contract.rs:5647`) covers the invalid-prior branch of `--full`
+(`tests/cli_contract.rs:5792`) covers the invalid-prior branch of `--full`
 (it prints the diagnostic and "Full cleanup has no learned roots to use" and
 makes no replacement claim) and a successful bounded `scan ROOT` replacing that
 state (it reports the bounded-scan replacement and publishes schema v2). It does
-not observe `state generation last_full_at=` (`main.rs:729-733`), the
+not observe `state generation last_full_at=` (`main.rs:748-752`), the
 `state_generation_last_full_at` JSON field (`output.rs:65`), the Full-scan
 replacement notice, or the "Full state reconciliation was skipped" message.
 
@@ -1202,12 +1207,12 @@ weak exactly where the module is subtle. Concretely under-tested:
    positively confirmed nonexistent (`ENOENT` via `symlink_metadata`) is pruned
    *independent of the age window* — the one behaviour that distinguishes it
    from ordinary retention. Its nominal test,
-   `complete_certain_full_prunes_only_positively_absent_learned_roots` (`:1201`),
+   `complete_certain_full_prunes_only_positively_absent_learned_roots` (`:1207`),
    stages its two roots inside a `tempfile::tempdir()` and calls
    `reconcile_full` with `home: None`. **Both fixture paths are therefore
    non-maintainable** — with no home, the canonical temp root is in the
    forbidden list (`:163-164`), and `shared_temp_aliases_are_non_maintainable`
-   (`:772`) pins exactly that predicate. So the C030 rule at `:335-340` drops
+   (`:778`) pins exactly that predicate. So the C030 rule at `:335-340` drops
    both roots *before* the C028 probe at `:341-348` is ever evaluated.
 
    Mutation check (run against a scratch copy of the crate, outside this
@@ -1223,16 +1228,16 @@ weak exactly where the module is subtle. Concretely under-tested:
    currently pinning C030.
 
    The same mutation also shows that
-   `zero_retention_disables_expiration_and_nested_roots_collapse` (`:1101`) no
+   `zero_retention_disables_expiration_and_nested_roots_collapse` (`:1107`) no
    longer demonstrates either of the two behaviours in its name. Its fixture is
    likewise under the system temp root, so C030 empties the set before the
    retention rule or the collapse can be observed; the test's own comment at
-   `:1047-1050` shows it was *rewritten* to cope with C028 and now asserts
+   `:1053-1056` shows it was *rewritten* to cope with C028 and now asserts
    `learned_roots.is_empty()` — the opposite of "zero retention disables
    expiration". The zero-retention path and the containment collapse are
    therefore unexercised in the module, except for the exact-duplicate fold
    that `duplicate_observations_for_one_workspace_fold_into_one_learned_root`
-   (`:1155`) does cover.
+   (`:1161`) does cover.
 
 1. **The `covered`-skip-before-uncertainty ordering (`:325` vs `:304`).** No test
    constructs an old root that both intersects uncertainty *and* is an ancestor
@@ -1242,29 +1247,29 @@ weak exactly where the module is subtle. Concretely under-tested:
 2. **`is_broad_root`'s Windows name list is untested** — the `#[cfg(windows)]`
    arm (`:422-437`) has no test anywhere in-tree. The unix literals are now
    exercised indirectly by `system_and_transient_locations_never_create_routine_roots`
-   (`:696`) and `filesystem_root_workspace_is_never_a_learned_root` (`:1442`).
+   (`:702`) and `filesystem_root_workspace_is_never_a_learned_root` (`:1448`).
 3. **The `home` filter at `:234` is untested**, including the symlinked-`$HOME`
    miss described in §5.
 4. **Clock regression** (`:250`, `:351`) and **the forward-jump mass-expiry**
    case from §8 have no test. `now` is always a small literal or `10` in every
    existing case.
 5. **Retention boundary arithmetic at `±1` second** is untested. The
-   `retention_days == 0` path is reached by `:1046` only nominally (item 0
-   above), and `:890` uses a far-past stamp.
+   `retention_days == 0` path is reached by `:1052` only nominally (item 0
+   above), and `:896` uses a far-past stamp.
 6. **The collapse direction versus the `covered` direction** (§8 items 1 and 2) is
    never tested in combination. The containment collapse itself is only covered
-   for the *exact-duplicate* case, by `:1155`; the ancestor-folds-into-descendant
+   for the *exact-duplicate* case, by `:1161`; the ancestor-folds-into-descendant
    direction is not.
-7. **Uncertainty granularity.** Test `:937` feeds a deep path the real pipeline
+7. **Uncertainty granularity.** Test `:943` feeds a deep path the real pipeline
    never produces (§5), so nothing would fail if `discovery.rs` changed the
    diagnostic path — it already has, to `None`.
-8. **The Windows rename path** (`:613-633`) and the `MOVEFILE_WRITE_THROUGH`
+8. **The Windows rename path** (`:619-639`) and the `MOVEFILE_WRITE_THROUGH`
    durability claim are asserted nowhere in this file.
-9. **The own-pid temp sweep** (`:516-544`) has no test at all: neither the
+9. **The own-pid temp sweep** (`:522-550`) has no test at all: neither the
    "removes own stale temp" path nor the "never removes another pid's temp"
    path.
 10. **`ReconciliationMode::IncompleteRetain` has no test at all.** The mode is
-    M018's, and it is the Full *cleanup*'s mode (`main.rs:1037`), but nothing in
+    M018's, and it is the Full *cleanup*'s mode (`main.rs:1123`), but nothing in
     `discovery_state.rs` exercises it: the inline tests pass `Complete` or
     `IncompleteDiscard`, and the mode's two distinctive behaviours — *nothing
     is expired* (`:330-344`) and *no root is narrowed* — are unasserted. A
@@ -1295,11 +1300,11 @@ question should be reviewed against the code, not against its test count.
 1. **Does anything still return `NoPublication` for a reason other than
    `!complete`?** `reconcile_full`'s only production refusal site is
    `:247-256`. A new refusal reason must be added to `Reconciliation`
-   (`:122-126`) and will need a matching `main.rs:1983-1989` message.
+   (`:122-126`) and will need a matching `main.rs:2069-2075` message.
 2. **Is the five-rule order intact — covered, uncertainty, C030 provenance, C028
    absence, then retention?** `discovery_state.rs:332` must precede
    `:328` (uncertainty), which must precede `:338` (C030 provenance), which must
-   precede `:1201` (positive `ENOENT`), which must precede `:351` (retention).
+   precede `:1207` (positive `ENOENT`), which must precede `:351` (retention).
    Coverage short-circuits before every drop/retain decision; the absence probe
    carries its own no-intersecting-uncertainty precondition (`:341-344`) and
    `ENOENT`-only positive absence (`:341-344`). Hoisting the retention rule
@@ -1309,21 +1314,21 @@ question should be reviewed against the code, not against its test count.
    `UnsupportedNewer` and `Unavailable`?** `discovery_state.rs:59-66`. This is
    the whole overwrite-safety gate;
    `full_reconciliation_never_selects_newer_or_unavailable_state_for_publication`
-   (`:825`) is the test.
+   (`:831`) is the test.
 4. **Is the version pre-check still before the typed decode?**
-   `discovery_state.rs:480-492` must stay ahead of `:493`. Reversed, a v3 file
+   `discovery_state.rs:486-498` must stay ahead of `:493`. Reversed, a v3 file
    that this binary cannot parse becomes `RecoverableInvalid` and is then
    overwritten.
 5. **Does the publish still go through temp + rename, and still remove its temp
-   on failure?** `discovery_state.rs:647-657` and `replace_file` at `:718-722`.
+   on failure?** `discovery_state.rs:653-663` and `replace_file` at `:718-722`.
    The success-path test is `unique_temp_attempts_replace_existing_state`
-   (`:871`); its failure twin is
+   (`:877`); its failure twin is
    `failed_replacement_preserves_existing_destination_and_cleans_temp`
-   (`:1191`). A truncate-in-place regression would leave `last_full_at`
+   (`:1197`). A truncate-in-place regression would leave `last_full_at`
    corruptible.
 6. **Has anything besides the module's own temp file become deletable?**
-   `discovery_state.rs:504-509` and `:540` are the only production `remove_file`
-   calls in the file, and `:540` is scoped to the current pid and to files over
+   `discovery_state.rs:510-515` and `:540` are the only production `remove_file`
+   calls in the file, and `:546` is scoped to the current pid and to files over
    an hour old. The sweep must never widen to another publisher's temps.
 7. **Is `observed_at` still `now.max(prior.last_full_at.unwrap_or(0))`?**
    `discovery_state.rs:255`. Removing the `max` reintroduces a regressing
@@ -1334,19 +1339,19 @@ question should be reviewed against the code, not against its test count.
    to one must be made to the other, and the fact that Routine applies it at
    read time while Full applies it at write time is easy to miss.
 9. **Did a change to `discovery.rs` diagnostic `path` values alter what reaches
-   `uncertain`?** `discovery.rs:988-1002` and `discovery.rs:1191-1209` now carry
+   `uncertain`?** `discovery.rs:990-1004` and `discovery.rs:1193-1211` now carry
    **`path: None`** — the walk root is named in the message, not the path field.
-   A `None` path is dropped at `main.rs:1862` and cannot retain anything. The
-   defence is the completeness gate at `discovery.rs:817` and `discovery.rs:817`,
+   A `None` path is dropped at `main.rs:1948` and cannot retain anything. The
+   defence is the completeness gate at `discovery.rs:819` and `discovery.rs:819`,
    which makes such a scan incomplete and therefore unpublishable. Check this
    whenever diagnostics are refactored: removing the `coverage_complete = false`
    assignments without restoring a path on the diagnostic would make an
    incomplete scan publishable.
 10. **Has the save-failure exit-code coupling come back?** It is now
     structurally absent: the exit decision reads only `full_incomplete`
-    (`main.rs:1888-1894`) and there is no flag to set. The regression to watch
+    (`main.rs:1974-1980`) and there is no flag to set. The regression to watch
     for is someone reintroducing a save-result branch into that `if` — the
-    module's own `publish` unavailability error at `discovery_state.rs:647-652`
+    module's own `publish` unavailability error at `discovery_state.rs:653-658`
     is the authority to cite when arguing against it.
 11. **Does a new caller of `automatic_root_is_maintainable` understand what
     `true` means?** A symlink is *maintainable* by construction

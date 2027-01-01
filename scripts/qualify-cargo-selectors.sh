@@ -172,6 +172,48 @@ self_test() {
   allowlist_after=$(read_policy profile_selector | wc -l | tr -d ' ')
   expect "an operational blocker leaves the allowlist intact" "$allowlist_before" "$allowlist_after"
 
+  # 7. The custom-profile assertion must record a verdict on every branch: a
+  #    passed clean, a failed command, and a crossed profile boundary. The old
+  #    `if` had no failure branch, so a failed clean produced no row at all.
+  RESULTS=""
+  VERDICTS=()
+  record_custom_profile_isolation "9.9.9" 0 yes
+  expect "a preserved custom profile is a pass" pass "${VERDICTS[0]}"
+  RESULTS=""
+  VERDICTS=()
+  record_custom_profile_isolation "9.9.9" 1 no "injected failure"
+  expect "a failed custom-profile clean is a regression" semantic_regression "${VERDICTS[0]}"
+  expect "a failed custom-profile clean names the capability" custom_profile_isolation \
+    "$(printf '%s' "$RESULTS" | cut -f2)"
+  RESULTS=""
+  VERDICTS=()
+  record_custom_profile_isolation "9.9.9" 0 no
+  expect "a crossed custom profile is a regression" semantic_regression "${VERDICTS[0]}"
+  expect "a crossed custom profile names the capability" custom_profile_isolation \
+    "$(printf '%s' "$RESULTS" | cut -f2)"
+
+  # 8. A phase rebuild failure must record a premise failure naming the phase
+  #    and stop the phase; a successful rebuild records nothing extra.
+  local phase_fixture
+  phase_fixture=$(mktemp -d "${TMPDIR:-/tmp}/cargo-cleanme-selector-selftest.XXXXXX")
+  printf 'injected phase build failure\n' >"$phase_fixture/premise-build.txt"
+  ensure_built() { return 0; }
+  RESULTS=""
+  VERDICTS=()
+  require_phase_built "9.9.9" "$phase_fixture" profile
+  expect "a successful phase rebuild records no verdict" 0 "${#VERDICTS[@]}"
+  ensure_built() { return 1; }
+  RESULTS=""
+  VERDICTS=()
+  local phase_status=0
+  require_phase_built "9.9.9" "$phase_fixture" profile || phase_status=$?
+  expect "a failed phase rebuild records premise_failed" premise_failed "${VERDICTS[0]}"
+  expect "a failed phase rebuild names the phase capability" profile_fixture_build \
+    "$(printf '%s' "$RESULTS" | cut -f2)"
+  expect "a failed phase rebuild stops the phase" 1 "$phase_status"
+  unset -f ensure_built
+  rm -rf "$phase_fixture"
+
   if ((failures)); then
     echo "qualify-cargo-selectors: self test FAILED ($failures case(s))" >&2
     return 1
@@ -386,6 +428,45 @@ ensure_built() { # toolchain fixture
   ) >"$2/premise-build.txt" 2>&1
 }
 
+# A phase rebuild that fails is a premise failure, never a silent return.
+#
+# The phase assertions measure artifacts `ensure_built` recreates; if the
+# rebuild cannot run, every assertion after it would measure an absent or
+# previous-phase fixture and a phase that produced no row can pass on other
+# rows. Record the premise failure against the phase and stop the phase.
+require_phase_built() { # toolchain fixture phase
+  local toolchain=$1 fixture=$2 phase=$3
+  if ! ensure_built "$toolchain" "$fixture"; then
+    fail_premise "$toolchain" "${phase}_fixture_build" \
+      "the $phase phase could not rebuild its fixture: $(tail -3 "$fixture/premise-build.txt" 2>/dev/null | tr '\n' ' ')"
+    return 1
+  fi
+  return 0
+}
+
+# Record the A3 custom-profile isolation verdict.
+#
+# A failed clean and a crossed profile boundary are distinct failures, and both
+# must record an assertion: an `if` with no failure branch let a failed clean
+# vanish while other rows satisfied `require_claims_produced`.
+record_custom_profile_isolation() { # toolchain exit_status preserved [log-tail]
+  local toolchain=$1 exit_status=$2 preserved=$3 log_tail=${4:-}
+  if ((exit_status != 0)); then
+    if [[ -n "$log_tail" ]]; then
+      fail_assertion "$toolchain" custom_profile_isolation \
+        "the --profile custom clean failed with exit status $exit_status: $log_tail"
+    else
+      fail_assertion "$toolchain" custom_profile_isolation \
+        "the --profile custom clean failed with exit status $exit_status"
+    fi
+  elif [[ "$preserved" == "yes" ]]; then
+    pass "$toolchain" custom_profile_isolation "custom removed; debug preserved"
+  else
+    fail_assertion "$toolchain" custom_profile_isolation \
+      "the --profile custom selector crossed the profile boundary (custom/app-a still present or debug/app-b missing)"
+  fi
+}
+
 # Every profile-qualified version owes the same claims, and they are written
 # against the *product's own* command shape rather than a convenient one.
 # `cleanup::clean_args` builds exactly:
@@ -405,7 +486,7 @@ qualify_profile() {
   local cargo_cmd=(rustup run "$toolchain" cargo)
   local manifest="$fixture/Cargo.toml"
 
-  ensure_built "$toolchain" "$fixture" || return 0
+  require_phase_built "$toolchain" "$fixture" profile || return 0
 
   # A1: a profile dry run must report paths and remove nothing.
   local before after_dry
@@ -433,10 +514,14 @@ qualify_profile() {
   fi
 
   # A3: a custom profile is selected by name, not by approximation.
-  (cd "$fixture" && "${cargo_cmd[@]}" clean --offline --locked --manifest-path "$manifest" --target-dir "$target" --profile custom) >"$fixture/profile-custom.txt" 2>&1 || true
+  local custom_status=0
+  (cd "$fixture" && "${cargo_cmd[@]}" clean --offline --locked --manifest-path "$manifest" --target-dir "$target" --profile custom) >"$fixture/profile-custom.txt" 2>&1 || custom_status=$?
+  local custom_preserved=no
   if [[ ! -e "$target/custom/app-a" && -e "$target/debug/app-b" ]]; then
-    pass "$toolchain" custom_profile_isolation "custom removed; debug preserved"
+    custom_preserved=yes
   fi
+  record_custom_profile_isolation "$toolchain" "$custom_status" "$custom_preserved" \
+    "$(tail -1 "$fixture/profile-custom.txt")"
 
   # A4: a configured build.target-dir is honoured. This is the one claim that has
   # to come from inside the fixture, and it deliberately does NOT pass
@@ -497,7 +582,7 @@ qualify_package() {
   local cargo_cmd=(rustup run "$toolchain" cargo)
   local manifest="$fixture/Cargo.toml"
 
-  ensure_built "$toolchain" "$fixture" || return 0
+  require_phase_built "$toolchain" "$fixture" package || return 0
 
   local before after_dry
   before=$(cd "$fixture" && find "$target" -type f -print | LC_ALL=C sort)

@@ -33,15 +33,17 @@ fn path_with(prefix: &std::path::Path) -> std::ffi::OsString {
 }
 
 /// Invoke the real `cargo` binary without inheriting workspace-wide output
-/// redirects (`CARGO_TARGET_DIR` / `CARGO_BUILD_BUILD_DIR`). CI sandboxes and
-/// agent environments often set those globally; a fixture `cargo build` would
-/// then land outside `project/target/` and the contract test's size assertion
-/// would fail even though Cargo succeeded.
+/// redirects (`CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET_DIR`,
+/// `CARGO_BUILD_BUILD_DIR`). CI sandboxes and agent environments often set
+/// those globally; a fixture `cargo build` would then land outside
+/// `project/target/` and the contract test's size assertion would fail even
+/// though Cargo succeeded.
 fn real_cargo_command() -> Command {
     let mut cmd = Command::new(
         std::env::var_os("CARGO").unwrap_or_else(|| std::ffi::OsString::from("cargo")),
     );
     cmd.env_remove("CARGO_TARGET_DIR");
+    cmd.env_remove("CARGO_BUILD_TARGET_DIR");
     cmd.env_remove("CARGO_BUILD_BUILD_DIR");
     cmd
 }
@@ -380,8 +382,9 @@ mod control_character_names {
 /// `explicit` to `routine` and the operator's real project trees joined the
 /// selected roots.
 ///
-/// The launch context separates the two forms: Cargo exports `CARGO` to the
-/// external subcommand it runs, and a direct invocation does not.
+/// The launch context separates the forms: Cargo exports `CARGO` to the
+/// external subcommand it runs, a direct invocation does not have it, and a
+/// `cargo run` child carries both `CARGO` and package-context variables.
 ///
 /// Platform scope: the Cargo stub this uses is a POSIX `/bin/sh` script, so
 /// the case is Unix-only — a lane that could not run the stub would prove
@@ -398,7 +401,7 @@ fn a_direct_cleanme_root_stays_a_bounded_scope() {
     let config = temp.path().join("config.toml");
     fs::write(&config, "[scan]\nrecency_seconds = 300\n").unwrap();
 
-    let run = |launched_by_cargo: bool| {
+    let run = |launch: &str| {
         let mut command = common::cleanme_command();
         // The ROOT comes first on purpose: the token Cargo injects is argv[1],
         // so a ROOT anywhere else would never be the token in question.
@@ -417,17 +420,30 @@ fn a_direct_cleanme_root_stays_a_bounded_scope() {
             .env("FIXTURE_TARGET", named.join("target"))
             .env("CARGO_LOG", temp.path().join("cargo.log"))
             .env("CARGO_ARGS_LOG", temp.path().join("cargo-args.log"))
+            // Do not inherit the host's Cargo context: the test models each
+            // launch form explicitly.
+            .env_remove("CARGO_MANIFEST_DIR")
+            .env_remove("CARGO_MANIFEST_PATH")
+            .env_remove("CARGO_PKG_NAME")
             .current_dir(temp.path());
-        if launched_by_cargo {
-            command.env("CARGO", "cargo");
-        } else {
-            command.env_remove("CARGO");
+        match launch {
+            "direct" => {
+                command.env_remove("CARGO");
+            }
+            "cargo-external" => {
+                command.env("CARGO", "cargo");
+            }
+            "cargo-run" => {
+                command.env("CARGO", "cargo");
+                command.env("CARGO_MANIFEST_DIR", temp.path());
+            }
+            other => panic!("unknown launch context {other}"),
         }
         command.output().unwrap()
     };
 
     // The direct form: the token is the operator's ROOT, not Cargo's.
-    let direct = run(false);
+    let direct = run("direct");
     assert!(
         direct.status.success(),
         "stdout: {}\nstderr: {}",
@@ -461,10 +477,31 @@ fn a_direct_cleanme_root_stays_a_bounded_scope() {
         "the sibling's bytes must be untouched: {json}"
     );
 
-    // The Cargo form, by contrast, loses the injected token and stays Routine.
-    // Only the scope label is asserted: the Routine scope spans the machine,
-    // so its root list is not a machine-independent fact.
-    let external = run(true);
+    // A `cargo run -- cleanme` child also carries `CARGO`, but its Cargo
+    // package context means the token was not injected by an external
+    // subcommand; the conservative direction keeps the operator's bounded root.
+    let cargo_run = run("cargo-run");
+    assert!(
+        cargo_run.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&cargo_run.stdout),
+        String::from_utf8_lossy(&cargo_run.stderr)
+    );
+    let cargo_run_json: serde_json::Value = serde_json::from_slice(&cargo_run.stdout).unwrap();
+    assert_eq!(
+        cargo_run_json["scope"], "explicit",
+        "a `cargo run` child must keep the token as a bounded ROOT: {cargo_run_json}"
+    );
+    assert_eq!(
+        cargo_run_json["result"]["selected_roots"],
+        serde_json::json!([named_canonical.to_str().unwrap()]),
+        "only the named root is a candidate: {cargo_run_json}"
+    );
+
+    // The Cargo external-subcommand form, by contrast, loses the injected token
+    // and stays Routine. Only the scope label is asserted: the Routine scope
+    // spans the machine, so its root list is not a machine-independent fact.
+    let external = run("cargo-external");
     assert!(
         external.status.success(),
         "stdout: {}\nstderr: {}",
@@ -1810,6 +1847,12 @@ impl MaintenanceFixture {
         command
             .env("PATH", &path)
             .env("CARGO_REAL", real_cargo)
+            // A plain-shell `cargo cleanme` has no package context; Cargo
+            // passes inherited package variables through to an external
+            // subcommand, so the `cargo test` ones must not leak in.
+            .env_remove("CARGO_MANIFEST_DIR")
+            .env_remove("CARGO_MANIFEST_PATH")
+            .env_remove("CARGO_PKG_NAME")
             .env("FIXTURE_ROOT", &self.root)
             .env("FIXTURE_TARGET", &self.target)
             .env("CARGO_LOG", &self.log)
@@ -2180,6 +2223,10 @@ fn routine_bare_dry_run_and_execute_use_real_cargo_on_default_seed() {
             .env("HOME", &home)
             .env("CARGO_HOME", &cargo_home)
             .env("PATH", &path)
+            // Model a plain-shell external subcommand: no package context.
+            .env_remove("CARGO_MANIFEST_DIR")
+            .env_remove("CARGO_MANIFEST_PATH")
+            .env_remove("CARGO_PKG_NAME")
             // M014: anchor the bare invocation's selection to this scenario's
             // working directory.
             .current_dir(&home)
@@ -3978,6 +4025,9 @@ impl StaleLearnedFixture {
             .env("HOME", &self.home)
             .env("XDG_STATE_HOME", &self.state_home)
             .env("CARGO_REAL", real_cargo)
+            .env_remove("CARGO_MANIFEST_DIR")
+            .env_remove("CARGO_MANIFEST_PATH")
+            .env_remove("CARGO_PKG_NAME")
             .env("FIXTURE_ROOT", &self.sibling)
             .env("FIXTURE_TARGET", &self.target)
             .env("CARGO_LOG", &self.log)
@@ -4659,6 +4709,101 @@ impl WorkingDirectoryScopeFixture {
             .output()
             .unwrap()
     }
+}
+
+/// D13: `scan.ignore` reaches automatic cleanup discovery (the candidate
+/// listing and the engine), while an explicit `ROOT` and a configured
+/// `scan.root` keep their documented bypass.
+#[cfg(unix)]
+#[test]
+fn cleanup_applies_scan_ignore_to_routine_but_bypasses_it_for_explicit_scopes() {
+    let fixture = WorkingDirectoryScopeFixture::new();
+    let write_config = |name: &str, extra: &str| {
+        let config = fixture.case.join(name);
+        fs::write(&config, format!("[scan]\nrecency_seconds = 300\n{extra}")).unwrap();
+        config
+    };
+    let quoted = |path: &std::path::Path| {
+        toml::Value::String(path.to_str().unwrap().to_string()).to_string()
+    };
+    let ignore = format!("ignore = [{}]\n", quoted(&fixture.project));
+    let ignored_config = write_config("config-ignore.toml", &ignore);
+    let rooted_config = write_config(
+        "config-root-ignore.toml",
+        &format!("root = {}\n{ignore}", quoted(&fixture.sandbox)),
+    );
+    let run = |config: &std::path::Path, cwd: &std::path::Path, args: &[&str]| {
+        let mut command = common::cleanme_command();
+        command.args([
+            "--config",
+            config.to_str().unwrap(),
+            "--no-progress",
+            "--format",
+            "json",
+            "--dry-run",
+        ]);
+        command.args(args);
+        command
+            .env("HOME", &fixture.home)
+            .env("XDG_STATE_HOME", &fixture.state_home)
+            .env("PATH", path_with(&fixture.bin))
+            .env("FIXTURE_ROOT", &fixture.project)
+            .env("FIXTURE_TARGET", &fixture.target)
+            .env("CARGO_LOG", &fixture.log)
+            .env("CARGO_ARGS_LOG", &fixture.args_log)
+            .current_dir(cwd)
+            .output()
+            .unwrap()
+    };
+    let simulated = |output: &std::process::Output| -> serde_json::Value {
+        assert!(
+            output.status.success(),
+            "stdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+
+    // Premise: without `scan.ignore` the bare routine run finds the project.
+    let control = simulated(&run(&fixture.config, &fixture.sandbox, &[]));
+    assert_eq!(control["scope"], "routine", "{control}");
+    assert_eq!(
+        control["result"]["summary"]["simulated"], 1,
+        "premise: the routine scope otherwise sees the project: {control}"
+    );
+
+    // Active filters: the ignored project is pruned from routine discovery.
+    let routine = simulated(&run(&ignored_config, &fixture.sandbox, &[]));
+    assert_eq!(routine["scope"], "routine", "{routine}");
+    assert_eq!(
+        routine["result"]["summary"]["simulated"], 0,
+        "scan.ignore must reach the bare routine cleanup: {routine}"
+    );
+    assert!(
+        routine["result"]["units"].as_array().unwrap().is_empty(),
+        "no unit for the ignored project: {routine}"
+    );
+
+    // Explicit ROOT bypasses the filters.
+    let explicit = simulated(&run(
+        &ignored_config,
+        &fixture.sandbox,
+        &[fixture.sandbox.to_str().unwrap()],
+    ));
+    assert_eq!(explicit["scope"], "explicit", "{explicit}");
+    assert_eq!(
+        explicit["result"]["summary"]["simulated"], 1,
+        "an explicit ROOT bypasses scan.ignore: {explicit}"
+    );
+
+    // Configured scan.root bypasses the filters too.
+    let configured = simulated(&run(&rooted_config, &fixture.sandbox, &[]));
+    assert_eq!(configured["scope"], "explicit", "{configured}");
+    assert_eq!(
+        configured["result"]["summary"]["simulated"], 1,
+        "a configured scan.root bypasses scan.ignore: {configured}"
+    );
 }
 
 /// ADR 009: a maintenance run from a directory outside the Routine scope

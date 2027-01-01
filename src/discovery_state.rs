@@ -465,9 +465,15 @@ pub fn reconcile_scoped(
         if !path_is_under(&project, &scope) || !automatic_root_is_maintainable(&project, home) {
             continue;
         }
+        // Promote to the containing directory only when the promotion stays
+        // inside the scan scope; otherwise a scan of the project directory
+        // itself would promote to a parent the walk never covered and learn
+        // nothing at all.
         let candidate = project
             .parent()
-            .filter(|parent| Some(*parent) != home && !is_broad_root(parent))
+            .filter(|parent| {
+                Some(*parent) != home && !is_broad_root(parent) && path_is_under(parent, &scope)
+            })
             .map(Path::to_path_buf)
             .unwrap_or(project);
         if is_broad_root(&candidate) || !automatic_root_is_maintainable(&candidate, home) {
@@ -1521,6 +1527,34 @@ mod tests {
                 .any(|root| root.path == inside || root.path == scope),
             "the scoped walk must learn the observed project: {:?}",
             next.learned_roots
+        );
+    }
+
+    #[test]
+    fn scoped_reconcile_of_a_project_directory_learns_the_project_itself() {
+        let home = tempfile::tempdir().unwrap();
+        let container = home.path().join("ws");
+        let project = container.join("proj");
+        fs::create_dir_all(&project).unwrap();
+        let next = reconcile_scoped(
+            &DiscoveryState::default(),
+            &[ProjectObservation {
+                manifest: project.join("Cargo.toml"),
+                workspace: Some(project.clone()),
+            }],
+            &project,
+            true,
+            20,
+            Some(home.path()),
+        );
+        let project = fs::canonicalize(&project).unwrap();
+        assert_eq!(
+            next.learned_roots
+                .iter()
+                .map(|root| root.path.as_path())
+                .collect::<Vec<_>>(),
+            vec![project.as_path()],
+            "scanning a project directory itself must learn the project, not drop it because its parent is outside the scope"
         );
     }
 

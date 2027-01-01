@@ -894,8 +894,10 @@ const CARGO_EXTERNAL_TOKEN: &str = "cleanme";
 /// bounded cleanup into a machine-wide one.
 ///
 /// Cargo exports `CARGO` in the environment of an external subcommand, and a
-/// direct invocation does not, so the launch context is observable and the
-/// strip fires only for a process Cargo actually launched.
+/// direct invocation does not; a `cargo run` child exports it too, so the
+/// package-context variables must also be absent. The launch context is
+/// therefore observable and the strip fires only for a process Cargo launched
+/// as an external subcommand.
 pub fn normalize_cargo_argv(args: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
     normalize_cargo_argv_with(args, launched_by_cargo())
 }
@@ -917,13 +919,22 @@ pub fn normalize_cargo_argv_with(
     argv
 }
 
-/// Whether Cargo launched this process.
+/// Whether Cargo launched this process as an external subcommand.
 ///
 /// Cargo exports `CARGO` — the path of the Cargo binary — to the external
-/// subcommand it runs. A direct invocation of `cargo-cleanme` does not have it,
-/// so the variable separates the two launch forms.
+/// subcommand it runs, and a direct invocation does not have it. `CARGO` alone
+/// does not separate the launch forms, though: `cargo run` also exports it.
+/// Cargo sets package-context variables (`CARGO_MANIFEST_DIR`,
+/// `CARGO_MANIFEST_PATH`, `CARGO_PKG_NAME`) for a crate-launched child but not
+/// for an external subcommand, so any of them present means the process was
+/// launched inside a package and the injected token must not be stripped. The
+/// conservative direction is deliberate: failing to strip leaves `cleanme` as a
+/// bounded ROOT instead of silently widening it to the Routine scope.
 fn launched_by_cargo() -> bool {
     std::env::var_os("CARGO").is_some()
+        && std::env::var_os("CARGO_MANIFEST_DIR").is_none()
+        && std::env::var_os("CARGO_MANIFEST_PATH").is_none()
+        && std::env::var_os("CARGO_PKG_NAME").is_none()
 }
 
 /// Resolve a user-supplied `cargo cleanme ROOT` against the invocation
@@ -945,7 +956,25 @@ pub fn absolutize_root(root: &Path) -> Result<PathBuf, crate::error::AppError> {
         path: root.display().to_string(),
         reason: format!("cannot resolve current directory: {e}"),
     })?;
-    Ok(absolutize_relative(&base, root))
+    absolutize_against(&base, root)
+}
+
+/// Resolve `root` against `base` and require an absolute result.
+///
+/// A Windows drive-relative root such as `D:work` has no base on the current
+/// drive when `base` sits on another drive. Returning it still relative would
+/// break the absolute-root invariant later with a generic error, so it is
+/// rejected here as an `InvalidRoot` naming the ambiguity.
+fn absolutize_against(base: &Path, root: &Path) -> Result<PathBuf, crate::error::AppError> {
+    let resolved = absolutize_relative(base, root);
+    if resolved.is_absolute() {
+        return Ok(resolved);
+    }
+    Err(crate::error::AppError::InvalidRoot {
+        path: root.display().to_string(),
+        reason: "drive-relative root has no base on the current drive; spell an absolute root such as D:\\path"
+            .to_string(),
+    })
 }
 
 /// Deterministic absolutization against an explicit base directory.
@@ -960,6 +989,13 @@ pub fn absolutize_root_for_test(base: &Path, root: &Path) -> PathBuf {
     absolutize_relative(base, root)
 }
 
+fn prefix_names_equal(a: &std::ffi::OsStr, b: &std::ffi::OsStr) -> bool {
+    match (a.to_str(), b.to_str()) {
+        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+        _ => a == b,
+    }
+}
+
 pub(crate) fn absolutize_relative(base: &Path, relative: &Path) -> PathBuf {
     let mut out = if base.is_absolute() {
         base.to_path_buf()
@@ -969,7 +1005,21 @@ pub(crate) fn absolutize_relative(base: &Path, relative: &Path) -> PathBuf {
     for component in relative.components() {
         match component {
             Component::Prefix(part) => {
-                out = PathBuf::from(part.as_os_str());
+                // A drive-relative path such as `D:work` resolves against the
+                // current directory on drive `D`; when `out` already sits on
+                // that drive, keep it so the relative part joins the base.
+                // Otherwise the result is relative to another drive's current
+                // directory and `absolutize_against` rejects it.
+                let same_drive = out.components().next().is_some_and(|first| match first {
+                    Component::Prefix(existing) => {
+                        existing.kind() == part.kind()
+                            && prefix_names_equal(existing.as_os_str(), part.as_os_str())
+                    }
+                    _ => false,
+                });
+                if !same_drive {
+                    out = PathBuf::from(part.as_os_str());
+                }
             }
             Component::RootDir => {
                 out.push(component.as_os_str());
@@ -2639,13 +2689,10 @@ mod tests {
         for mode in ["--known", "--full"] {
             let direct =
                 Cli::try_parse_from(["cargo-cleanme", "clean", mode, "--dry-run"]).unwrap();
-            let external = Cli::try_parse_normalized_from(argv(&[
-                "cargo-cleanme",
-                "cleanme",
-                "clean",
-                mode,
-                "--dry-run",
-            ]))
+            let external = Cli::try_parse_from(normalize_cargo_argv_with(
+                argv(&["cargo-cleanme", "cleanme", "clean", mode, "--dry-run"]),
+                true,
+            ))
             .unwrap();
             assert_eq!(direct.invocation(), external.invocation());
         }
@@ -2835,6 +2882,28 @@ mod tests {
             PathBuf::from("/projects")
         };
         assert_eq!(absolutize_root(&absolute).unwrap(), absolute);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn same_drive_relative_root_resolves_against_the_base() {
+        let resolved = absolutize_against(Path::new(r"C:\Users\op"), Path::new("C:work"))
+            .expect("same-drive relative root resolves");
+        assert_eq!(resolved, PathBuf::from(r"C:\Users\op\work"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn different_drive_relative_root_is_rejected_as_ambiguous() {
+        let err = absolutize_against(Path::new(r"C:\Users\op"), Path::new("D:work"))
+            .expect_err("a root on another drive has no base to resolve against");
+        match err {
+            crate::error::AppError::InvalidRoot { path, reason } => {
+                assert_eq!(path, "D:work");
+                assert!(reason.contains("drive-relative"), "{reason}");
+            }
+            other => panic!("expected InvalidRoot, got {other:?}"),
+        }
     }
 
     #[test]

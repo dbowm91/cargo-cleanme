@@ -84,14 +84,37 @@ fn find_on_path(name: &str) -> Option<PathBuf> {
     None
 }
 
+#[cfg(unix)]
+unsafe extern "C" {
+    fn geteuid() -> u32;
+    fn getegid() -> u32;
+}
+
 fn runnable_file(path: &Path) -> bool {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        path.is_file()
-            && path
-                .metadata()
-                .is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+        use std::os::unix::fs::MetadataExt;
+        let Ok(meta) = path.metadata() else {
+            return false;
+        };
+        if !meta.is_file() {
+            return false;
+        }
+        let mode = meta.mode();
+        // SAFETY: geteuid and getegid take no arguments and are always
+        // available in POSIX libc; they cannot fail.
+        let (euid, egid) = unsafe { (geteuid(), getegid()) };
+        // Effective permission, not "some execute bit exists": a file the
+        // current user cannot execute would fail at launch instead of falling
+        // through to the next candidate. Supplementary groups are not
+        // consulted and are treated as other, a conservative false negative.
+        if meta.uid() == euid {
+            mode & 0o100 != 0
+        } else if meta.gid() == egid {
+            mode & 0o010 != 0
+        } else {
+            mode & 0o001 != 0
+        }
     }
     #[cfg(not(unix))]
     {
@@ -384,9 +407,50 @@ mod tests {
             "a VISUAL that cannot be executed must not hide EDITOR"
         );
         assert!(args.is_empty());
+
+        // Owner cannot execute this file even though an other-execute bit is
+        // set. Accepting it would fail with EACCES instead of falling through.
+        let other_only = program.path().join("other-only");
+        fs::write(&other_only, "#!/bin/sh\nexit 0\n").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&other_only, fs::Permissions::from_mode(0o001)).unwrap();
+        }
+        // SAFETY: this process runs exactly this one test.
+        unsafe {
+            std::env::set_var("VISUAL", &other_only);
+        }
+        let (resolved, args) = resolve_editor().unwrap();
+        assert_eq!(
+            resolved, editor,
+            "an owner-execute-less VISUAL must not hide EDITOR"
+        );
+        assert!(args.is_empty());
         unsafe {
             std::env::remove_var("VISUAL");
             std::env::remove_var("EDITOR");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn runnable_file_requires_the_effective_users_execute_bit() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let executable = dir.path().join("owner-executable");
+        fs::write(&executable, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(runnable_file(&executable), "owner execute bit is runnable");
+        let other_only = dir.path().join("other-executable");
+        fs::write(&other_only, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&other_only, fs::Permissions::from_mode(0o001)).unwrap();
+        assert!(
+            !runnable_file(&other_only),
+            "the owner cannot execute a file whose only execute bit belongs to other"
+        );
+        let no_execute = dir.path().join("not-executable");
+        fs::write(&no_execute, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&no_execute, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(!runnable_file(&no_execute));
     }
 }

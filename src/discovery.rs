@@ -468,10 +468,12 @@ pub fn discover_manifests_with_attribution(
             order,
         );
     }
-    let explicit = matches!(
-        policy.scope,
-        ScanScope::Explicit(_) | ScanScope::ExplicitRoots(_)
-    );
+    // Only a bounded `scan ROOT` (`Explicit`) bypasses `scan.ignore`
+    // unconditionally. `ExplicitRoots` is the cleanup-only boundary and honors
+    // the `DiscoveryFilters` its caller supplies: automatic Routine/Full
+    // cleanup applies the configured filters, explicit roots bypass them by
+    // passing `DiscoveryFilters::Bypassed`.
+    let explicit = matches!(policy.scope, ScanScope::Explicit(_));
     let mut visited_dirs = 0u64;
     let mut coverage_complete = true;
     for root in roots {
@@ -2728,6 +2730,47 @@ mod tests {
         expected.sort();
         assert_eq!(found.manifests, expected);
         assert_eq!(found.counters.user_ignore_prunes, 1, "only `other`");
+    }
+
+    /// The cleanup-only boundary (`ExplicitRoots`) honors active discovery
+    /// filters, while a bounded `scan ROOT` (`Explicit`) keeps its
+    /// unconditional bypass even when filters are supplied.
+    #[test]
+    fn explicit_roots_honors_active_filters_while_explicit_scope_bypasses_them() {
+        let d = tempdir().unwrap();
+        let root = fs::canonicalize(d.path()).unwrap();
+        let archive = root.join("archive");
+        project_fixtures(&root, &["keep"]);
+        project_fixtures(&archive, &["skipped"]);
+        let ignore = [archive.to_string_lossy().into_owned()];
+        let policy = |scope| EffectiveScanPolicy {
+            recency: std::time::Duration::from_secs(300),
+            scope,
+            discovery_filters: DiscoveryFilters::Active {
+                ignore: ignore.to_vec(),
+                unignore: Vec::new(),
+            },
+        };
+        let cleaned = discover_manifests(
+            &policy(ScanScope::ExplicitRoots(vec![root.clone()])),
+            &NoopObserver,
+        )
+        .unwrap();
+        assert_eq!(
+            cleaned.manifests,
+            vec![root.join("keep/Cargo.toml")],
+            "an automatic cleanup walk must prune scan.ignore subtrees"
+        );
+        let bounded =
+            discover_manifests(&policy(ScanScope::Explicit(root.clone())), &NoopObserver).unwrap();
+        assert_eq!(
+            bounded.manifests,
+            vec![
+                root.join("archive/skipped/Cargo.toml"),
+                root.join("keep/Cargo.toml"),
+            ],
+            "a bounded scan ROOT keeps its unconditional bypass"
+        );
     }
 
     #[test]

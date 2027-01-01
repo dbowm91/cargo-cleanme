@@ -58,8 +58,8 @@ Two more that recur:
    feeds it a known-bad sample and requires a failure. If you add a guard, the
    self-test is not optional.
 
-   The inventory is not uniform, and the inventory is the point: of the 17
-   scripts in `scripts/`, **11** implement `--self-test` and **6** do not —
+   The inventory is not uniform, and the inventory is the point: of the 20
+   scripts in `scripts/`, **14** implement `--self-test` and **6** do not —
    `gen-release-workflow-shape.py`, `post-release-smoke.sh`,
    `release-benchmark.py`, `smoke-release-candidate.py`,
    `validate-staged-release.py`, and `release-check.sh` itself, which
@@ -93,23 +93,23 @@ unnoticed while the test stayed green. The test asserted "the port is in
 range"; the test needed was "the process really was the one under test".
 
 Generalised: before trusting a test, ask **"what input makes this fail?"** If
-you cannot produce one, the test is decoration. `cleanup.rs` contains several
-tests of exactly that shape — `metadata_failure_blocks_boundary_with_zero_spawns`
-(`src/cleanup.rs:5751`) and
+you cannot produce one, the test is decoration. `cleanup.rs` contains tests of
+exactly that shape — `environment_change_blocks_remaining_units`
+(`src/cleanup.rs:8739`) and
 `violated_admission_premise_blocks_with_zero_cargo_spawns`
-(`src/cleanup.rs:9538`) — whose comments are worth reading before writing
+(`src/cleanup.rs:9603`) — whose comments are worth reading before writing
 anything in that module.
 
 ## What only a subprocess can prove
 
-Three modules have **zero** inline tests: `main.rs`, `error.rs`, and `lib.rs`.
-That is a real gap, not an oversight, and it is deliberate in part: the
-composition, argv, and exit-code paths are only observable from outside the
-process.
+The only modules with **zero** inline tests are `error.rs` and `lib.rs`.
+`main.rs` carries 20 inline tests for the orchestrator's own decisions, but its
+composition, argv, and exit-code paths are still only observable from outside
+the process.
 
-`output.rs` is no longer on that list — it has 21 inline tests — and neither is
-`domain.rs`, which has 1. Do not add either back to the list: the list is the
-set of modules where `grep 'mod tests'` finds nothing, and it is re-derived from
+`output.rs` is not on the zero-test list — it has 28 inline tests — and neither
+is `domain.rs`, which has 1. Do not add any of them back to the list: the list
+is the set of modules whose test count is zero, and it is re-derived from
 `src/`, not remembered.
 
 So:
@@ -120,31 +120,32 @@ So:
 | argv normalization, exit code, stdout/stderr split, one-JSON-object | a `#[test]` in `tests/cli_contract.rs` or `tests/end_to_end.rs` |
 | an installer, transport, or toolchain version | the fixture suite / external smoke |
 
-Do not write an inline `#[test]` for `main.rs` composition. Add a subprocess
-case. The contract suite pins **three** exit codes — `0`, `1`, and `2` — so a
-usage error that silently became exit `1` or `0` fails the build. Widening that
-set is valuable.
+Prefer a subprocess case for anything that spans the composition root end to
+end; an inline `main.rs` test pins one orchestrator decision. The contract suite
+pins **three** exit codes — `0`, `1`, and `2` — so a usage error that silently
+became exit `1` or `0` fails the build. Widening that set is valuable.
 
 ## Coverage shape, honestly
 
-**685** inline `#[test]` functions are **declared** in `src/`; **683** compile
-and run on Linux x86_64. Two are excluded there: one `#[cfg(windows)]`
+**697** inline `#[test]` functions are **declared** in `src/`; **693** compile
+and run on Linux x86_64. Four are excluded there: two `#[cfg(windows)]`
+(`src/cli.rs:2887`, `src/cli.rs:2895`), one `#[cfg(windows)]`
 (`src/config.rs:883`) and one `#[cfg(any(target_os = "macos", windows))]`
-(`src/discovery.rs:1746`). A further **55** carry `#[cfg(unix)]` and **5** are
-Linux-only (`src/config.rs:1329`, `src/discovery.rs:1766`, `src/output.rs:302`,
-`src/traverse.rs:1567` and `src/workspace.rs:7045`, whose fixtures write a
+(`src/discovery.rs:1748`). A further **56** carry `#[cfg(unix)]` and **5** are
+Linux-only (`src/config.rs:1329`, `src/discovery.rs:1768`, `src/output.rs:302`,
+`src/traverse.rs:1567` and `src/workspace.rs:7047`, whose fixtures write a
 file name that is not valid UTF-8), so the three hosted lanes compile
-**683 of 685 on Linux x86_64** (682 on the aarch64 Linux host, which also
-excludes the x86_64-only `src/config.rs:1329`), **625 of 685 on Windows**, and
-**679 of 685 on macOS** — `#[cfg(unix)]` is true *on* macOS, which is the half
-people get wrong. On Windows, 60 of the 685 are excluded: the 55 unix-gated
+**693 of 697 on Linux x86_64** (692 on the aarch64 Linux host, which also
+excludes the x86_64-only `src/config.rs:1329`), **636 of 697 on Windows**, and
+**689 of 697 on macOS** — `#[cfg(unix)]` is true *on* macOS, which is the half
+people get wrong. On Windows, 61 of the 697 are excluded: the 56 unix-gated
 tests and the five Linux-only ones. A green
 local run is not a green run elsewhere — that is what the OS matrix in `ci.yml`
 is for, and why `check-fixture-portability.py` exists to catch a *new* ungated
 fixture before a lane disagrees about it.
 
 > **Count the tests a gate excludes, not the gates.** A naive "the `#[cfg(unix)]`
-> immediately above `#[test]`" grep finds 41 of the **55** tests a `#[cfg(unix)]`
+> immediately above `#[test]`" grep finds 42 of the **56** tests a `#[cfg(unix)]`
 > gate actually excludes, because Rust allows `#[test]` to come *before* the
 > gate (`src/policy.rs:853-854` does exactly that, and thirteen more do).
 > Derive these numbers with a brace-tracking parser that
@@ -154,11 +155,11 @@ fixture before a lane disagrees about it.
 > test binaries for `x86_64-pc-windows-gnu` and confirm they carry exactly the
 > derived set.
 
-State which number you mean. "685 tests" (declared) and "683 passing" (on
+State which number you mean. "697 tests" (declared) and "693 passing" (on
 Linux x86_64) are both true, and a record that gives one while meaning the other is
 ambiguous in the direction that matters.
 
-Of the 685, **38.5% live in two modules** (`cleanup.rs` 165, `workspace.rs` 99).
+Of the 697, **38.0% live in two modules** (`cleanup.rs` 166, `workspace.rs` 99).
 That concentration is a direct consequence of the architecture: cleanup and
 workspace resolution are where the invariants are. It is not a balanced suite,
 and a flat count would hide that. A change to a small module can be genuinely

@@ -93,27 +93,51 @@ def comment_lines(text: str) -> list[tuple[int, str]]:
     """Every comment line in the text, with its line number.
 
     String and char literals are skipped, so a string that happens to hold
-    "ADR 007" is not a comment. Block comments are nested, as Rust allows.
+    "ADR 007" is not a comment. Block comments are nested, as Rust allows; only
+    their text is captured, and scanning resumes with normal code after the
+    closing delimiter so following code is never reported as comment text.
     """
-    found: list[tuple[int, str]] = []
+    segments: dict[int, list[str]] = {}
+
+    def record(lineno: int, fragment: str) -> None:
+        if fragment:
+            segments.setdefault(lineno, []).append(fragment)
+
     i = 0
     n = len(text)
     line = 1
-    in_block = False
+    block_depth = 0
     while i < n:
         ch = text[i]
         if ch == "\n":
             line += 1
             i += 1
             continue
-        if in_block:
-            end = text.find("\n", i)
-            segment = text[i:] if end == -1 else text[i:end]
-            found.append((line, segment))
-            if end == -1:
-                break
-            line += 1
-            i = end + 1
+        if block_depth > 0:
+            if text.startswith("/*", i):
+                block_depth += 1
+                record(line, "/*")
+                i += 2
+                continue
+            if text.startswith("*/", i):
+                block_depth -= 1
+                record(line, "*/")
+                i += 2
+                continue
+            # Capture ordinary block-comment text up to the next delimiter or
+            # newline: the closing delimiter may sit on this same line.
+            candidates = [
+                position
+                for position in (
+                    text.find("\n", i),
+                    text.find("/*", i),
+                    text.find("*/", i),
+                )
+                if position != -1
+            ]
+            stop = min(candidates) if candidates else n
+            record(line, text[i:stop])
+            i = stop
             continue
         if ch == '"':
             i = _skip_string(text, i)
@@ -123,19 +147,20 @@ def comment_lines(text: str) -> list[tuple[int, str]]:
             continue
         if ch == "/" and i + 1 < n and text[i + 1] == "/":
             end = text.find("\n", i)
-            segment = text[i:] if end == -1 else text[i:end]
-            found.append((line, segment))
+            fragment = text[i:] if end == -1 else text[i:end]
+            record(line, fragment)
             if end == -1:
                 break
-            i = end
+            line += 1
+            i = end + 1
             continue
         if ch == "/" and i + 1 < n and text[i + 1] == "*":
-            in_block = True
-            found.append((line, text[i:]))
+            block_depth = 1
+            record(line, "/*")
             i += 2
             continue
         i += 1
-    return found
+    return [(lineno, " ".join(parts)) for lineno, parts in sorted(segments.items())]
 
 
 def _skip_string(text: str, start: int) -> int:
@@ -307,6 +332,40 @@ def self_test() -> int:
 
     # An identifier inside a block comment.
     expect("block comment", "/* M014: the elsewhere case reports skipped rows */\n", True)
+
+    # A block comment spans lines; only the comment lines are scanned and the
+    # identifier keeps its own line number instead of being reported on the
+    # opening line.
+    multiline = scan_text("/*\nM018: the walk is per root\n*/\n", "sample.rs")
+    if multiline != [
+        "sample.rs:2: comment names a planning identifier: M018"
+    ]:
+        failures.append(
+            f"multi-line block comment: expected the finding on line 2, got {multiline}"
+        )
+
+    # Rust nests block comments: an inner delimiter must not close the outer.
+    nested = scan_text(
+        '/* outer /* C003 inner */ still C004 */ let label = "M018";\n',
+        "sample.rs",
+    )
+    if (
+        len(nested) != 1
+        or "C003" not in nested[0]
+        or "C004" not in nested[0]
+        or "M018" in nested[0]
+    ):
+        failures.append(
+            f"nested block comment: expected only the block's identifiers, got {nested}"
+        )
+
+    # A block comment closes and scanning resumes in code: a quoted identifier
+    # after the block is a string literal, not a comment.
+    expect(
+        "code after a block comment is not comment text",
+        '/* plain */ let label = "ADR 007";\n',
+        False,
+    )
 
     # An identifier at the end of a comment line.
     expect("trailing identifier", "// the unit is skipped (C003)\n", True)

@@ -243,25 +243,65 @@ WRITE_MARKERS = (
 )
 
 
+def _body_opening_line(lines: list[str], fn_line: int, fn_col: int) -> int | None:
+    """Line index of a function body's opening brace, or None if bodyless.
+
+    A rustfmt-wrapped signature puts the brace on a later line, so only the
+    `fn` line itself cannot be required to end with one. Parenthesis and
+    bracket depth are tracked so a `;` in an array type (`-> [u8; 4]`) is not
+    mistaken for a bodyless declaration; a top-level `;` before any brace means
+    the declaration has no body to inspect.
+    """
+    parens = 0
+    brackets = 0
+    for line_index in range(fn_line, min(len(lines), fn_line + 40)):
+        line = lines[line_index]
+        index = fn_col if line_index == fn_line else 0
+        while index < len(line):
+            char = line[index]
+            if char == "/" and index + 1 < len(line) and line[index + 1] == "/":
+                break
+            if char == "(":
+                parens += 1
+            elif char == ")" and parens > 0:
+                parens -= 1
+            elif char == "[":
+                brackets += 1
+            elif char == "]" and brackets > 0:
+                brackets -= 1
+            elif parens == 0 and brackets == 0:
+                if char == "{":
+                    return line_index
+                if char == ";":
+                    return None
+            index += 1
+    return None
+
+
 def function_blocks(lines: list[str]) -> list[tuple[int, int]]:
     """`(attribute_start, body_end)` for every `fn`, by brace matching.
 
     Rust test bodies nest, so counting braces is the only reliable way to tell
-    that a write belongs to the same function as a raw-byte name.
+    that a write belongs to the same function as a raw-byte name. A wrapped
+    signature's brace is found on a later line, and a bodyless `fn ...;`
+    declaration is skipped because it has no body to inspect.
     """
     blocks: list[tuple[int, int]] = []
     for index, line in enumerate(lines):
         match = re.search(r"\bfn\s+[A-Za-z0-9_]+", line)
-        if not match or not line.rstrip().endswith("{"):
+        if not match:
+            continue
+        body_start = _body_opening_line(lines, index, match.start())
+        if body_start is None:
             continue
         depth = 0
-        end = index
-        for cursor in range(index, len(lines)):
+        end = body_start
+        for cursor in range(body_start, len(lines)):
             depth += lines[cursor].count("{") - lines[cursor].count("}")
-            if depth <= 0 and cursor > index:
+            if depth <= 0 and cursor > body_start:
                 end = cursor
                 break
-            if depth == 0 and cursor == index and "{" in lines[cursor] and "}" in lines[cursor]:
+            if depth == 0 and cursor == body_start and "{" in lines[cursor] and "}" in lines[cursor]:
                 end = cursor
                 break
         else:
@@ -429,6 +469,52 @@ def self_test() -> list[str]:
         "    std::fs::write(name, b\"\").unwrap();\n"
         "}\n",
         False,
+    )
+    case(
+        "a wrapped signature gated to unix is still flagged",
+        "target/fixture-portability-selftest/wrapped_bad_unix_gate.rs",
+        "#[test]\n"
+        "#[cfg(unix)]\n"
+        "fn writes_a_raw_byte_name(\n"
+        "    value: &str,\n"
+        ") {\n"
+        "    use std::os::unix::ffi::OsStrExt;\n"
+        "    let name = std::ffi::OsStr::from_bytes(b\"weird-\\xff\");\n"
+        "    std::fs::write(name, b\"\").unwrap();\n"
+        "}\n",
+        True,
+    )
+    case(
+        "a wrapped signature gated to Linux stays clean",
+        "target/fixture-portability-selftest/wrapped_good_linux_gate.rs",
+        "#[test]\n"
+        '#[cfg(target_os = "linux")]\n'
+        "fn writes_a_raw_byte_name(\n"
+        "    value: &str,\n"
+        ") {\n"
+        "    use std::os::unix::ffi::OsStrExt;\n"
+        "    let name = std::ffi::OsStr::from_bytes(b\"weird-\\xff\");\n"
+        "    std::fs::write(name, b\"\").unwrap();\n"
+        "}\n",
+        False,
+    )
+    case(
+        "a bodyless fn declaration before a wrapped gated function is skipped cleanly",
+        "target/fixture-portability-selftest/bodyless_then_wrapped.rs",
+        "trait Declared {\n"
+        "    fn declared(\n"
+        "        value: &str,\n"
+        "    );\n"
+        "}\n"
+        "#[test]\n"
+        "#[cfg(unix)]\n"
+        "fn writes_a_raw_byte_name(\n"
+        "    value: &str,\n"
+        ") {\n"
+        "    let name = std::ffi::OsStr::from_bytes(b\"weird-\\xff\");\n"
+        "    std::fs::write(name, b\"\").unwrap();\n"
+        "}\n",
+        True,
     )
     case(
         "a raw-byte name with no platform gate at all is accepted (it cannot run anywhere)",

@@ -273,13 +273,30 @@ def main() -> int:
                 if not binary.is_file():
                     fail(f"manifest lists {name}, which is not in the draft")
                     continue
+                # Both fields are required: a missing size or digest used to
+                # skip the comparison and still report agreement with the
+                # bytes, which is the stale-build blind spot this check exists
+                # to close.
                 size = artifact.get("size")
-                if size is not None and int(size) != binary.stat().st_size:
-                    fail(f"manifest size for {name}: {size} != {binary.stat().st_size}")
+                if size is None:
+                    fail(f"manifest entry for {name} has no size")
+                else:
+                    try:
+                        parsed_size = int(size)
+                    except (TypeError, ValueError):
+                        fail(f"manifest size for {name} is not an integer: {size!r}")
+                    else:
+                        actual_size = binary.stat().st_size
+                        if parsed_size != actual_size:
+                            fail(
+                                f"manifest size for {name}: {parsed_size} != {actual_size}"
+                            )
                 declared = artifact.get("sha256")
-                if declared:
+                if not isinstance(declared, str) or not declared:
+                    fail(f"manifest entry for {name} has a missing or malformed sha256")
+                else:
                     actual = digests.get(name) or sha256_of(binary)
-                    if str(declared).lower() != actual:
+                    if declared.lower() != actual:
                         fail(f"manifest digest for {name} disagrees with the bytes")
             for asset in expected:
                 if asset not in seen:

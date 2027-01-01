@@ -182,7 +182,7 @@ command substitutions and `$(...)` subexpressions visible, so prose mentioning
 markers are checked against the comment-stripped code
 (`scripts/check-installer-contract.py:661-663`), so a quoted executable flag
 such as `CURL_FLAGS="--insecure"` still fails while a comment mentioning it does
-not; the self-test (`:814`, cases around `:1097-1135`) pins both directions.
+not; the self-test (`:824`, cases around `:1107-1145`) pins both directions.
 
 ### 3.1 `packaging/install.sh`
 
@@ -601,10 +601,10 @@ Two details carry real weight. The **toolchain is pinned to an exact version**,
 (`scripts/check-release-contract.py:64-150`) exists to enforce, and the CI
 comment calls it "the gate that keeps a rebuild of one tag from using a
 different compiler." The check now parses the generated workflow structurally:
-`_rust_toolchain_actions` (`:782`) finds both block and flow-map action steps and
+`_rust_toolchain_actions` (`:792`) finds both block and flow-map action steps and
 reads the action's direct `with:` toolchain through `_action_toolchain_input`
-(`:743`), while `_run_commands` (`:814`) scans comment-stripped `run` scripts.
-Its self-test (`:1015`) rejects a missing action input, a sibling `env:
+(`:743`), while `_run_commands` (`:824`) scans comment-stripped `run` scripts.
+Its self-test (`:1025`) rejects a missing action input, a sibling `env:
 toolchain`, a commented-out toolchain, a mismatched or empty input, and floating
 `+stable` run commands, while accepting a matching flow-map action. And **every
 build is `--locked` and `--package cargo-cleanme --bin cargo-cleanme`**, so the
@@ -826,7 +826,8 @@ Its six checks, in the script's own order:
 3. **Manifest agreement** — `release-manifest.json` must agree with the bytes for
    every asset it lists, by size and SHA-256, and must bind the exact tag and
    the commit the tag points at. A disagreement is treated as a stale-build
-   indicator.
+   indicator. C065 D6 makes both fields mandatory: a missing size or digest
+   fails rather than skipping the comparison (`scripts/validate-staged-release.py:276-300`).
 4. **Contract agreement** — asset names must be exactly what
    `release/eggpack/distribution.toml` expands to. Per the docstring, "This is
    the check that the installer and the updater point at the same release
@@ -846,8 +847,8 @@ this host" (6/6 against `v0.1.2`,
 
 **Stated limitation, from that same record:** step 6 runs **only on the host
 platform**. The script skips it on a non-POSIX host
-(`scripts/validate-staged-release.py:349-351`) and on a host whose own asset is
-not in the staged set (`scripts/validate-staged-release.py:359-361`); the record
+(`scripts/validate-staged-release.py:366-368`) and on a host whose own asset is
+not in the staged set (`scripts/validate-staged-release.py:376-378`); the record
 states the same thing at `c014-status.md:196` and `c014-status.md:212`. So the
 live, real-bytes installer evidence is single-platform; the five-target coverage
 for the installer contract comes from §3.4's fixtures and the
@@ -856,7 +857,7 @@ for the installer contract comes from §3.4's fixtures and the
 **One reporting defect to be aware of when reading its output.** The validator's
 `report()` collects its evidence notes and then discards them — the loop that
 would print them is `for message in notes: pass`
-(`scripts/validate-staged-release.py:442-443`). The *failures* are still printed
+(`scripts/validate-staged-release.py:459-460`). The *failures* are still printed
 and the exit code is still correct, so the gate is fail-closed; but the positive
 evidence it produced — the measured glibc floor per Linux target, the manifest
 agreement summary, the "installed bytes match the release asset digest exactly"
@@ -986,9 +987,9 @@ suite — rather than providing one of its own
 | `check-staged-validation-contract.py` | The staged-validation workflow's premises | **yes** |
 | `gen-release-workflow-shape.py` | Derives `workflow-shape.json` from the Eggpack inputs | no |
 | `post-release-smoke.sh` | The live self-update rehearsal | no |
-| `qualify-cargo-selectors.sh` | Real-Cargo selector characterization | **yes** |
+| `qualify-cargo-selectors.sh` | Real-Cargo selector characterization (`require_phase_built` `:437-445`, `record_custom_profile_isolation` `:452`; C065 D4/D5) | **yes** |
 | `release-benchmark.py` | The semantic-counter baseline | no |
-| `release-check.sh` | The local aggregate gate | no (invokes twelve) |
+| `release-check.sh` | The local aggregate gate | no (invokes fifteen) |
 | `resolve-smoke-transition.py` | The automatic path's transition resolver | **yes** |
 | `smoke-release-candidate.py` | The per-target consumer validator | no |
 | `validate-staged-release.py` | The staged-draft validator | no |
@@ -1012,8 +1013,13 @@ output limits per target. The script isolates its configuration with `--config`
 inside a private temporary directory, but does not override `HOME` or
 `XDG_STATE_HOME`: bounded `scan` can still update the runner's standard
 learned-state file outside that directory. Its header states this precisely
-(`scripts/smoke-release-candidate.py:19-22`), and the fixture tree is verified
-byte-identical before and after. The per-target release step itself is deliberately
+(`scripts/smoke-release-candidate.py:25-28`), and the fixture tree is verified
+byte-identical before and after. C065 D7/D19 tightened the validator:
+`check_help` matches command-list entries and runs the hidden `clean --help`
+(`scripts/smoke-release-candidate.py:136-156`); `cargo_external_env` models the
+external-subcommand environment (`:159-171`); `check_config_path_normalization`
+proves the injected token is stripped, not merely tolerated (`:174-210`); and
+`check_cargo_premise` refuses a host whose Cargo integration never ran (`:213`). The per-target release step itself is deliberately
 minimal — `--version`, 10-second timeout
 (`release/eggpack/qualification-bindings.toml`) — and the reason is stated in that
 file's own comment: a single fixed argv cannot also cover `--help`, a bounded

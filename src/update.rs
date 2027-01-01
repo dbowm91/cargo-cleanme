@@ -747,13 +747,23 @@ fn read_cargo_record(root: &Path, package: &str, binary: &str) -> CargoRecord {
             saw_malformed_matching_package = true;
             continue;
         };
-        if names.iter().any(|name| {
-            name.as_str()
-                .is_some_and(|entry| cargo_record_name_matches(entry, binary))
+        let mut saw_malformed_executable = false;
+        if names.iter().any(|name| match name.as_str() {
+            Some(entry) => cargo_record_name_matches(entry, binary),
+            None => {
+                // A non-string element in a matching package's executable list
+                // might still be the record that claims this binary. A valid
+                // string match wins; otherwise the record is uncertainty.
+                saw_malformed_executable = true;
+                false
+            }
         }) {
             return CargoRecord::Recorded {
                 version: version.to_owned(),
             };
+        }
+        if saw_malformed_executable {
+            saw_malformed_matching_package = true;
         }
     }
 
@@ -2251,6 +2261,45 @@ mod tests {
         assert_not_self_managed(
             &provenance,
             "a malformed cargo-cleanme record in a Cargo home",
+        );
+    }
+
+    #[test]
+    fn a_malformed_executable_list_in_an_ancestor_root_is_uncertain_not_self_managed() {
+        // A non-string element in a matching package's executable array is
+        // still uncertainty: the record might be the one claiming this binary,
+        // and hashing it as self-managed would authorize replacing a binary
+        // whose ownership was never proven.
+        let dir = tempfile::tempdir().unwrap();
+        let live = broken_cargo_root(
+            dir.path(),
+            Some("[v1]\n\"cargo-cleanme 0.1.3 (registry+https://example.invalid)\" = [1]\n"),
+        );
+        let provenance = classify_provenance_in(&live, None);
+        assert_not_self_managed(
+            &provenance,
+            "a non-string executable element in an ancestor Cargo root",
+        );
+        assert!(
+            matches!(provenance, Provenance::UnprovableOwnership { .. }),
+            "expected UnprovableOwnership, got {provenance:?}"
+        );
+    }
+
+    #[test]
+    fn a_valid_executable_name_in_a_mixed_array_still_records_cargo_managed() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = broken_cargo_root(
+            dir.path(),
+            Some(
+                &real_crates_toml(PRODUCT, "0.1.3", &[PRODUCT])
+                    .replace(&format!("[\"{PRODUCT}\"]"), &format!("[1, \"{PRODUCT}\"]")),
+            ),
+        );
+        let provenance = classify_provenance_in(&live, Some(dir.path().to_path_buf()));
+        assert!(
+            matches!(&provenance, Provenance::CargoManaged { version, .. } if version == "0.1.3"),
+            "a valid name must still be recorded: {provenance:?}"
         );
     }
 

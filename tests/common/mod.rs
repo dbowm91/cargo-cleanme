@@ -12,13 +12,15 @@ use std::time::{Duration, SystemTime};
 
 /// The built `cargo-cleanme` binary with ambient Cargo output redirects removed.
 ///
-/// Production inherits `CARGO_TARGET_DIR` and `CARGO_BUILD_BUILD_DIR` so the
-/// cleanup claim and Cargo agree; integration fixtures configure redirects in
-/// `.cargo/config.toml` or pass explicit `.env(...)` overrides, so a CI
-/// sandbox's global values must not leak into the fixture.
+/// Production inherits `CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET_DIR`, and
+/// `CARGO_BUILD_BUILD_DIR` so the cleanup claim and Cargo agree; integration
+/// fixtures configure redirects in `.cargo/config.toml` or pass explicit
+/// `.env(...)` overrides, so a CI sandbox's global values must not leak into
+/// the fixture.
 pub fn cleanme_command() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"));
     command.env_remove("CARGO_TARGET_DIR");
+    command.env_remove("CARGO_BUILD_TARGET_DIR");
     command.env_remove("CARGO_BUILD_BUILD_DIR");
     command
 }
@@ -27,9 +29,9 @@ pub fn cleanme_command() -> Command {
 /// output redirects removed.
 ///
 /// Mirrors [`cleanme_command`]: production probes inherit
-/// `CARGO_TARGET_DIR` and `CARGO_BUILD_BUILD_DIR` so Cargo and the cleanup
-/// claim agree, while fixtures declare their own target directory in
-/// `.cargo/config.toml` or pass explicit overrides.
+/// `CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET_DIR`, and `CARGO_BUILD_BUILD_DIR`
+/// so Cargo and the cleanup claim agree, while fixtures declare their own
+/// target directory in `.cargo/config.toml` or pass explicit overrides.
 pub struct IsolatedCargoRunner;
 
 impl cargo_cleanme::workspace::CargoRunner for IsolatedCargoRunner {
@@ -41,6 +43,7 @@ impl cargo_cleanme::workspace::CargoRunner for IsolatedCargoRunner {
         let output = Command::new("cargo")
             .current_dir(cwd)
             .env_remove("CARGO_TARGET_DIR")
+            .env_remove("CARGO_BUILD_TARGET_DIR")
             .env_remove("CARGO_BUILD_BUILD_DIR")
             .args(args)
             .output()?;

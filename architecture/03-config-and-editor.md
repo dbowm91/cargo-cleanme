@@ -3,8 +3,8 @@
 > Component deep dive · part of the [architecture overview](overview.md)
 
 Covers `src/config.rs` (1402 lines: 486 production, 22 inline tests), the
-repository-root `config.toml` (48 lines), and `src/editor.rs` (392 lines:
-226 production, 7 inline tests).
+repository-root `config.toml` (48 lines), and `src/editor.rs` (456 lines:
+249 production, 8 inline tests).
 
 ## 1. Responsibility
 
@@ -21,7 +21,7 @@ scope and recency belong to `policy::resolve`, `src/policy.rs:20-59`, and the
 CLI-over-config merge of the *cleanup policy* to `src/main.rs:354-369`; see
 [Policy & scope](04-policy-and-scope.md)); any authorization decision
 (`cleanup.allowed_output_roots` is carried and absoluteness-checked here,
-interpreted by `cleanup::is_authorized`, `src/cleanup.rs:1440-1448`; see
+interpreted by `cleanup::is_authorized`, `src/cleanup.rs:1443-1451`; see
 [Cleanup](09-cleanup.md)); process launching (`editor.rs` resolves,
 `src/main.rs:274-284` spawns); persisted discovery state, a separate file with its
 own atomic publish (see [Discovery state](06-discovery-state.md)).
@@ -49,32 +49,32 @@ setting.
 |---|---|---|---|---|
 | `[scan]` | `recency_seconds` | `u64` | `300` (`src/config.rs:64-66`, `:44`) | Inactivity window: a candidate must be untouched at least this long. `0` is rejected; values above `u64::MAX / 1_000_000_000` are rejected (`:110-117`). |
 | `[scan]` | `root` | `Option<PathBuf>` | `None` (`:45`, `:57`) | Exclusive scan scope. Must be absolute (`:123-125`). Consulted only outside a Full scope — see below. A CLI root takes precedence (`src/policy.rs:31`). |
-| `[scan]` | `ignore` | `Vec<String>` | `[]` (`:47`, `:58`) | Absolute glob patterns pruned from global and Routine discovery. Compiled with `globset` (`:95-98`) and matched against the lossy string form of the walked path, which starts from a canonicalized root (`src/discovery.rs:37-42`, `src/discovery.rs:513-514`). |
+| `[scan]` | `ignore` | `Vec<String>` | `[]` (`:47`, `:58`) | Absolute glob patterns pruned from global and Routine discovery. Compiled with `globset` (`:95-98`) and matched against the lossy string form of the walked path, which starts from a canonicalized root (`src/discovery.rs:37-42`, `src/discovery.rs:515-516`). |
 | `[scan]` | `unignore` | `Vec<PathBuf>` | `[]` (`:49`, `:59`) | Exact absolute directories re-included beneath ignored trees. Not globs — a component-wise prefix test (`p.starts_with(u)`) resolved by `Filters::disposition` (`src/discovery.rs:57-75`). Must be absolute (`config.rs:133-135`). |
 | `[scan]` | `learned_root_retention_days` | `u32` | `30` (`src/config.rs:67-69`, `:51`) | How long a learned developer root survives after the last project observation. `0` disables expiration (`config.toml:14-15`). Accepted range `0..=3650`, enforced in `load` (`:118-122`). |
 | `[cleanup]` | `allowed_output_roots` | `Vec<PathBuf>` | `[]` (`:24-25`) | Authorization for already-private output outside the `clean ROOT` sandbox. Must be absolute (`:136-138`). See below. |
 | `[cleanup.policy]` | `min_reclaimable_bytes` | `u64` | `0` (`:32-33`) | Minimum reclaimable size for a group. `--min-reclaimable-bytes` replaces it when supplied (`src/main.rs:352-357`). |
 | `[cleanup.policy]` | `min_inactive_seconds` | `Option<u64>` | `None` (`:34`) | Optional *extra* quiet age on top of the safety recency guard. `--older-than` wins (`src/main.rs:358`). Values above `u64::MAX / 1_000_000_000` are rejected (`config.rs:139-145`). |
-| `[cleanup.policy]` | `include` | `Vec<String>` | `[]` (`:35-36`) | Globs a cleanup unit's **workspace root** must match to be selected at all (`src/cleanup.rs:2615-2625`). |
-| `[cleanup.policy]` | `exclude` | `Vec<String>` | `[]` (`:37-38`) | Globs that prune a cleanup unit's workspace root (`src/cleanup.rs:2626-2636`). |
+| `[cleanup.policy]` | `include` | `Vec<String>` | `[]` (`:35-36`) | Globs a cleanup unit's **workspace root** must match to be selected at all (`src/cleanup.rs:2657-2667`). |
+| `[cleanup.policy]` | `exclude` | `Vec<String>` | `[]` (`:37-38`) | Globs that prune a cleanup unit's workspace root (`src/cleanup.rs:2668-2678`). |
 
 **`include`/`exclude` select on the *workspace root*, not the output root.** Both
 globsets are matched against `unit.root` — the workspace root of the cleanup
-unit — at `src/cleanup.rs:2615-2636`, and the skip reasons say so
+unit — at `src/cleanup.rs:2657-2678`, and the skip reasons say so
 ("cleanup policy: workspace root is not included"). The physical output root is
 not what these two lists select on, and the `globset` is compiled per run from
-the merged list (`src/cleanup.rs:2352-2353`, `compile_policy_globs`,
-`src/cleanup.rs:3609-3619`).
+the merged list (`src/cleanup.rs:2388-2389`, `compile_policy_globs`,
+`src/cleanup.rs:3697-3707`).
 
 ### `scan.root` — an exclusive override, and Full outranks it
 
 A rootless `cargo cleanme scan` is a Full reconciliation and **never** consults
 the configured root: `policy::resolve` returns from its `full` arm before
 `config.root` is read (`src/policy.rs:20-29`), so configuration cannot narrow
-the canonical reconciliation command (`src/main.rs:1785-1789`). `scan --known` and
+the canonical reconciliation command (`src/main.rs:1871-1875`). `scan --known` and
 the Routine cleanup scope both resolve with `full: false` and no CLI root, so
 *there* the configured root *is* the scope — an exclusive Explicit override
-rather than an extra root to add (`src/policy.rs:31`, `src/main.rs:1238-1248`). A
+rather than an extra root to add (`src/policy.rs:31`, `src/main.rs:1324-1334`). A
 CLI root outranks the configured one wherever both are present
 (`src/policy.rs:31`).
 
@@ -137,13 +137,13 @@ values are exactly the defaults.
 field is *currently inert*. It authorizes a **location** for deletion of output
 already private but outside the `clean ROOT` sandbox; entries must be absolute
 directory roots, not globs, and symlink roots are invalid
-(`src/cleanup.rs:1037-1068`). An allowed root authorizes a private path that
+(`src/cleanup.rs:1040-1071`). An allowed root authorizes a private path that
 sits outside the cleanup root. It does not admit `Uncertain`, and it is not
 what makes an idle shared or external artifact directory cleanable: authorization "never
 manufactures ownership proof and cannot promote ExternalUnproven to private"
 (`config.toml:33-36`; ADR 001, C002), restated as a hard contract at
-`src/cleanup.rs:997-1002`. An empty list "preserves M004-style containment"
-(`config.toml:36`, `src/cleanup.rs:1000`) and is the shipped default. The
+`src/cleanup.rs:1000-1005`. An empty list "preserves M004-style containment"
+(`config.toml:36`, `src/cleanup.rs:1003`) and is the shipped default. The
 subtlety: the field "is currently operationally redundant because PrivateBounded
 output is normally workspace-contained, but is preserved for schema
 compatibility" (`config.toml:37-38`) — a retained extension point, not dead
@@ -154,7 +154,7 @@ is [overview invariant 2](overview.md#8-cross-cutting-invariants).
 
 Every pattern in `include`, `exclude` and `scan.ignore` is compiled with
 `globset::Glob::new` (`src/config.rs:95`; recompiled per use at
-`src/discovery.rs:22`, `src/cleanup.rs:2274`), always with default `globset`
+`src/discovery.rs:22`, `src/cleanup.rs:2276`), always with default `globset`
 construction: no `literal_separator`, no `backslash_escape` override,
 case-sensitive. So `*` crosses path separators, `/` is not special on Windows,
 and matching is `globset`'s own: both sides are `/`-spelled, because
@@ -272,7 +272,7 @@ migration shim.
 file is missing, then `load`s it. It never overwrites: a malformed file stays
 malformed and stays on disk (`:326` — creation is attempted only when the
 file is absent; `malformed_config_is_not_replaced_automatically`,
-`:1127-1137`). Used by `scan` (`src/main.rs:1455-1458`), `clean` (`src/main.rs:330-338`)
+`:1127-1137`). Used by `scan` (`src/main.rs:1541-1544`), `clean` (`src/main.rs:330-338`)
 and `config show` (`src/main.rs:253-256`).
 
 `ensure_exists` (`:345-350`), documented at `:350` as "Ensure a config editor
@@ -409,7 +409,7 @@ the home directory (Unix) or both known-folder lookups (Windows) are unavailable
 — an environment failure, not a permissions one. `config path` prints the path and
 nothing else (`src/main.rs:259-265`): it creates and reads nothing. The path is
 escaped for control characters by the unbounded `escaped_path`
-(`src/main.rs:1439-1444`) rather than the 200-character report sanitizer, so a
+(`src/main.rs:1525-1530`) rather than the 200-character report sanitizer, so a
 long path is printed whole.
 
 ## 5. `config show` and `config edit`
@@ -481,7 +481,7 @@ so a long config path is not truncated in the success message either.
 The ordering matters: a failed editor is reported as a failed editor and the file
 is not second-guessed; only a cleanly-exited editor can be caught having deleted
 the file or corrupted it. All of it is pinned end-to-end by
-`tests/cli_contract.rs:1489-1575`, which drives the real binary against a fake
+`tests/cli_contract.rs:1526-1612`, which drives the real binary against a fake
 editor reached through `VISUAL` with an argument (`"<path>" --wait`), sets
 `EDITOR` to a value that must not win, and asserts: exit code **1** for the
 failing mode, with the editor's own status 17 visible in the prose and never
@@ -518,13 +518,13 @@ more than one component, or an absolute path, must be **runnable**, not merely
 present, so a known launch failure falls through to the next candidate;
 anything else goes to `PATH` lookup. On Unix the explicit path is checked with
 `runnable_file` (`src/editor.rs:55-58`); on Windows it is expanded through
-`windows_candidate_names` (`src/editor.rs:144-152`, appending `PATHEXT` suffixes
+`windows_candidate_names` (`src/editor.rs:167-175`, appending `PATHEXT` suffixes
 to an extensionless path and trying a named extension as spelled) and each
-candidate must pass `windows_runnable_file` (`src/editor.rs:156-167`, a regular
+candidate must pass `windows_runnable_file` (`src/editor.rs:179-190`, a regular
 file whose extension is in `PATHEXT`, case-insensitively; an extensionless file
 is not runnable). `PATHEXT` is parsed by `pathext_suffixes`
-(`src/editor.rs:115-136`), which trims, drops empty entries, and falls back to
-`DEFAULT_PATHEXT = ".COM;.EXE;.BAT;.CMD"` (`src/editor.rs:111`) when the variable
+(`src/editor.rs:138-159`), which trims, drops empty entries, and falls back to
+`DEFAULT_PATHEXT = ".COM;.EXE;.BAT;.CMD"` (`src/editor.rs:134`) when the variable
 is unset or yields no entries.
 
 **`PATH` lookup** (`find_on_path`, `src/editor.rs:63-85`): `env::var_os("PATH")`, and if unset
@@ -533,9 +533,16 @@ in order via `env::split_paths`; on Windows each is tried through the same
 `windows_candidate_names` / `windows_runnable_file` pair (`src/editor.rs:66-75`),
 and on other platforms the bare name is joined and checked with `runnable_file`
 (`src/editor.rs:76-82`).
-Candidates must pass `runnable_file` (`src/editor.rs:87-107`): on Unix a regular
-file with any execute bit set (`:88-95`); on Windows the PATHEXT check
-(`:96-101`); on other non-Unix platforms `is_file()` alone (`:102-106`).
+Candidates must pass `runnable_file` (`src/editor.rs:93-130`). On Unix it
+requires a regular file whose *effective* permission grants execute access:
+the helper obtains the effective uid/gid through `geteuid`/`getegid` declared
+in an `unsafe extern "C"` block (`src/editor.rs:88-91`) and checks the owner,
+group or other execute bit for that identity (`src/editor.rs:94-118`, C065 D17).
+On Windows the PATHEXT check applies (`src/editor.rs:119-124`); on other
+non-Unix platforms `is_file()` alone (`src/editor.rs:125-129`). The permission
+test `runnable_file_requires_the_effective_users_execute_bit`
+(`src/editor.rs:437`) pins that a file whose only execute bit belongs to
+another uid/gid is not accepted.
 
 **Fallback list** (`:28-32`): `hx`, `vim`, `vi`, `nano`, first hit wins, each with
 an empty argument vector — ordered by preference, not alphabetically. **Error**
@@ -544,7 +551,7 @@ hx, vim, vi, or nano"`, which `src/main.rs:276-277` wraps as `AppError::Config` 
 prints with the other configuration errors and exits 2 — a missing editor is
 reported as a configuration problem, which is what it is.
 
-**Tokenizer** (`split_words`, `src/editor.rs:169-225`): a hand-rolled lexer. Single and double
+**Tokenizer** (`split_words`, `src/editor.rs:192-248`): a hand-rolled lexer. Single and double
 quotes open a run that only the *matching* quote closes, and backslash escapes
 are honoured only inside a double-quoted run (`:176-192`). Outside quotes a
 backslash escapes only whitespace, another backslash, or a quote, and is otherwise
@@ -575,7 +582,7 @@ What must remain true for this surface to stay safe:
    `hard_link` (`:425-432`); a malformed config is never replaced (`config.rs:1127-1137`).
 5. **`allowed_output_roots` is authorization, not ownership proof.** It must
    never be read as a way to make an unproven class actionable (`config.toml:33-36`;
-   `src/cleanup.rs:1435-1444`; [overview invariant
+   `src/cleanup.rs:1438-1447`; [overview invariant
    2](overview.md#8-cross-cutting-invariants)). "Operationally redundant"
    (`config.toml:37-38`) does not mean unvalidated — it is still absoluteness-
    checked at `:125-127`.
@@ -587,7 +594,7 @@ What must remain true for this surface to stay safe:
 8. **Glob spelling is normalized, or exclusions silently exclude nothing.** Any new
    pattern list must pass through `canonical_pattern_prefix` (`:282-326`), because
    the walk starts from a canonicalized root
-   (`src/discovery.rs:513-514`) and only a canonicalized pattern matches it
+   (`src/discovery.rs:515-516`) and only a canonicalized pattern matches it
    (`src/discovery.rs:37-42`).
 9. **Unknown keys are errors.** `deny_unknown_fields` on all four structs
    (`:14`, `:22`, `:30`, `:45`) means no field can ship without a struct change.
@@ -664,7 +671,7 @@ template" guards need to be named explicitly (or the template's instruction
 widened) to be run.
 
 `src/editor.rs` **does** have inline tests — 2 of them, module starting at
-`src/editor.rs:228`: `parser_preserves_arguments_and_windows_backslashes`
+`src/editor.rs:251`: `parser_preserves_arguments_and_windows_backslashes`
 (`:161`), which checks `split_words("code --wait 'path with spaces'")` →
 `["code", "--wait", "path with spaces"]`, a quoted Windows path surviving
 backslashes, and an unfinished quote erroring; and
@@ -672,11 +679,11 @@ backslashes, and an unfinished quote erroring; and
 unusable `VISUAL` falls through to a usable `EDITOR` with an empty argument list.
 The comment at `:174-176` is a premise guard: the fixture is never executed, and
 the test asserts resolution only, never a spawn. Integration coverage lives
-outside these files, in `tests/cli_contract.rs:1489-1575` (fake editor process,
-three failure modes) and `tests/cli_contract.rs:163-183` (the
+outside these files, in `tests/cli_contract.rs:1526-1612` (fake editor process,
+three failure modes) and `tests/cli_contract.rs:165-185` (the
 `config edit --help` surface under both argv spellings). The long-path
 regression is `config_path_prints_a_long_path_without_truncation`
-(`tests/cli_contract.rs:5406-5429`).
+(`tests/cli_contract.rs:5551-5574`).
 
 ## 9. Review checklist
 

@@ -470,6 +470,18 @@ fn run_cleanup(
     let mode = request.mode;
     let mut resolved =
         resolve_cleanup_roots(&request.scope, config_path, &config, options, runner)?;
+    // Discovery filters apply to automatic maintenance scopes (Routine without
+    // a configured `scan.root`, and Full). Explicit scopes — a CLI ROOT and a
+    // configured `scan.root` — bypass them. One value drives both the
+    // interactive listing and the engine so they see one universe.
+    let discovery_filters = if resolved.automatic {
+        cargo_cleanme::domain::DiscoveryFilters::Active {
+            ignore: config.scan.ignore.clone(),
+            unignore: config.scan.unignore.clone(),
+        }
+    } else {
+        cargo_cleanme::domain::DiscoveryFilters::Bypassed
+    };
     let configured = &config.cleanup.policy;
     let overrides = &request.overrides;
     let policy = build_policy(configured, overrides);
@@ -492,8 +504,14 @@ fn run_cleanup(
         };
     // Which resolved units are candidates. Resolved *here*, after the root set
     // is known, because `-i` needs those roots to list anything at all.
-    let selection = match resolve_candidate_selection(&request, &resolved, &config, mode, options)?
-    {
+    let selection = match resolve_candidate_selection(
+        &request,
+        &resolved,
+        &config,
+        mode,
+        options,
+        &discovery_filters,
+    )? {
         SelectionOutcome::Chosen(selection) => selection,
         SelectionOutcome::Cancelled => {
             // A deliberate operator decision, not a failure and not a silent
@@ -533,6 +551,7 @@ fn run_cleanup(
         selector.clone(),
         Some(premise),
         &selection,
+        &discovery_filters,
     );
     renderer.finish_and_clear();
     let mut report = cleanup?;
@@ -798,6 +817,7 @@ fn resolve_candidate_selection(
     config: &config::Config,
     mode: cargo_cleanme::cleanup::CleanMode,
     options: RunOptions,
+    discovery_filters: &cargo_cleanme::domain::DiscoveryFilters,
 ) -> Result<SelectionOutcome, AppError> {
     if request.interactive {
         // The static preconditions are re-checked here, for the same reason the
@@ -828,13 +848,14 @@ fn resolve_candidate_selection(
     // `resolved.roots` still carry the full Routine set — so shared output
     // stays `Shared`. A bounded `ROOT`/`--full` resolve to `All` and stay
     // unfiltered because their roots already bound them.
-    let listing = cargo_cleanme::cleanup::list_cleanup_candidates(
+    let listing = cargo_cleanme::cleanup::list_cleanup_candidates_with_filters(
         &resolved.roots,
         config.scan.recency_seconds,
         mode,
         &cargo_cleanme::cleanup::SystemCleanupRunner,
         &silent,
         &anchor,
+        discovery_filters,
     )?;
     if let Some(block) = listing.scope_blocked {
         // Offering rows from an unproven universe would be a familiar shape in
@@ -891,10 +912,11 @@ fn run_engine_guarded(
     selector: Option<cargo_cleanme::cleanup::CleanupSelector>,
     premise: Option<cargo_cleanme::cleanup::AdmissionPremise>,
     selection: &cargo_cleanme::cleanup::CleanupSelection,
+    discovery_filters: &cargo_cleanme::domain::DiscoveryFilters,
 ) -> Result<cargo_cleanme::cleanup::CleanReport, AppError> {
     let attempt = |roots: &[std::path::PathBuf],
                    premise: Option<cargo_cleanme::cleanup::AdmissionPremise>| {
-        cargo_cleanme::cleanup::clean_with_roots_policy_selector_guarded(
+        cargo_cleanme::cleanup::clean_with_roots_policy_selector_guarded_with_filters(
             roots,
             config.scan.recency_seconds,
             &config.cleanup.allowed_output_roots,
@@ -905,6 +927,7 @@ fn run_engine_guarded(
             selector.clone(),
             premise,
             selection,
+            discovery_filters,
         )
     };
     match attempt(&resolved.roots, premise.clone()) {
@@ -934,24 +957,87 @@ fn run_engine_guarded(
                         omitted: resolved.omitted.clone(),
                     };
                     let admitted = resolved.roots.clone();
-                    attempt(&admitted, Some(rebuilt))
+                    let diagnostics = resolved.omitted_diagnostics.len();
+                    map_retry_result(
+                        attempt(&admitted, Some(rebuilt)),
+                        mode,
+                        diagnostics,
+                        admitted,
+                        policy,
+                        selector.clone(),
+                    )
                 }
-                _ => Ok(empty_clean_report(
+                _ => Ok(incomplete_discovery_report(
                     mode,
                     resolved.omitted_diagnostics.len(),
-                    Some(cargo_cleanme::cleanup::ScopeBlock::new(
-                        cargo_cleanme::cleanup::ScopeBlockReason::IncompleteDiscovery,
-                        format!(
-                            "cleanup root {path} became invalid during admission ({reason}); no cleanup commands were run"
-                        ),
-                    )),
                     resolved.roots.clone(),
-                    Some(policy.clone()),
+                    policy,
                     selector.clone(),
+                    &path,
+                    &reason,
                 )),
             }
         }
         Err(e) => Err(e),
+    }
+}
+
+/// The report for a root that became invalid during admission or retry.
+///
+/// One shape for both the reclassification-failure branch and a retry that
+/// fails with a second `InvalidRoot`: the run executed no cleanup command and
+/// reports a typed `IncompleteDiscovery` whole-scope block naming the root.
+#[allow(clippy::too_many_arguments)]
+fn incomplete_discovery_report(
+    mode: cargo_cleanme::cleanup::CleanMode,
+    diagnostics: usize,
+    roots: Vec<std::path::PathBuf>,
+    policy: &cargo_cleanme::cleanup::CleanupPolicy,
+    selector: Option<cargo_cleanme::cleanup::CleanupSelector>,
+    path: &str,
+    reason: &str,
+) -> cargo_cleanme::cleanup::CleanReport {
+    empty_clean_report(
+        mode,
+        diagnostics,
+        Some(cargo_cleanme::cleanup::ScopeBlock::new(
+            cargo_cleanme::cleanup::ScopeBlockReason::IncompleteDiscovery,
+            format!(
+                "cleanup root {path} became invalid during admission ({reason}); no cleanup commands were run"
+            ),
+        )),
+        roots,
+        Some(policy.clone()),
+        selector,
+    )
+}
+
+/// Map the guarded retry's outcome into the engine's typed outcome.
+///
+/// A second fatal `InvalidRoot` during the retry means the admission race
+/// repeated; it becomes the same typed `IncompleteDiscovery` block as a failed
+/// reclassification instead of escaping as a fatal configuration error. Any
+/// other error propagates unchanged.
+fn map_retry_result(
+    result: Result<cargo_cleanme::cleanup::CleanReport, AppError>,
+    mode: cargo_cleanme::cleanup::CleanMode,
+    diagnostics: usize,
+    roots: Vec<std::path::PathBuf>,
+    policy: &cargo_cleanme::cleanup::CleanupPolicy,
+    selector: Option<cargo_cleanme::cleanup::CleanupSelector>,
+) -> Result<cargo_cleanme::cleanup::CleanReport, AppError> {
+    match result {
+        Ok(report) => Ok(report),
+        Err(AppError::InvalidRoot { path, reason }) => Ok(incomplete_discovery_report(
+            mode,
+            diagnostics,
+            roots,
+            policy,
+            selector,
+            &path,
+            &reason,
+        )),
+        Err(other) => Err(other),
     }
 }
 
@@ -2846,6 +2932,71 @@ mod tests {
             omitted_and_unproven_note_lines(&resolved, log).is_empty(),
             "log mode carries only its typed line"
         );
+    }
+
+    #[test]
+    fn retry_result_mapper_wraps_invalid_root_as_incomplete_discovery() {
+        let report = map_retry_result(
+            Err(AppError::InvalidRoot {
+                path: "/gone".into(),
+                reason: "expected a real directory".into(),
+            }),
+            cargo_cleanme::cleanup::CleanMode::Execute,
+            2,
+            vec![std::path::PathBuf::from("/kept")],
+            &cargo_cleanme::cleanup::CleanupPolicy::default(),
+            None,
+        )
+        .expect("a second InvalidRoot is reported, not propagated");
+        assert!(report.results.is_empty());
+        let block = report.scope_blocked.expect("typed block retained");
+        assert_eq!(
+            block.reason,
+            cargo_cleanme::cleanup::ScopeBlockReason::IncompleteDiscovery
+        );
+        assert!(block.message.contains("/gone"), "{}", block.message);
+        assert!(
+            block.message.contains("expected a real directory"),
+            "{}",
+            block.message
+        );
+        assert_eq!(report.diagnostics, 2);
+        assert_eq!(
+            report.selected_roots,
+            vec![std::path::PathBuf::from("/kept")]
+        );
+    }
+
+    #[test]
+    fn retry_result_mapper_propagates_config_errors_and_success() {
+        let config_error = map_retry_result(
+            Err(AppError::Config("bad config".into())),
+            cargo_cleanme::cleanup::CleanMode::Execute,
+            0,
+            Vec::new(),
+            &cargo_cleanme::cleanup::CleanupPolicy::default(),
+            None,
+        );
+        assert!(matches!(config_error, Err(AppError::Config(message)) if message == "bad config"));
+        let success = map_retry_result(
+            Ok(empty_clean_report(
+                cargo_cleanme::cleanup::CleanMode::Simulate,
+                3,
+                None,
+                vec![std::path::PathBuf::from("/ok")],
+                None,
+                None,
+            )),
+            cargo_cleanme::cleanup::CleanMode::Execute,
+            0,
+            Vec::new(),
+            &cargo_cleanme::cleanup::CleanupPolicy::default(),
+            None,
+        )
+        .expect("success is passed through");
+        assert_eq!(success.mode, cargo_cleanme::cleanup::CleanMode::Simulate);
+        assert_eq!(success.diagnostics, 3);
+        assert!(success.scope_blocked.is_none());
     }
 
     /// D5: the guarded retry reclassifies an operator root as operator, not

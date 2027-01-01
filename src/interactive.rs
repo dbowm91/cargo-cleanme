@@ -648,10 +648,12 @@ impl Session {
     /// is armed, so arming it never resizes the filter field under the
     /// operator's eyes. The full head and the full hint are used only when the
     /// remaining budget can still show part of the filter; a narrower line uses
-    /// the compact head and hint instead of hiding the field outright.
+    /// the compact head and hint instead of hiding the field outright. When
+    /// the position indicator itself would crowd the filter out of an admitted
+    /// terminal, it gives way first — to its compact form, then to truncation —
+    /// so the filter stays readable.
     fn status_line(&self, width: usize) -> String {
         let mode = self.mode.as_str();
-        let position = self.position_indicator();
         let caret = if self.mode == Mode::Insert { "_" } else { "" };
         let filter = if self.filter.is_empty() && self.mode == Mode::Normal {
             "<none>".to_string()
@@ -660,32 +662,72 @@ impl Session {
         };
         let full_head = format!("{mode}  filter: ");
         let compact_head = format!("{mode} ");
-        // The one-cell gap keeps the left field separated from the position.
-        let chrome = display_width(&position) + display_width(caret) + 1;
-        let left_for = |slot: usize| width.saturating_sub(slot + chrome);
+        let full_position = self.position_indicator();
+        let compact_position = self.position_indicator_compact();
         let full_slot = display_width(ARMED_HINT);
         let compact_slot = display_width(ARMED_HINT_COMPACT);
-        let full_head_need = display_width(&full_head) + MIN_FILTER_WIDTH;
-        let compact_head_need = display_width(&compact_head) + MIN_FILTER_WIDTH;
-        // Choose the slot before looking at exit_armed, and only spend the
-        // full hint when the filter still has room beside it.
-        let slot = if left_for(full_slot) >= full_head_need {
-            full_slot
-        } else if left_for(compact_slot) >= compact_head_need {
-            compact_slot
-        } else if width >= compact_slot + display_width(&position) {
-            // Below the admitted minimum keep the hint readable and let the
-            // filter give way; the layout still fits the terminal.
-            compact_slot
-        } else {
+        let full_head_width = display_width(&full_head);
+        let compact_head_width = display_width(&compact_head);
+        let caret_width = display_width(caret);
+        // The one-cell gap keeps the left field separated from the position.
+        let gap = 1;
+        let filter_need = if filter.is_empty() {
             0
-        };
-        let left_budget = left_for(slot);
-        let head = if left_budget >= full_head_need {
-            full_head
         } else {
-            compact_head
+            MIN_FILTER_WIDTH.min(display_width(&filter))
         };
+        let fits = |slot: usize, head_width: usize, position: &str| {
+            slot + gap + caret_width + head_width + filter_need + display_width(position) <= width
+        };
+        let (slot, head, position) = if width < MIN_SESSION_WIDTH {
+            // Below the admitted minimum keep the frame-fitting fallback: the
+            // hint is kept readable where it fits, and the other fields give
+            // way to the terminal.
+            let full_head_need = full_head_width + MIN_FILTER_WIDTH;
+            let compact_head_need = compact_head_width + MIN_FILTER_WIDTH;
+            let left_for = |slot: usize| {
+                width.saturating_sub(slot + display_width(&full_position) + caret_width + gap)
+            };
+            let slot = if left_for(full_slot) >= full_head_need {
+                full_slot
+            } else if left_for(compact_slot) >= compact_head_need
+                || width >= compact_slot + display_width(&full_position)
+            {
+                // The compact slot when it leaves room for the head and a filter
+                // minimum, or at least keeps the hint and position on the line.
+                compact_slot
+            } else {
+                0
+            };
+            let left_budget = left_for(slot);
+            let head = if left_budget >= full_head_need {
+                full_head.clone()
+            } else {
+                compact_head.clone()
+            };
+            (slot, head, full_position.clone())
+        } else if fits(full_slot, full_head_width, &full_position) {
+            (full_slot, full_head.clone(), full_position.clone())
+        } else if fits(compact_slot, full_head_width, &full_position) {
+            (compact_slot, full_head.clone(), full_position.clone())
+        } else if fits(compact_slot, compact_head_width, &full_position) {
+            (compact_slot, compact_head.clone(), full_position.clone())
+        } else if fits(compact_slot, compact_head_width, &compact_position) {
+            (compact_slot, compact_head.clone(), compact_position)
+        } else {
+            // Even the compact position is too wide: keep the compact slot and
+            // head, the filter minimum, the caret and the gap, and cut the
+            // position down to what is left.
+            let position_budget = width.saturating_sub(
+                compact_slot + gap + caret_width + compact_head_width + filter_need,
+            );
+            (
+                compact_slot,
+                compact_head.clone(),
+                truncate_end(&compact_position, position_budget),
+            )
+        };
+        let left_budget = width.saturating_sub(slot + display_width(&position) + caret_width + gap);
         let head = truncate_end(&head, left_budget);
         let room = left_budget.saturating_sub(display_width(&head));
         let left = format!("{head}{}{caret}", truncate_end(&filter, room));
@@ -713,6 +755,18 @@ impl Session {
             format!("—/{total}")
         } else {
             format!("{}/{total}", self.cursor)
+        }
+    }
+
+    /// The position indicator without the list size, for narrow lines.
+    ///
+    /// The list total is the first thing to give way when the full indicator
+    /// would leave no room for the filter; the cursor row is still shown.
+    fn position_indicator_compact(&self) -> String {
+        if self.cursor == 0 {
+            "—".to_string()
+        } else {
+            self.cursor.to_string()
         }
     }
 
@@ -1164,6 +1218,41 @@ fn char_width(c: char) -> usize {
     }
     let wide = matches!(cp,
         0x1100..=0x115f            // Hangul Jamo
+        | 0x16fe0..=0x16fe4        // ideographic symbols
+        | 0x17000..=0x18dff        // Tangut, Khitan, Nushu
+        | 0x231a..=0x231b        // watch, hourglass
+        | 0x23e9..=0x23ec        // fast-forward/rewind, play/pause
+        | 0x23f0                  // alarm clock
+        | 0x23f3                  // hourglass flowing
+        | 0x25fd..=0x25fe        // medium squares
+        | 0x2614..=0x2615        // umbrella, hot beverage
+        | 0x2648..=0x2653        // zodiac
+        | 0x267f                  // wheelchair
+        | 0x2693                  // anchor
+        | 0x26a1                  // high voltage
+        | 0x26aa..=0x26ab        // circles
+        | 0x26bd..=0x26be        // soccer, baseball
+        | 0x26c4..=0x26c5        // snowman, sun behind cloud
+        | 0x26ce                  // ophiuchus
+        | 0x26d4                  // no entry
+        | 0x26ea                  // church
+        | 0x26f2..=0x26f3        // fountain, golf
+        | 0x26f5                  // sailboat
+        | 0x26fa                  // tent
+        | 0x26fd                  // fuel pump
+        | 0x2705                  // white heavy check mark
+        | 0x270a..=0x270b        // raised fist, raised hand
+        | 0x2728                  // sparkles
+        | 0x274c                  // cross mark
+        | 0x274e                  // cross mark button
+        | 0x2753..=0x2755        // question/exclamation marks
+        | 0x2757                  // exclamation mark
+        | 0x2795..=0x2797        // plus, minus, divide
+        | 0x27b0                  // curly loop
+        | 0x27bf                  // double curly loop
+        | 0x2b1b..=0x2b1c        // large squares
+        | 0x2b50                  // white medium star
+        | 0x2b55                  // heavy large circle
         | 0x2e80..=0x303e          // CJK radicals, Kangxi, CJK symbols
         | 0x3041..=0x33ff          // Hiragana .. CJK compatibility
         | 0x3400..=0x4dbf          // CJK extension A
@@ -1176,9 +1265,12 @@ fn char_width(c: char) -> usize {
         | 0xfe30..=0xfe6f          // CJK compatibility forms
         | 0xff00..=0xff60          // fullwidth forms
         | 0xffe0..=0xffe6          // fullwidth signs
+        | 0x1b000..=0x1b2ff        // Kana supplement and extended
+        | 0x1f000..=0x1f2ff        // mahjong, dominoes, regional indicators
         | 0x1f300..=0x1f64f        // emoji: symbols and pictographs
         | 0x1f680..=0x1f6ff        // emoji: transport
         | 0x1f900..=0x1f9ff        // emoji: supplemental symbols
+        | 0x1fa70..=0x1faff        // emoji: symbols and pictographs extended-A
         | 0x20000..=0x3fffd        // CJK extensions B and beyond
     );
     if wide { 2 } else { 1 }
@@ -3036,6 +3128,88 @@ mod tests {
         );
     }
 
+    /// A thousand candidates must not let the position indicator crowd the
+    /// filter out of the narrowest admitted terminal.
+    #[test]
+    fn a_long_list_keeps_the_filter_visible_at_the_narrowest_admitted_width() {
+        let candidates = || -> Vec<CleanupCandidate> {
+            (0..1000)
+                .map(|i| private(&format!("/home/u/projects/project-{i:04}")))
+                .collect()
+        };
+        let mut s = Session::new(candidates())
+            .with_color(false)
+            .with_size(20, 12);
+        filter(&mut s, "project");
+        let before = s.frame()[1].clone();
+        assert!(
+            before.contains("proj"),
+            "the filter must be visible before arming: {before:?}"
+        );
+        press(&mut s, &[Key::Esc]);
+        let after = s.frame()[1].clone();
+        assert!(
+            after.contains("proj"),
+            "the filter must stay visible after arming: {after:?}"
+        );
+        assert!(
+            after.contains("Esc again"),
+            "the armed hint must stay readable: {after:?}"
+        );
+        for line in s.frame() {
+            assert!(
+                visible_width(&line) <= 20,
+                "line overflows 20 columns: {line:?}"
+            );
+        }
+
+        // Moving into the list makes the compact position multi-digit.
+        let mut s = Session::new(candidates())
+            .with_color(false)
+            .with_size(20, 12);
+        filter(&mut s, "project");
+        press(&mut s, &[Key::Home]);
+        for _ in 0..9 {
+            press(&mut s, &[Key::Down]);
+        }
+        press(&mut s, &[Key::Esc]);
+        let armed = s.frame()[1].clone();
+        assert!(
+            armed.contains("pro") && armed.ends_with("10"),
+            "a multi-digit position must not hide the filter: {armed:?}"
+        );
+        for line in s.frame() {
+            assert!(
+                visible_width(&line) <= 20,
+                "line overflows 20 columns: {line:?}"
+            );
+        }
+
+        // The last row's compact position is the widest and must be truncated
+        // rather than push the filter away.
+        let mut s = Session::new(candidates())
+            .with_color(false)
+            .with_size(20, 12);
+        filter(&mut s, "project");
+        press(&mut s, &[Key::End]);
+        press(&mut s, &[Key::Esc]);
+        let last = s.frame()[1].clone();
+        assert!(
+            last.contains("pr") && last.ends_with('…'),
+            "the widest position must be truncated, not hide the filter: {last:?}"
+        );
+        assert!(
+            last.contains("Esc again"),
+            "the armed hint must stay readable: {last:?}"
+        );
+        for line in s.frame() {
+            assert!(
+                visible_width(&line) <= 20,
+                "line overflows 20 columns: {line:?}"
+            );
+        }
+    }
+
     // --- the width is measured in cells ------------------------------------
 
     /// Wide characters count as two terminal cells for frame geometry.
@@ -3045,6 +3219,30 @@ mod tests {
         assert_eq!(display_width("プロジェクト"), 12);
         assert_eq!(display_width(&truncate("プロジェクト", 5)), 5);
         assert_eq!(display_width(&truncate_end("プロジェクト", 5)), 5);
+    }
+
+    /// Wide emoji, regional indicators, Tangut and standalone East Asian Wide
+    /// symbols all count as two cells.
+    #[test]
+    fn wide_symbols_and_supplementary_planes_are_two_cells_wide() {
+        for c in [
+            '\u{1fa70}', // emoji extended-A
+            '\u{1f1e6}', // regional indicator
+            '\u{1f1fa}',
+            '\u{1f004}', // mahjong tile
+            '\u{17000}', // Tangut ideograph
+            '\u{16fe0}', // ideographic symbol
+            '\u{1b000}', // Kana supplement
+            '\u{231a}',  // watch
+            '\u{2705}',  // white heavy check mark
+            '\u{2b50}',  // white medium star
+            '\u{26a1}',  // high voltage
+        ] {
+            assert_eq!(char_width(c), 2, "U+{:04X} must be two cells", c as u32);
+        }
+        assert_eq!(char_width('a'), 1);
+        assert_eq!(char_width('\u{00e9}'), 1);
+        assert_eq!(char_width('\u{0301}'), 0);
     }
 
     /// A wide-character path does not paint past the edge of the frame.
