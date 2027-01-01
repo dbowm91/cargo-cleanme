@@ -62,15 +62,14 @@ pub fn refresh_workspace_from_root_manifest(
 
 pub struct SystemCargoRunner;
 
-/// Strip workspace-wide Cargo output overrides from the parent environment before
-/// invoking real Cargo. CI and agent sandboxes often set `CARGO_TARGET_DIR` globally;
-/// that would shadow `.cargo/config.toml` and `cargo metadata`'s authoritative
-/// `target_directory`, breaking integration tests that assert redirected paths.
-pub(crate) fn cargo_command_without_global_output_env(cwd: &Path) -> std::process::Command {
+/// Build the real Cargo command used by probes and cleanup.
+///
+/// The parent environment is inherited so Cargo honors the same output
+/// overrides (`CARGO_TARGET_DIR`, `CARGO_BUILD_BUILD_DIR`) the cleanup claim
+/// selector reads. Unit fixtures isolate ambient redirects themselves.
+pub(crate) fn cargo_command(cwd: &Path) -> std::process::Command {
     let mut cmd = std::process::Command::new("cargo");
     cmd.current_dir(cwd);
-    cmd.env_remove("CARGO_TARGET_DIR");
-    cmd.env_remove("CARGO_BUILD_BUILD_DIR");
     cmd
 }
 
@@ -99,7 +98,31 @@ pub(crate) fn run_cargo_probe(
     cwd: &Path,
     args: &[std::ffi::OsString],
 ) -> io::Result<ProcessOutput> {
-    let mut command = cargo_command_without_global_output_env(cwd);
+    let mut command = cargo_command(cwd);
+    command.args(args);
+    if args
+        .first()
+        .and_then(|arg| arg.to_str())
+        .is_some_and(|arg| matches!(arg, "metadata" | "locate-project" | "--version"))
+    {
+        return cargo_probe_output(&mut command, Duration::from_secs(60));
+    }
+    command.output().map(process_output_from)
+}
+
+/// Test-only probe that removes ambient output redirects before spawning.
+///
+/// Production probes inherit `CARGO_TARGET_DIR` and `CARGO_BUILD_BUILD_DIR`
+/// so the claim and Cargo agree; unit fixtures remove both so a CI sandbox's
+/// global override cannot redirect a fixture out of its temporary tree.
+#[cfg(test)]
+pub(crate) fn run_cargo_probe_isolated(
+    cwd: &Path,
+    args: &[std::ffi::OsString],
+) -> io::Result<ProcessOutput> {
+    let mut command = cargo_command(cwd);
+    command.env_remove("CARGO_TARGET_DIR");
+    command.env_remove("CARGO_BUILD_BUILD_DIR");
     command.args(args);
     if args
         .first()
@@ -2888,6 +2911,15 @@ mod tests {
 
     use super::*;
     use crate::progress::{NoopObserver, TestObserver};
+
+    /// Test-only runner that strips ambient Cargo output redirects.
+    struct IsolatedCargoRunner;
+
+    impl CargoRunner for IsolatedCargoRunner {
+        fn run(&self, cwd: &Path, args: &[std::ffi::OsString]) -> io::Result<ProcessOutput> {
+            super::run_cargo_probe_isolated(cwd, args)
+        }
+    }
 
     /// The checked-in selector qualification policy.
     ///
@@ -7188,7 +7220,7 @@ mod tests {
         write_valid_package(&fixture.root.join("Cargo.toml"), "spelling-fixture");
         std::fs::write(fixture.root.join("Cargo.lock"), "version = 4\n").unwrap();
 
-        let runner = SystemCargoRunner;
+        let runner = IsolatedCargoRunner;
         let mut absolute = ScanCounters::default();
         let mut absolute_diags = Vec::new();
         let absolute_ws = resolve_workspaces(
@@ -7259,7 +7291,7 @@ mod tests {
         write_valid_package(&root.join("member-a/Cargo.toml"), "member-a");
         write_valid_package(&root.join("member-b/Cargo.toml"), "member-b");
         std::fs::write(root.join("Cargo.lock"), "version = 4\n").unwrap();
-        let runner = SystemCargoRunner;
+        let runner = IsolatedCargoRunner;
         let mut counters = ScanCounters::default();
         let mut diags = Vec::new();
         let noop = NoopObserver;
@@ -7312,7 +7344,7 @@ mod tests {
         let old = SystemTime::now() - Duration::from_secs(3600);
         backdate_tree(&proj, old);
         backdate_tree(&external, old);
-        let runner = SystemCargoRunner;
+        let runner = IsolatedCargoRunner;
         let mut counters = ScanCounters::default();
         let mut diags = Vec::new();
         let noop = NoopObserver;
@@ -7346,7 +7378,7 @@ mod tests {
         std::fs::write(proj.join("target/artifact.bin"), vec![1u8; 512]).unwrap();
         let old = SystemTime::now() - Duration::from_secs(3600);
         backdate_tree(&proj, old);
-        let runner = SystemCargoRunner;
+        let runner = IsolatedCargoRunner;
         let mut counters = ScanCounters::default();
         let mut diags = Vec::new();
         let noop = NoopObserver;

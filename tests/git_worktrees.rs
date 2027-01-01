@@ -68,13 +68,11 @@ fn quiet(checkout: &Path, output: &Path) {
 }
 
 fn dry_run(root: &Path, settings: &Path) -> serde_json::Value {
-    let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let output = common::cleanme_command()
         .arg(root)
         .args(["--dry-run", "--format", "json", "--config"])
         .arg(settings)
-        .env_remove("CARGO_TARGET_DIR")
         .env_remove("CARGO_BUILD_TARGET_DIR")
-        .env_remove("CARGO_BUILD_BUILD_DIR")
         .output()
         .unwrap();
     serde_json::from_slice(&output.stdout).unwrap_or_else(|err| {
@@ -91,7 +89,7 @@ fn group_ownership(paths: &[&Path]) -> Vec<String> {
     let mut diagnostics = Vec::new();
     let resolved = workspace::resolve_workspaces(
         &manifests,
-        &workspace::SystemCargoRunner,
+        &common::IsolatedCargoRunner,
         &mut counters,
         &mut diagnostics,
         &NoopObserver,

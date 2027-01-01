@@ -29,14 +29,14 @@
 - **Verdicts.** It emits `SourceActivity`, never an activity *state*. The
    domain's `ActivityState` (`domain.rs:40-44`) has **no construction site anywhere in `src/`** — a
     grep returns the definition and nothing else. Classification of evidence into a decision
-    happens in `workspace.rs:2808-2812` and `cleanup.rs:5101-5119`.
-- **Sizing policy.** It reports bytes and an mtime; `workspace.rs:1890` applies
+    happens in `workspace.rs:2831-2835` and `cleanup.rs:5136-5154`.
+- **Sizing policy.** It reports bytes and an mtime; `workspace.rs:1913` applies
    the recency window, `:1675` the emptiness gate, `:1692-1701` the metric label. The window is
-    supplied by the caller (`main.rs:887`, `cleanup.rs:5075-5082`).
+    supplied by the caller (`main.rs:899`, `cleanup.rs:5110-5117`).
 - **Workspaces, manifests, ownership, authorization.** No knowledge of Cargo,
    `Cargo.toml`, or who owns what.
 - **Progress reporting.** It holds no observer. The `observer.group_measured` /
-   `unit_completed` calls bracketing a measurement live in the caller (`workspace.rs:2141-2142`,
+   `unit_completed` calls bracketing a measurement live in the caller (`workspace.rs:2164-2165`,
     `:1631`, `:1667`, `:1678`, `:1681-1686`) — which is what lets this stay a leaf.
 - **Cleanup.** The post-clean measurement referenced in the module doc
    (`:20`) is a re-measurement *supplied to* `cleanup.rs`; nothing here deletes.
@@ -99,7 +99,7 @@ Derivation, in order: `std::thread::available_parallelism()`, `map_or(1, ..)` on
 | `package_dir` | `Option<PathBuf>` | **The package directory found under the measured root, if any.** `None` means no manifest-shaped file was found under the root, *or* the one that was found belongs to Cargo's own `cargo package` staging area. A `Some` value disqualifies the root: `cargo clean --target-dir <root>` removes the whole root, so a package directory inside it means the root holds checked-in sources and not only build output (`:319-321`). |
 
 `Default` is derived, so an all-zero `TargetStats` is indistinguishable from a genuinely empty
-  directory. Callers must read `uncertain` to tell them apart — `workspace.rs:2038-2051` does
+  directory. Callers must read `uncertain` to tell them apart — `workspace.rs:2061-2074` does
   exactly that, treating a *missing* map entry as uncertain too.
 
 ### Cargo's own packaging staging area
@@ -137,12 +137,12 @@ rather than sized, and the refusal is re-proved at the moment of the spawn.
 
 | Variant | Payload | Caller should |
 |---|---|---|
-| `Recent(SystemTime)` | The **first** recent timestamp encountered, not the maximum (`:735`, `:811`) | Treat the candidate as active; do not size it. `workspace.rs:2809`, `cleanup.rs:5102`. |
-| `Quiet(Option<SystemTime>)` | Newest observed source timestamp, `None` if nothing could be stat'ed (`:739`, `:815`) | Not-active is *permitted*, not *required* — the timestamp is evidence for the caller's own bookkeeping. `cleanup.rs:5108-5112` folds it into `newest_activity`. |
+| `Recent(SystemTime)` | The **first** recent timestamp encountered, not the maximum (`:735`, `:811`) | Treat the candidate as active; do not size it. `workspace.rs:2832`, `cleanup.rs:5137`. |
+| `Quiet(Option<SystemTime>)` | Newest observed source timestamp, `None` if nothing could be stat'ed (`:739`, `:815`) | Not-active is *permitted*, not *required* — the timestamp is evidence for the caller's own bookkeeping. `cleanup.rs:5143-5147` folds it into `newest_activity`. |
 
 `Err(())` is a third, implicit outcome: any walk or metadata failure is conservative
-  (`traverse.rs:398`, `:494`). `cleanup.rs:5113-5118` turns it into a hard block;
-  `workspace.rs:1750-1759` into a workspace-level uncertainty that later becomes
+  (`traverse.rs:398`, `:494`). `cleanup.rs:5148-5153` turns it into a hard block;
+  `workspace.rs:1773-1782` into a workspace-level uncertainty that later becomes
   `GroupSkipReason::UncertainSource` (`:1590-1593`).
 
 ### Private helpers worth explaining
@@ -150,7 +150,7 @@ rather than sized, and the refusal is re-proved at the moment of the spawn.
 | Helper | Line | Why it exists |
 |---|---|---|
 | `contains_vcs_marker()` | `:265-273` | One definition of "does this directory hold a nested checkout?", shared by the descend decision and the evidence rule. |
-| `NestedRepoMarkers` | `:278-293` | `Arc<Mutex<HashSet<PathBuf>>>` memo of directories already known to hold a marker. Only *positives* are recorded, so it is bounded by the number of nested repositories rather than by tree size. |
+| `NestedRepoMarkers` | `:282-282` | `Arc<Mutex<HashSet<PathBuf>>>` memo of directories already known to hold a marker. Only *positives* are recorded, so it is bounded by the number of nested repositories rather than by tree size. |
 | `walk_options()` | `:306-308` | Single choke point returning `dua_core::Options::default()`. Note this keeps `skip_metadata` **off**. |
 | `newest_time()` | `:382-384` | `old.max(next)` fold, used by every accumulator in the module. |
 | `is_vcs_name()` | `:388` | The `.git`/`.hg`/`.svn` set, in one place. |
@@ -188,14 +188,14 @@ rather than sized, and the refusal is re-proved at the moment of the spawn.
   satisfies the doc contract at `traverse.rs:203-205` ("Results are returned in input order") *only
   because* callers pass ascending indices.
 
-**Do callers depend on it? The production caller does not.** `workspace.rs:2364-2367` re-keys
+**Do callers depend on it? The production caller does not.** `workspace.rs:2387-2390` re-keys
   every result into a `HashMap<usize, TargetStats>` and looks up by explicit position at
-  `workspace.rs:2392`. Order is irrelevant there. The test at `traverse.rs:562-572` does depend
+  `workspace.rs:2415`. Order is irrelevant there. The test at `traverse.rs:562-572` does depend
   on it (`batched.iter().zip(singles.iter())`, positional) and is the only order-sensitive
   consumer.
 
 **The nuance:** the implementation guarantees *index-sorted* order; the doc promises *input*
-  order. Those differ for unsorted indices. `workspace.rs:1826` uses `.enumerate()`, so they
+  order. Those differ for unsorted indices. `workspace.rs:1849` uses `.enumerate()`, so they
   coincide today. Duplicated indices are a second, worse hazard — see §8.
 
 **Open directory handles.** There is **no explicit bound in this module**, and the module makes
@@ -248,7 +248,7 @@ Root guard → `dua_core::walk` with `Order::ParentFirst` and a constant `|_| tr
 **Sparse files — allocated size, not apparent size.** `bytes` comes from
   `filesize::file_real_size_fast` (`:447`), which on Unix is literally `metadata.blocks() * 512`
   (`filesize-0.2.0/src/lib.rs:68-73`). A 1 GiB file with one 4 KiB block reports ~4 KiB — the
-  correct number for a reclaimable-bytes estimate, and why `workspace.rs:2145-2153` labels the
+  correct number for a reclaimable-bytes estimate, and why `workspace.rs:2168-2176` labels the
   metric `SizeMetric::Allocated` on unix/windows.
 
 **Unreadable entries — the information is genuinely lost, and that is the architectural cost of
@@ -256,7 +256,7 @@ Root guard → `dua_core::walk` with `Order::ParentFirst` and a constant `|_| tr
   permission error, a vanished file, and a failed `modified()` all collapse to the same two-word
   outcome — `stats.uncertain = true; break` (`:325-330`, `:382-388`, `:390-393`, `:410-414`). The
   *cause* is discarded. The consequence is contained because `uncertain` is fail-closed:
-  `workspace.rs:1862-1877` drops the group and emits a generic `CandidateUncertain` error naming
+  `workspace.rs:1885-1900` drops the group and emits a generic `CandidateUncertain` error naming
   only the group display path. A user learns *that* a root could not be measured, never *why*.
   That is a deliberate trade — measurement must not be able to abort a scan — but it is the
   sharpest cost in the module.
@@ -295,7 +295,7 @@ Sequence: copy + stable-sort by index (`:199-201`) → drop repeated indices, th
   stream, and `PathBuf` is the wrong key: the same physical output root can be a `covering` entry
   of several groups, and `workspace.rs` emits one entry per *group position*, not per path. The
   `usize` lets the caller address results positionally while the engine addresses them by root id.
-  `workspace.rs:1997-2001` produces indices with `.enumerate()`, which is why index order equals
+  `workspace.rs:2020-2024` produces indices with `.enumerate()`, which is why index order equals
   input order there. **The index must be unique** — the engine asserts it — and this module now
   enforces that itself rather than inheriting the engine's panic; see §8.
 
@@ -340,8 +340,8 @@ This is a conceptually different question from §4. `TargetStats` answers "is th
 The recency rule is `time >= cutoff || time > start` (`:558-568`). Both clauses matter: `cutoff` is
   the inactivity window, and `time > start` catches **future-dated** timestamps (clock skew, a
   restored backup, a deliberately touched file). Production constructs `start` as
-  `SystemTime::now()` (`cleanup.rs:3761`); the `+1s` future-clock that keeps the future
-  test live exists only in test (`cleanup.rs:13226`) alongside `traverse.rs:983-990`.
+  `SystemTime::now()` (`cleanup.rs:3796`); the `+1s` future-clock that keeps the future
+  test live exists only in test (`cleanup.rs:13371`) alongside `traverse.rs:983-990`.
 
 Evidence is the **maximum** mtime over *non-excluded* entries, with early exit at the first recent
   one (`:684-687`). Excluded from evidence, including their own boundary mtime (`:399-411` and
@@ -384,7 +384,7 @@ Consequence: **backdating a workspace's files is not sufficient to make it eligi
   fixture does this correctly (`tests/end_to_end.rs:50-70` backdates the project directory and
   `src/`, `target/`, and `target/debug/` alongside the files, with the comment "The workspace
   directory's own mtime is part of the recency verdict"), and the portable in-repo helper that
-  does it is `workspace.rs:6452-6474` (`set_path_modified` plus `backdate_tree`).
+  does it is `workspace.rs:6484-6506` (`set_path_modified` plus `backdate_tree`).
 
 > **Known defect (C036 D4, ready since 2026-12-08 — not fixed).** `README.md:138-140` tells a user whose scan
 > reports zero groups to "backdate the sources", which is incomplete advice: the guard also keys
@@ -401,16 +401,16 @@ Structurally identical; the only differences are (a) one output root becomes N (
 **Why a member-aware version is required.** In a Cargo workspace the source activity of the
   *virtual* root is meaningless — the root typically has only `Cargo.toml` and member directories.
   Worse, all members may share one `target/`, so excluding only "the" output root is not
-  expressible. `workspace.rs:2188-2192` therefore loops over `workspace_member_roots(ws)` and ORs
-  the members: any one recent member protects the whole workspace. `cleanup.rs:5099-5120` repeats
+  expressible. `workspace.rs:2211-2215` therefore loops over `workspace_member_roots(ws)` and ORs
+  the members: any one recent member protects the whole workspace. `cleanup.rs:5134-5155` repeats
   the loop during revalidation. The single-output `source_activity` is the one-project shape.
 
 ### Which function is actually live
 
 **`source_activity` has no production caller.** A repo-wide grep returns the definition
   (`traverse.rs:677`) and exactly one call site: the inline test at `:1487-1494`. Production reaches
-   source activity only through `workspace_member_activity`, via `workspace.rs:2186-2187` and
-   `cleanup.rs:5101`. `measure_single_target` *is* live in production (`cleanup.rs:4797`,
+   source activity only through `workspace_member_activity`, via `workspace.rs:2209-2210` and
+   `cleanup.rs:5136`. `measure_single_target` *is* live in production (`cleanup.rs:4832`,
    `:5461`). `source_activity` is `pub`, so nothing warns about it; it is recorded as
    deliberately-kept dead public API in [overview §10.1](overview.md).
 
@@ -420,18 +420,18 @@ The cutoff never enters this module's arithmetic; it arrives as a parameter (`:5
   applied per entry (`:628-631`). Composition lives upstream:
 
 ```text
-main.rs:1622-1630        clock_cutoff = scan_start.checked_sub(recency)
-workspace.rs:1735-1739   workspace_source_activity(ws, &all_outputs, clock_start, clock_cutoff)
-workspace.rs:1780   any owner source-recent -> GroupSkipReason::ActiveSource
-workspace.rs:1826   any owner uncertain     -> GroupSkipReason::UncertainSource
-workspace.rs:1814   traverse::measure_many_targets(&measure_targets)
-workspace.rs:1890   output gate: newest >= clock_cutoff || newest > clock_start
+main.rs:1688-1696        clock_cutoff = scan_start.checked_sub(recency)
+workspace.rs:1758-1762   workspace_source_activity(ws, &all_outputs, clock_start, clock_cutoff)
+workspace.rs:1803   any owner source-recent -> GroupSkipReason::ActiveSource
+workspace.rs:1849   any owner uncertain     -> GroupSkipReason::UncertainSource
+workspace.rs:1837   traverse::measure_many_targets(&measure_targets)
+workspace.rs:1913   output gate: newest >= clock_cutoff || newest > clock_start
 ```
 
 Source activity is the **cheap gate that runs before the expensive one**: a recent member
-  short-circuits at `workspace.rs:1777-1787` and the group's output roots are never walked at all.
+  short-circuits at `workspace.rs:1800-1810` and the group's output roots are never walked at all.
   A candidate the source gate clears is then re-checked in the opposite direction by the output
-  gate (`workspace.rs:1890`) — *both* must agree the group is idle.
+  gate (`workspace.rs:1913`) — *both* must agree the group is idle.
 
 ### What this signal can and cannot prove
 
@@ -444,7 +444,7 @@ Source activity is the **cheap gate that runs before the expensive one**: a rece
   momentarily unreadable, and one whose only recent file sits inside a nested repo all report
   `Quiet`. A pruned subtree is invisible by construction (`traverse.rs:700-709`). The signal is a **one-sided
   safety test**: `Recent` is authoritative, `Quiet` is merely permissive. Both production callers
-  treat it that way (`workspace.rs:1738-1760` skips a group only on `true`; `cleanup.rs:5102-5107`
+  treat it that way (`workspace.rs:1761-1783` skips a group only on `true`; `cleanup.rs:5137-5142`
   aborts only on `true`).
 
 ## 7. Dependencies and trade-offs
@@ -495,7 +495,7 @@ What it buys: a work-stealing parallel directory-read pool with a `ParentFirst` 
   per physical extent. The figure is a *per-entry allocated-bytes estimate*, not a filesystem-wide
   disk-usage figure. For Cargo `target/` trees — overwhelmingly non-hard-linked, non-reflinked
   regular files — it is close; for anything else it is an upper bound in the safe direction.
-  `workspace.rs:1908-1917` independently re-derives the same label from `cfg(any(unix, windows))`.
+  `workspace.rs:1931-1940` independently re-derives the same label from `cfg(any(unix, windows))`.
   The two cfg pairs agree today, which is what makes the label true, but it *is* a duplicated
   claim about a dependency's internals.
 
@@ -533,8 +533,8 @@ Hot spots for a whole-machine scan, in order: the double `stat` per entry; and �
 
 **The exception:** `SourceActivity::Recent(t)` carries the **first** recent timestamp found, not
   the maximum (`:632`, `:507`), so `t` depends on which worker reached the entry first. In
-  practice no production consumer reads the payload — `workspace.rs:2809` and `cleanup.rs:5102`
-  both match `Recent(_)`. `Quiet(Option<SystemTime>)` *is* read (`cleanup.rs:5108-5110`) and *is*
+  practice no production consumer reads the payload — `workspace.rs:2832` and `cleanup.rs:5137`
+  both match `Recent(_)`. `Quiet(Option<SystemTime>)` *is* read (`cleanup.rs:5143-5145`) and *is*
   deterministic, because it is the `max`. If a future caller starts reading the `Recent` payload,
   it inherits scheduling nondeterminism.
 
@@ -544,7 +544,7 @@ Hot spots for a whole-machine scan, in order: the double `stat` per entry; and �
   with candidate count, and `traverse.rs:1081-1122` asserts single/batch agreement — but neither
   runs the same measurement at two different thread counts. The
   `sequential_and_parallel_refreshes_produce_the_same_workspace_graph_and_disposition` test
-  (`cleanup.rs:13166-13243`) compares 1 vs 4 workers in `refresh_proof_universe_with_limit`, which
+  (`cleanup.rs:13311-13388`) compares 1 vs 4 workers in `refresh_proof_universe_with_limit`, which
   is a *different* concurrency knob; it proves parity for the workspace-graph refresh, not for
   `traverse`.
 
@@ -568,7 +568,7 @@ Hot spots for a whole-machine scan, in order: the double `stat` per entry; and �
 | A directory of only empty files | `bytes: 0` but `entries: N`, `uncertain: false` — not "empty" | `:401-415` |
 | A symlink as the target root | `uncertain: true` (rejected by the guard) | `:312-318` |
 
-The empty-directory row is why `workspace.rs:1878` gates on `entries == 0` rather than `bytes == 0`: a target containing 10 000 zero-byte files is a real build artifact tree with real
+The empty-directory row is why `workspace.rs:1901` gates on `entries == 0` rather than `bytes == 0`: a target containing 10 000 zero-byte files is a real build artifact tree with real
   reclaimable inodes, and gating on bytes would silently classify it as empty.
 
 **Max depth or file-count budget?** **None, in this module.** There is no depth cap, no entry cap,
@@ -614,10 +614,10 @@ Otherwise: no `unwrap`, no `expect`, no slicing, and no integer casts in the pro
 
 **This is measurement, not authorization.** A measurement taken at scan time says nothing about
   the state at delete time — a build can start between the two. The architecture handles that one
-  layer up: `cleanup.rs:5095-5120` re-runs `workspace_member_activity` *and*
+  layer up: `cleanup.rs:5130-5155` re-runs `workspace_member_activity` *and*
   `measure_single_target` immediately before deletion and converts any `Recent` verdict, any fresh
   `newest`, and any `uncertain` into a hard `Err` that blocks the transaction
-  (`cleanup.rs:4797`, `:5066-5071`, `:4792-4800`, `:5077-5082`). That is invariant 3 in [the
+  (`cleanup.rs:4832`, `:5066-5071`, `:4792-4800`, `:5077-5082`). That is invariant 3 in [the
   overview](overview.md) implemented, and it is the reason this module can be as trusting as it
   is.
 
@@ -628,17 +628,17 @@ Otherwise: no `unwrap`, no `expect`, no slicing, and no integer casts in the pro
 
 | Test | Line | What it establishes |
 |---|---|---|
-| `worker_pool_is_bounded` | `:1073` | `worker_threads()` is in `1..=8` |
-| `single_and_batched_target_measures_agree` | `:1079` | Batch and single agree on `entries` and `bytes` for 3 roots — the cross-check for §5's duplication |
-| `duplicate_candidate_indices_do_not_panic_and_are_measured_once` | `:1122-1125` | A repeated `candidate_index` is measured once and every occurrence reports that one measurement, instead of tripping `dua_core::walk_roots`' `assert_eq!` |
-| `candidate_count_does_not_grow_worker_pool` | `:1348` | 32 roots still measure, pool still ≤ 8 |
-| `synthetic_wide_and_deep_trees_count_entries` | `:1365` | 64 flat files → 64 entries; 12 nested dirs + 1 file → 13 entries (root excluded) |
-| `source_scan_short_circuits_recent_files` | `:1441` | A fresh file yields `Recent`, not `Quiet` |
+| `worker_pool_is_bounded` | `:1075` | `worker_threads()` is in `1..=8` |
+| `single_and_batched_target_measures_agree` | `:1081` | Batch and single agree on `entries` and `bytes` for 3 roots — the cross-check for §5's duplication |
+| `duplicate_candidate_indices_do_not_panic_and_are_measured_once` | `:1125-1125` | A repeated `candidate_index` is measured once and every occurrence reports that one measurement, instead of tripping `dua_core::walk_roots`' `assert_eq!` |
+| `candidate_count_does_not_grow_worker_pool` | `:1401` | 32 roots still measure, pool still ≤ 8 |
+| `synthetic_wide_and_deep_trees_count_entries` | `:1418` | 64 flat files → 64 entries; 12 nested dirs + 1 file → 13 entries (root excluded) |
+| `source_scan_short_circuits_recent_files` | `:1493` | A fresh file yields `Recent`, not `Quiet` |
 
 `tests/end_to_end.rs` and `tests/cli_contract.rs` give indirect end-to-end coverage:
   `end_to_end.rs:205-210` asserts a real artifact is *sized* through the JSON contract (`bytes >= 8192`, and the human formatter agrees), and `end_to_end.rs:50-70` backdates both files and
   directories — with a `windows`-specific helper, because directory mtime is part of the verdict
-  (`workspace.rs:6452-6474`).
+  (`workspace.rs:6484-6506`).
 
 `scripts/release-benchmark.py` is a genuine indirect gate: `COUNTER_KEYS` (`:230-240`) includes
   `groups_measured`, `reportable`, and `bytes`, and `TIMING_KEYS` (`:223-232`) includes
@@ -678,14 +678,14 @@ Filesystem measurement is the easiest thing in this project to test against a fi
    `traverse.rs` constructs a permission error, a mid-walk deletion, an EMFILE, or a vanished
      file; the batch-vs-single parity test (`:1079-1122`) runs on a healthy temp dir where every
   `stat` succeeds. The *consequences* of uncertainty are well covered
-   (`workspace.rs:2250-2259`, `cleanup.rs:4798-4803`), but the module's ability to *produce*
+   (`workspace.rs:2273-2282`, `cleanup.rs:4833-4838`), but the module's ability to *produce*
      `uncertain` from each failure mode (walk error `:413-418`, `symlink_metadata` error
      `:382-388`, `modified()` error `traverse.rs:436-439`, `filesize` error `traverse.rs:459-463`, `entries` overflow
      `:391-397`, `bytes` overflow `:448-454`) is untested per mode. The two overflow branches are
      unreachable in practice and untestable without injection.
 3. **The nested-repository boundary rule** — specifically the decision to
    exclude the boundary directory's own mtime (`:566-569`) — is verified only indirectly, by
-   `workspace.rs:3016-3046`, which tests that a *recent output file* does not protect a
+   `workspace.rs:3048-3078`, which tests that a *recent output file* does not protect a
    workspace and a *recent source file* does. The nested-repo case the comment describes is not
    covered by any test I could find.
 4. **The directory-mtime rule is untested, and the one test that looks like it covers the rule
@@ -703,14 +703,14 @@ Filesystem measurement is the easiest thing in this project to test against a fi
 
 1. **`traverse.rs:203-205` / `:292-293`** — the two exits. Any change that can
    return a `TargetStats` without `uncertain` being set is a safety regression:
-    `traverse.rs:20` promises no partial scan is presented as complete, and `cleanup.rs:4798-4803`
+    `traverse.rs:20` promises no partial scan is presented as complete, and `cleanup.rs:4833-4838`
       turns `uncertain` into a block.
 2. **`traverse.rs:206` + `:511-513`** — the dedup guard that keeps caller indices unique before
    `walk_roots` (`:604-610`) can assert uniqueness (`dua-core lib.rs:659`). If you add a second
      producer of indices, keep the dedup — and remember that the *first* occurrence of an index
      wins, so a repeated index now silently drops the second path rather than measuring it.
 3. **`traverse.rs:203-205` vs `:199-201`** — the doc promises "input order", the
-   code delivers "index-sorted order". They agree only because `workspace.rs:1806-1811` uses
+   code delivers "index-sorted order". They agree only because `workspace.rs:1829-1834` uses
      `.enumerate()`. Either fix the doc or document the uniqueness + ascending precondition.
 4. **`measure_single_target` (`traverse.rs:398`) and the Windows arm of
    `note_inventory_entry` (`:474`)** — the re-stat. Linux and macOS inventory
@@ -718,7 +718,7 @@ Filesystem measurement is the easiest thing in this project to test against a fi
    it is the vanish check immediately before `cargo clean`. An inventory
    shortcut that disagrees with `measure_single_target` on a stable tree is
    a stop, not a fix to the proof function.
-5. **`workspace.rs:2145-2153` vs `filesize-0.2.0/src/lib.rs:58-126`**
+5. **`workspace.rs:2168-2176` vs `filesize-0.2.0/src/lib.rs:58-126`**
    — the `SizeMetric` label is a second, hand-maintained statement about which platform branch of
      a dependency actually ran. Change one cfg, change both.
 6. **`traverse.rs:332-384` vs `:480-500`** (and `:525-545` vs `:564-584`) —
@@ -729,15 +729,15 @@ Filesystem measurement is the easiest thing in this project to test against a fi
      documented at `traverse.rs:318-319`; confirm it is still wanted rather than inherited.
 8. **`traverse.rs:416-419`, `:481-484`, `:488-491`, `:511-514`** — the four
    `uncertain` sites in the single path. They discard the error, so the diagnostic a user can
-     eventually see (`workspace.rs:1864-1868`) names the group but not the cause. If the project
+     eventually see (`workspace.rs:1887-1891`) names the group but not the cause. If the project
      ever wants actionable "permission denied on X", this is the place to thread it.
 9. **`traverse.rs:186`** — `meta.is_file()` is the only byte-contributing
    branch. Adding sockets, or trusting `entry.file_type` from the walk instead of the fresh
      `symlink_metadata`, changes the byte total and the Windows behaviour of `filesize`'s
      `canonicalize` in ways nothing in the suite would catch.
 10. **`traverse.rs:420` / `:558-568`** — `Recent(t)` carries the first recent
-    timestamp, not the max. Every current caller discards it (`workspace.rs:2188`,
-      `cleanup.rs:5102`), which is the only reason this is not a determinism bug. A caller that
+    timestamp, not the max. Every current caller discards it (`workspace.rs:2211`,
+      `cleanup.rs:5137`), which is the only reason this is not a determinism bug. A caller that
       starts reading `t` inherits scheduling nondeterminism.
 11. **`traverse.rs:414-421` / `:555-556`** — the activity guard reads the mtime of every entry
     it walks, **including directories**, and the walk root is not excluded. Any change that

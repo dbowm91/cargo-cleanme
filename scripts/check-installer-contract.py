@@ -334,6 +334,199 @@ def without_comments(text: str, language: str) -> str:
     raise ValueError(f"unsupported language: {language}")
 
 
+def _code_only_posix(text: str) -> str:
+    """Blank POSIX string literals while keeping command substitutions."""
+    out = list(text)
+    size = len(text)
+
+    def scan_code(start: int, stop: str | None = None, depth: int = 0) -> int:
+        index = start
+        while index < size:
+            char = text[index]
+            if stop == ")" and char == ")" and depth == 0:
+                return index
+            if stop == "`" and char == "`":
+                return index
+            if char == "\\":
+                if index + 1 < size:
+                    _blank_span(out, index, index + 2)
+                    index += 2
+                else:
+                    index += 1
+                continue
+            if char == "'":
+                end = index + 1
+                while end < size and text[end] != "'":
+                    end += 1
+                end = min(end + 1, size)
+                _blank_span(out, index, end)
+                index = end
+                continue
+            if char == '"':
+                index = scan_double_quoted(index)
+                continue
+            if char == "`":
+                _blank_span(out, index, index + 1)
+                close = scan_code(index + 1, "`")
+                if close < size:
+                    _blank_span(out, close, close + 1)
+                    index = close + 1
+                else:
+                    index = size
+                continue
+            if char == "$" and index + 1 < size and text[index + 1] == "(":
+                index = scan_substitution(index)
+                continue
+            if stop == ")" and char == "(":
+                depth += 1
+                index += 1
+                continue
+            if stop == ")" and char == ")":
+                depth -= 1
+                index += 1
+                continue
+            index += 1
+        return index
+
+    def scan_double_quoted(quote_index: int) -> int:
+        _blank_span(out, quote_index, quote_index + 1)
+        index = quote_index + 1
+        while index < size:
+            char = text[index]
+            if char == "\\":
+                if index + 1 < size:
+                    _blank_span(out, index, index + 2)
+                    index += 2
+                else:
+                    index += 1
+                continue
+            if char == '"':
+                _blank_span(out, index, index + 1)
+                return index + 1
+            if char == "`":
+                _blank_span(out, index, index + 1)
+                close = scan_code(index + 1, "`")
+                if close < size:
+                    _blank_span(out, close, close + 1)
+                    index = close + 1
+                else:
+                    index = size
+                continue
+            if char == "$" and index + 1 < size and text[index + 1] == "(":
+                index = scan_substitution(index)
+                continue
+            _blank_span(out, index, index + 1)
+            index += 1
+        return index
+
+    def scan_substitution(dollar_index: int) -> int:
+        close = scan_code(dollar_index + 2, ")", 0)
+        if close < size:
+            return close + 1
+        return size
+
+    scan_code(0)
+    return "".join(out)
+
+
+def _code_only_powershell(text: str) -> str:
+    """Blank PowerShell string literals while keeping `$(...)` subexpressions."""
+    out = list(text)
+    size = len(text)
+
+    def skip_single(quote_index: int) -> int:
+        end = quote_index + 1
+        while end < size:
+            if text[end] == "'":
+                if end + 1 < size and text[end + 1] == "'":
+                    end += 2
+                    continue
+                return end + 1
+            end += 1
+        return end
+
+    def scan_code(start: int, stop_at_close: bool = False) -> int:
+        index = start
+        depth = 0
+        while index < size:
+            char = text[index]
+            if stop_at_close and char == ")" and depth == 0:
+                return index
+            if char == "`":
+                if index + 1 < size:
+                    _blank_span(out, index, index + 2)
+                    index += 2
+                else:
+                    index += 1
+                continue
+            if char == "'":
+                end = skip_single(index)
+                _blank_span(out, index, end)
+                index = end
+                continue
+            if char == '"':
+                index = scan_double_quoted(index)
+                continue
+            if char == "$" and index + 1 < size and text[index + 1] == "(":
+                index = scan_substitution(index)
+                continue
+            if char == "(":
+                depth += 1
+                index += 1
+                continue
+            if char == ")":
+                if depth > 0:
+                    depth -= 1
+                index += 1
+                continue
+            index += 1
+        return index
+
+    def scan_double_quoted(quote_index: int) -> int:
+        _blank_span(out, quote_index, quote_index + 1)
+        index = quote_index + 1
+        while index < size:
+            char = text[index]
+            if char == "`":
+                if index + 1 < size:
+                    _blank_span(out, index, index + 2)
+                    index += 2
+                else:
+                    index += 1
+                continue
+            if char == '"':
+                if index + 1 < size and text[index + 1] == '"':
+                    _blank_span(out, index, index + 2)
+                    index += 2
+                    continue
+                _blank_span(out, index, index + 1)
+                return index + 1
+            if char == "$" and index + 1 < size and text[index + 1] == "(":
+                index = scan_substitution(index)
+                continue
+            _blank_span(out, index, index + 1)
+            index += 1
+        return index
+
+    def scan_substitution(dollar_index: int) -> int:
+        close = scan_code(dollar_index + 2, True)
+        if close < size:
+            return close + 1
+        return size
+
+    scan_code(0)
+    return "".join(out)
+
+
+def code_only(text: str, language: str) -> str:
+    """Blank quoted literals while preserving executable substitutions."""
+    if language == "posix":
+        return _code_only_posix(text)
+    if language == "powershell":
+        return _code_only_powershell(text)
+    raise ValueError(f"unsupported language: {language}")
+
+
 def check(root: Path, recorded_mode: str) -> list[str]:
     """Every invariant this checker owns, as attributable diagnostics.
 
@@ -449,15 +642,13 @@ def check(root: Path, recorded_mode: str) -> list[str]:
 
     # Invariants the wrappers must not weaken. Comments are stripped first: the
     # wrappers *document* that they never escalate, and a prose mention of sudo
-    # must not read as an invocation of it.
-    def code_only(text: str) -> str:
-        return re.sub(r"(?s)\".*?\"", " ", text)
-
-    for label, text in (
-        ("packaging/install.sh", posix_code),
-        ("packaging/install.ps1", powershell_code),
+    # must not read as an invocation of it. Literal quoted text is neutralized
+    # separately, but executable substitutions inside quotes stay visible.
+    for label, language, text in (
+        ("packaging/install.sh", "posix", posix_code),
+        ("packaging/install.ps1", "powershell", powershell_code),
     ):
-        body = code_only(text)
+        body = code_only(text, language)
         for label_match, pattern in (
             ("sudo", r"(^|[;&|(\s])sudo\s"),
             ("su", r"(^|[;&|(\s])su\s"),
@@ -468,7 +659,7 @@ def check(root: Path, recorded_mode: str) -> list[str]:
         if re.search(r"Start-Process[^\n]*-Verb\s+RunAs", body):
             fail(f"{label} elevates through Start-Process -Verb RunAs")
         for marker in ("--no-check-certificate", "--insecure", "SkipCertificateCheck", "verify=False"):
-            if marker in body:
+            if marker in text:
                 fail(f"{label} contains a TLS-bypass marker: {marker}")
 
     # Placement must stage beside the destination and rename over it only
@@ -655,6 +846,24 @@ def self_test() -> int:
                 return
             print(f"  ok   {label}")
 
+    def expect_ok(label: str, mutate) -> None:
+        """Require `mutate` to change the fixture and still be accepted."""
+        with tempfile.TemporaryDirectory(prefix="installer-contract-selftest-") as raw:
+            root = Path(raw)
+            write_fixture(root)
+            before = snapshot(root)
+            mutate(root)
+            if snapshot(root) == before:
+                failures.append(f"{label}: the mutation was a no-op")
+                print(f"  FAIL {label}: the mutation did not change the fixture")
+                return
+            problems = check(root, "")
+            if problems:
+                failures.append(f"{label}: rejected a valid fixture: {problems}")
+                print(f"  FAIL {label}: rejected a valid fixture: {problems}")
+                return
+            print(f"  ok   {label}")
+
     def snapshot(root: Path) -> dict[str, str]:
         # Mode bits belong in the snapshot, not just the bytes: the exec-bit
         # cases mutate nothing else, so a content-only snapshot would report
@@ -678,6 +887,13 @@ def self_test() -> int:
     def remove(name: str):
         def apply(root: Path) -> None:
             (root / name).unlink()
+
+        return apply
+
+    def append(name: str, addition: str):
+        def apply(root: Path) -> None:
+            path = root / name
+            path.write_text(path.read_text(encoding="utf-8") + addition, encoding="utf-8")
 
         return apply
 
@@ -877,6 +1093,45 @@ def self_test() -> int:
             "",
         ),
         "does not replace the destination by rename",
+    )
+    expect_ok(
+        "double-quoted prose mentioning sudo is accepted",
+        append("packaging/install.sh", '\nNOTE="no sudo here"\n'),
+    )
+    expect_ok(
+        "PowerShell double-quoted prose mentioning sudo is accepted",
+        append("packaging/install.ps1", '\nWrite-Note "no sudo here"\n'),
+    )
+    expect_ok(
+        "PowerShell single-quoted prose mentioning sudo is accepted",
+        append("packaging/install.ps1", "\n$note = 'no sudo here'\n"),
+    )
+    expect_ok(
+        "a commented escalation mention is accepted",
+        append("packaging/install.sh", "\n# this wrapper never invokes sudo, su, or doas\n"),
+    )
+    expect(
+        "a POSIX command substitution calling sudo is rejected",
+        append("packaging/install.sh", '\nRESULT="$(sudo true)"\n'),
+        "invokes sudo",
+    )
+    expect(
+        "a PowerShell subexpression elevating with Start-Process is rejected",
+        append(
+            "packaging/install.ps1",
+            '\n$result = "$(Start-Process -Verb RunAs pwsh)"\n',
+        ),
+        "elevates through Start-Process -Verb RunAs",
+    )
+    expect(
+        "a quoted POSIX TLS bypass marker is rejected",
+        append("packaging/install.sh", '\nCURL_FLAGS="--insecure"\n'),
+        "TLS-bypass marker: --insecure",
+    )
+    expect(
+        "a quoted PowerShell TLS bypass marker is rejected",
+        append("packaging/install.ps1", '\n$flags = "SkipCertificateCheck"\n'),
+        "TLS-bypass marker: SkipCertificateCheck",
     )
 
     # The durable exec-bit fact is what git recorded, so that branch is proven

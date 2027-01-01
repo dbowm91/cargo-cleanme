@@ -71,10 +71,10 @@ the merged list (`src/cleanup.rs:2352-2353`, `compile_policy_globs`,
 A rootless `cargo cleanme scan` is a Full reconciliation and **never** consults
 the configured root: `policy::resolve` returns from its `full` arm before
 `config.root` is read (`src/policy.rs:20-29`), so configuration cannot narrow
-the canonical reconciliation command (`src/main.rs:1719-1723`). `scan --known` and
+the canonical reconciliation command (`src/main.rs:1785-1789`). `scan --known` and
 the Routine cleanup scope both resolve with `full: false` and no CLI root, so
 *there* the configured root *is* the scope — an exclusive Explicit override
-rather than an extra root to add (`src/policy.rs:31`, `src/main.rs:1196-1206`). A
+rather than an extra root to add (`src/policy.rs:31`, `src/main.rs:1238-1248`). A
 CLI root outranks the configured one wherever both are present
 (`src/policy.rs:31`).
 
@@ -272,7 +272,7 @@ migration shim.
 file is missing, then `load`s it. It never overwrites: a malformed file stays
 malformed and stays on disk (`:326` — creation is attempted only when the
 file is absent; `malformed_config_is_not_replaced_automatically`,
-`:1127-1137`). Used by `scan` (`src/main.rs:1389-1392`), `clean` (`src/main.rs:330-338`)
+`:1127-1137`). Used by `scan` (`src/main.rs:1455-1458`), `clean` (`src/main.rs:330-338`)
 and `config show` (`src/main.rs:253-256`).
 
 `ensure_exists` (`:345-350`), documented at `:350` as "Ensure a config editor
@@ -407,7 +407,10 @@ directory on any platform (`directories-6.0.0` `src/win.rs:98-99`,
 `src/lin.rs:92-94`, `src/mac.rs:91-97`). `ProjectDirs` returns `None` only when
 the home directory (Unix) or both known-folder lookups (Windows) are unavailable
 — an environment failure, not a permissions one. `config path` prints the path and
-nothing else (`src/main.rs:259-265`): it creates and reads nothing.
+nothing else (`src/main.rs:259-265`): it creates and reads nothing. The path is
+escaped for control characters by the unbounded `escaped_path`
+(`src/main.rs:1439-1444`) rather than the 200-character report sanitizer, so a
+long path is printed whole.
 
 ## 5. `config show` and `config edit`
 
@@ -423,27 +426,28 @@ bounded `cargo-cleanme op=config status=ok action=<path|show|edit>` line and no
 path or config text at all (`:260-261`, `:268-269`, `:320-321`;
 `src/output.rs:550-555`).
 
-**`config path`** (`:218-222`) — `println!("{}", path.display())`. No load, no
-create. The diagnostic answer to "which file is this?", which matters because
-that file may not exist yet.
+**`config path`** (`src/main.rs:259-265`) — human output prints
+`escaped_path(path)` (`:263`) and log output prints its single `key=value`
+line (`:260-261`). No load, no create. The diagnostic answer to "which file is
+this?", which matters because that file may not exist yet.
 
-**`config show`** (`:215-222`) — `config::show(&config::load_or_create(path)?)`:
+**`config show`** (`src/main.rs:266-273`) — `config::show(&config::load_or_create(path)?)`:
 bootstrap if missing, then print the projection from §3. It therefore creates the
 file on first use, and fails loudly on an invalid config rather than printing
 anything.
 
-**`config edit`** (`:224-247`) — `config::ensure_exists(&path)?` first (`:224-225`),
+**`config edit`** (`src/main.rs:274-325`) — `config::ensure_exists(&path)?` first (`:275`),
 so the editor always has something to open and the current bytes need not parse;
 then `editor::resolve_editor()`, mapping its `String` error into
-`AppError::Config` (`src/main.rs:277`) — resolution deliberately *after* creation, so a
+`AppError::Config` (`src/main.rs:276-277`) — resolution deliberately *after* creation, so a
 user with no editor configured still ends up with a config file; then
-`Command::new(&program).args(args).arg(&path).status()` (`:226-229`), with the
+`Command::new(&program).args(args).arg(&path).status()` (`:278-281`), with the
 config path as the **last** argument after any editor flags, and a spawn failure
-reported as `AppError::Config("cannot launch editor …")` (`:230-232`).
+reported as `AppError::Config("cannot launch editor …")` (`:282-284`).
 
 Then three post-edit checks, in this order, each catching a different failure:
 
-**(a) Non-zero editor exit → warn, exit 1** (`:233-234`). The
+**(a) Non-zero editor exit → warn, exit 1** (`src/main.rs:285-305`). The
 message says the config "was not reverted" and names the editor's status; the
 arm returns `Ok(1)`, so the exit contract stays `0/1/2` and the editor's
 arbitrary code never becomes ours. An
@@ -454,7 +458,7 @@ did not complete. This branch deliberately does **not** validate the file and do
 not restore anything — the file on disk is exactly what the editor left, and "not
 reverted" is a guarantee, not a repair.
 
-**(b) Deleted file → refuse** (`:232-234`). The in-code reason: "`load` treats an
+**(b) Deleted file → refuse** (`src/main.rs:306-313`). The in-code reason: "`load` treats an
 absent file as 'all defaults', so a deleted config would silently reset every
 policy." This is the most dangerous failure in the surface — an editor that
 renames badly, or a user who `:bdelete`d the buffer and quit, would otherwise leave
@@ -464,19 +468,20 @@ the only place that can, after the editor has exited. Hence a hard error rather
 than a warning, and no silent re-creation from the template: that would replace
 the user's intended deletion with a default file and hide it.
 
-**(c) Modified but invalid → report as invalid** (`:241-243`). `config::load(&path)`
+**(c) Modified but invalid → report as invalid** (`src/main.rs:314-319`). `config::load(&path)`
 is run and its error wrapped as `"edited config <path> is invalid: <e>"`. It
 reuses `load` rather than a lighter parse because `load` is the same function
 every scan and clean will run — the edit-time instantiation of the rule at
 `src/config.rs:146-147`, so a bad glob, a relative `allowed_output_roots` or
 `recency_seconds = 0` is reported where it was typed rather than at the next
-scan. The loaded value is discarded by the `?` at `:242-245`; `:247` prints
-`edited <path>`.
+scan. The loaded value is discarded by the `?` at `:314-319`; `:320-324` emits
+either the log line or `edited <path>`, both using the unbounded `escaped_path`,
+so a long config path is not truncated in the success message either.
 
 The ordering matters: a failed editor is reported as a failed editor and the file
 is not second-guessed; only a cleanly-exited editor can be caught having deleted
 the file or corrupted it. All of it is pinned end-to-end by
-`tests/cli_contract.rs:1105-1192`, which drives the real binary against a fake
+`tests/cli_contract.rs:1489-1575`, which drives the real binary against a fake
 editor reached through `VISUAL` with an argument (`"<path>" --wait`), sets
 `EDITOR` to a value that must not win, and asserts: exit code **1** for the
 failing mode, with the editor's own status 17 visible in the prose and never
@@ -503,7 +508,7 @@ candidate."
 **Why the tuple.** `(PathBuf, Vec<String>)` separates the program from its
 arguments because the program is resolved and validated on its own while the
 remaining tokens must reach the child verbatim. `VISUAL="code --wait"` resolves
-`code` on `PATH` and keeps `["--wait"]` as an argument; `src/main.rs:274-284` then
+`code` on `PATH` and keeps `["--wait"]` as an argument; `src/main.rs:278-284` then
 spawns `code --wait <config path>`. Folding the string into one `PathBuf` would
 force either a shell or a guess about which token is the program. The fallbacks
 return an empty `Vec` because they take no flags (`src/editor.rs:28-32`).
@@ -626,26 +631,26 @@ Windows build compiles 17 and a macOS build 19.
 
 | Test | Line | What it pins |
 |---|---|---|
-| `patterns_are_canonicalized_so_exclusions_actually_apply` | `:498` | The symlink-spelling regression for `ignore` and `exclude`; that a metacharacter-free pattern and a non-resolving pattern keep their spelling; that a relative pattern is never resolved against the CWD. Unix-only. |
-| `a_canonical_spelling_cannot_inject_glob_characters` | `:576` | A bracketed canonical name is spliced escaped, so the named tree still matches and two siblings do not; `unignore` splices unescaped; a `{` spelling is left untouched. Unix-only, and its `#[cfg(unix)]` is the honest gate — see §2. |
-| `a_spliced_canonical_spelling_matches_the_directory_it_names` | `:700` | The spliced spelling itself: `/`-spelled, brackets escaped, named tree matched and siblings not. Asserts the *premise* in the same test — the unescaped reading misses the named tree and matches a sibling — so the assertions cannot be decoration. Then the same splice with the Windows answer, asserted on every lane. |
-| `a_backslash_in_a_canonical_directory_name_is_spliced_as_a_escape` | `:845` | The one remaining `escape_glob_literal` input on Unix: a `\` in a canonical file name is doubled, compiles to a literal `\`, and matches the directory it names. Unix-only — no Windows file name may contain one. |
+| `patterns_are_canonicalized_so_exclusions_actually_apply` | `:499` | The symlink-spelling regression for `ignore` and `exclude`; that a metacharacter-free pattern and a non-resolving pattern keep their spelling; that a relative pattern is never resolved against the CWD. Unix-only. |
+| `a_canonical_spelling_cannot_inject_glob_characters` | `:577` | A bracketed canonical name is spliced escaped, so the named tree still matches and two siblings do not; `unignore` splices unescaped; a `{` spelling is left untouched. Unix-only, and its `#[cfg(unix)]` is the honest gate — see §2. |
+| `a_spliced_canonical_spelling_matches_the_directory_it_names` | `:701` | The spliced spelling itself: `/`-spelled, brackets escaped, named tree matched and siblings not. Asserts the *premise* in the same test — the unescaped reading misses the named tree and matches a sibling — so the assertions cannot be decoration. Then the same splice with the Windows answer, asserted on every lane. |
+| `a_backslash_in_a_canonical_directory_name_is_spliced_as_a_escape` | `:842` | The one remaining `escape_glob_literal` input on Unix: a `\` in a canonical file name is doubled, compiles to a literal `\`, and matches the directory it names. Unix-only — no Windows file name may contain one. |
 | `a_bracketed_canonical_spelling_is_matched_literally_on_windows` | `:885` | The whole C024 chain on the platform that motivated it: a real canonical spelling, a real bracket in a real file name, a junction alias, and a `config.toml` read through `load`. Windows-only, because a Windows symlink needs elevation a hosted runner does not grant. |
-| `windows_drive_roots_are_recognised_as_absolute_prefixes` | `:971-974` | A bare `C:` is drive-relative, so `Path::is_absolute` rejects it; the canonicalizer treats it as an already-canonical root and leaves the pattern's spelling alone. Portable: pure string logic. |
-| `recency_seconds_of_zero_is_rejected` | `:992` | `0` is an error naming the inactivity guard; `1` is accepted. |
-| `out_of_range_retention_reports_a_range_not_a_parse_error` | `:1006` | `99999` reports "must be between 0 and 3650" rather than a TOML type error; `7` is accepted. |
-| `invalid_scan_ignore_glob_is_reported_at_load` | `:1020-1026` | A malformed `scan.ignore` glob fails at load. The comment at `:1023-1026` is a premise guard: the pattern is made absolute so the test cannot pass for the wrong reason. |
-| `default_recency_and_absent_config` | `:1040` | An absent file loads as all defaults with `recency_seconds = 300`. |
-| `malformed_and_relative_paths_fail` | `:1046` | A non-numeric value, a relative `scan.root`, and a relative `allowed_output_roots` each fail. |
-| `checked_in_template_parses_and_matches_defaults` | `:1061` | The template parses and agrees with `Config::default()` on every field it spells out. |
+| `windows_drive_roots_are_recognised_as_absolute_prefixes` | `:970-970` | A bare `C:` is drive-relative, so `Path::is_absolute` rejects it; the canonicalizer treats it as an already-canonical root and leaves the pattern's spelling alone. Portable: pure string logic. |
+| `recency_seconds_of_zero_is_rejected` | `:989` | `0` is an error naming the inactivity guard; `1` is accepted. |
+| `out_of_range_retention_reports_a_range_not_a_parse_error` | `:1003` | `99999` reports "must be between 0 and 3650" rather than a TOML type error; `7` is accepted. |
+| `invalid_scan_ignore_glob_is_reported_at_load` | `:1019-1019` | A malformed `scan.ignore` glob fails at load. The comment at `:1023-1026` is a premise guard: the pattern is made absolute so the test cannot pass for the wrong reason. |
+| `default_recency_and_absent_config` | `:1037` | An absent file loads as all defaults with `recency_seconds = 300`. |
+| `malformed_and_relative_paths_fail` | `:1043` | A non-numeric value, a relative `scan.root`, and a relative `allowed_output_roots` each fail. |
+| `checked_in_template_parses_and_matches_defaults` | `:1058` | The template parses and agrees with `Config::default()` on every field it spells out. |
 | `config_template_matches_repository_file` | `:1077` | `CONFIG_TEMPLATE` is byte-equal to the checked-in `config.toml`. |
-| `legacy_cleanup_config_loads_with_neutral_policy` | `:1089` | A `[cleanup]`-only file yields a neutral policy: `0`, `None`, empty lists. |
-| `cleanup_policy_globs_and_durations_are_validated` | `:1097` | `include = ["["]` and `min_inactive_seconds = u64::MAX` both fail. |
-| `operational_bootstrap_refuses_overwrite` | `:1110` | `load_or_create` creates once, then preserves an edited `recency_seconds = 61`. |
-| `bootstrap_bytes_equal_checked_in_template` | `:1119` | The created file is byte-equal to `CONFIG_TEMPLATE` and loads as defaults. |
-| `malformed_config_is_not_replaced_automatically` | `:1130` | A malformed file errors *and* is left byte-identical on disk. |
-| `concurrent_first_use_creates_one_complete_template` | `:1140-1146` | 16 workers over 24 rounds, a fresh nested path each round; every racer succeeds and the bytes are one complete template. Strengthened deliberately — a single 8-thread round missed the Windows race most of the time. |
-| `the_config_is_published_on_a_filesystem_without_hard_links` | `:1334` | The `create_new` fallback publishes a complete config where `link(2)` reports "unsupported". |
+| `legacy_cleanup_config_loads_with_neutral_policy` | `:1086` | A `[cleanup]`-only file yields a neutral policy: `0`, `None`, empty lists. |
+| `cleanup_policy_globs_and_durations_are_validated` | `:1094` | `include = ["["]` and `min_inactive_seconds = u64::MAX` both fail. |
+| `operational_bootstrap_refuses_overwrite` | `:1107` | `load_or_create` creates once, then preserves an edited `recency_seconds = 61`. |
+| `bootstrap_bytes_equal_checked_in_template` | `:1116` | The created file is byte-equal to `CONFIG_TEMPLATE` and loads as defaults. |
+| `malformed_config_is_not_replaced_automatically` | `:1127` | A malformed file errors *and* is left byte-identical on disk. |
+| `concurrent_first_use_creates_one_complete_template` | `:1139-1139` | 16 workers over 24 rounds, a fresh nested path each round; every racer succeeds and the bytes are one complete template. Strengthened deliberately — a single 8-thread round missed the Windows race most of the time. |
+| `the_config_is_published_on_a_filesystem_without_hard_links` | `:1331` | The `create_new` fallback publishes a complete config where `link(2)` reports "unsupported". |
 
 `config.toml:10` tells contributors to run `cargo test config_template` after
 editing the template. That substring is a *test-name filter*, and it matches
@@ -667,9 +672,11 @@ backslashes, and an unfinished quote erroring; and
 unusable `VISUAL` falls through to a usable `EDITOR` with an empty argument list.
 The comment at `:174-176` is a premise guard: the fixture is never executed, and
 the test asserts resolution only, never a spawn. Integration coverage lives
-outside these files, in `tests/cli_contract.rs:1105-1192` (fake editor process,
-three failure modes) and `tests/cli_contract.rs:148-169` (the
-`config edit --help` surface under both argv spellings).
+outside these files, in `tests/cli_contract.rs:1489-1575` (fake editor process,
+three failure modes) and `tests/cli_contract.rs:163-183` (the
+`config edit --help` surface under both argv spellings). The long-path
+regression is `config_path_prints_a_long_path_without_truncation`
+(`tests/cli_contract.rs:5406-5429`).
 
 ## 9. Review checklist
 

@@ -518,13 +518,13 @@ impl Cli {
         // The scope selectors: `--full` and the ROOT positional at either
         // level, and `--known` on `clean`.
         if self.cleanup.full && alias.flags.full {
-            return Err(duplicate_override("--full"));
+            return Err(duplicate_flag("--full"));
         }
         if self.cleanup.root.is_some() && alias.flags.root.is_some() {
             return Err(duplicate_override("ROOT"));
         }
         if self.cleanup.cargo_preview && alias.flags.cargo_preview {
-            return Err(duplicate_override("--cargo-preview"));
+            return Err(duplicate_flag("--cargo-preview"));
         }
         // The same simulation at both levels is a usage error too, whichever
         // spelling carries it: the rule is one override at one level, and
@@ -706,12 +706,22 @@ fn level_conflict(a: &str, b: &str, why: &str) -> String {
     why.replace("{a}", a).replace("{b}", b)
 }
 
-/// The same override given at two levels is ambiguous.
+/// The same value-bearing override given at two levels is ambiguous.
 fn duplicate_override(flag: &str) -> String {
     level_conflict(
         flag,
         "",
         "{a} was given at the root and on `clean`. The two values are ambiguous; give it at one level only.",
+    )
+}
+
+/// The same boolean flag given at two levels: there are no two values, so the
+/// message names the duplicated flag without claiming a value conflict.
+fn duplicate_flag(flag: &str) -> String {
+    level_conflict(
+        flag,
+        "",
+        "{a} was given at the root and on `clean`. Give it at one level only.",
     )
 }
 
@@ -1888,6 +1898,30 @@ mod tests {
                     "{args:?}: the message must not name a spelling that was not used: {message}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn duplicate_boolean_flags_do_not_claim_a_value_conflict() {
+        for (args, flag) in [
+            (vec!["cargo-cleanme", "--full", "clean", "--full"], "--full"),
+            (
+                vec![
+                    "cargo-cleanme",
+                    "--cargo-preview",
+                    "clean",
+                    "--cargo-preview",
+                ],
+                "--cargo-preview",
+            ),
+        ] {
+            let parsed = Cli::try_parse_from(args).unwrap();
+            let Invocation::UsageError(message) = parsed.invocation() else {
+                panic!("expected usage error");
+            };
+            assert!(message.contains(flag), "{message}");
+            assert!(!message.contains("two values"), "{message}");
+            assert!(message.contains("Give it at one level only"), "{message}");
         }
     }
 

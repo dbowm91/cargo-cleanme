@@ -1,6 +1,6 @@
 //! Generate the shell completions and the manpage from the clap command model.
 //!
-//! Run as `cargo run --quiet --bin generate-docs`. The clap command model in
+//! Run as `cargo run --quiet --features dev-tools --bin generate-docs`. The clap command model in
 //! `cargo_cleanme::cli` is the single source of truth; nothing here restates
 //! command syntax, so a new flag cannot be documented in one place and missing
 //! from the other.
@@ -69,7 +69,7 @@ fn run(check_only: bool) -> Result<(), String> {
     if !stale.is_empty() {
         return Err(format!(
             "generated artifacts are stale or missing: {}. \
-             Run: cargo run --quiet --bin generate-docs",
+             Run: cargo run --quiet --features dev-tools --bin generate-docs",
             stale.join(", ")
         ));
     }

@@ -102,7 +102,7 @@ fn the_staged_binary_is_the_external_subcommand_cargo_will_run() {
     );
     assert_staged_is_resolved(&env_path, &staged);
 
-    let direct = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let direct = common::cleanme_command()
         .arg("--version")
         .output()
         .expect("run direct --version");
@@ -133,7 +133,7 @@ fn cargo_external_subcommand_help_matches_direct_help() {
     let env_path = path_with(dir.path());
     assert_staged_is_resolved(&env_path, &staged);
     // Direct invocation of the built binary.
-    let direct = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let direct = common::cleanme_command()
         .arg("--help")
         .output()
         .expect("run direct --help");
@@ -164,7 +164,7 @@ fn cargo_external_config_edit_help_matches_direct() {
     let (dir, staged) = staged_cargo_cleanme();
     let env_path = path_with(dir.path());
     assert_staged_is_resolved(&env_path, &staged);
-    let direct = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let direct = common::cleanme_command()
         .args(["config", "edit", "--help"])
         .output()
         .expect("run direct config edit --help");
@@ -280,7 +280,7 @@ mod control_character_names {
     ) -> std::process::Output {
         let config = temp.join("config.toml");
         fs::write(&config, "[scan]\nrecency_seconds = 300\n").unwrap();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"));
+        let mut command = common::cleanme_command();
         command.args([
             "--config",
             config.to_str().unwrap(),
@@ -399,7 +399,7 @@ fn a_direct_cleanme_root_stays_a_bounded_scope() {
     fs::write(&config, "[scan]\nrecency_seconds = 300\n").unwrap();
 
     let run = |launched_by_cargo: bool| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"));
+        let mut command = common::cleanme_command();
         // The ROOT comes first on purpose: the token Cargo injects is argv[1],
         // so a ROOT anywhere else would never be the token in question.
         command.args([
@@ -484,7 +484,7 @@ fn json_scan_is_one_versioned_document_and_stats_stay_on_stderr() {
     let config = dir.path().join("config.toml");
     fs::write(&config, "[scan]\nrecency_seconds = 300\n").unwrap();
     let run = |stats: bool| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"));
+        let mut command = common::cleanme_command();
         command.args(["--config", config.to_str().unwrap(), "--no-progress"]);
         if stats {
             command.arg("--stats");
@@ -536,7 +536,7 @@ fn json_scope_label_follows_the_resolved_scope_not_the_cli_flags() {
     .unwrap();
 
     let run = |args: &[&str]| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"));
+        let mut command = common::cleanme_command();
         command.args(["--config", config.to_str().unwrap(), "--no-progress"]);
         command.args(["--format", "json", "scan"]);
         command.args(args);
@@ -597,7 +597,7 @@ fn repeated_real_cargo_failures_are_grouped_without_losing_json_diagnostics() {
     fs::write(healthy.join("src/main.rs"), "fn main() {}\n").unwrap();
     let config = dir.path().join("config.toml");
     fs::write(&config, "[scan]\nrecency_seconds = 300\n").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let output = common::cleanme_command()
         .args([
             "--config",
             config.to_str().unwrap(),
@@ -816,7 +816,7 @@ fn unavailable_cargo_executable_is_reported_as_a_locate_spawn_failure() {
     let config = temp.path().join("config.toml");
     fs::write(&config, "[scan]\nrecency_seconds = 300\n").unwrap();
 
-    let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let output = common::cleanme_command()
         .args([
             "--config",
             config.to_str().unwrap(),
@@ -898,7 +898,7 @@ fn cargo_failures_with_shared_generic_line_keep_distinct_cause_groups() {
         &std::env::var_os("PATH").unwrap_or_default(),
     )))
     .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let output = common::cleanme_command()
         .args([
             "--config",
             config.to_str().unwrap(),
@@ -939,7 +939,7 @@ fn cargo_failures_with_shared_generic_line_keep_distinct_cause_groups() {
     assert_eq!(json["result"]["diagnostics"].as_array().unwrap().len(), 10);
     assert_eq!(json["result"]["summary"]["diagnostic_count"], 10);
 
-    let log = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let log = common::cleanme_command()
         .args([
             "--config",
             config.to_str().unwrap(),
@@ -982,7 +982,7 @@ fn removed_scan_selectors_are_rejected_before_any_traversal() {
         vec!["scan", "--full"],
         vec!["scan", dir.path().to_str().unwrap(), "--known"],
     ] {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"));
+        let mut command = common::cleanme_command();
         command.args(["--config", config.to_str().unwrap(), "--no-progress"]);
         command.args(&args);
         let output = command.output().unwrap();
@@ -1016,7 +1016,7 @@ fn json_cleanup_emits_the_requested_mode_and_machine_summary() {
     fs::write(dir.path().join("src/lib.rs"), "pub fn fixture() {}\n").unwrap();
     let config = dir.path().join("config.toml");
     fs::write(&config, "[scan]\nrecency_seconds = 300\n").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let output = common::cleanme_command()
         .args([
             "--config",
             config.to_str().unwrap(),
@@ -1053,7 +1053,7 @@ fn json_scope_block_is_emitted_with_nonzero_exit_status() {
     .unwrap();
     let config = dir.path().join("config.toml");
     fs::write(&config, "[scan]\nrecency_seconds = 300\n").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let output = common::cleanme_command()
         .args([
             "--config",
             config.to_str().unwrap(),
@@ -1157,7 +1157,7 @@ esac
     // it eligible; `recency_seconds = 0` is no longer accepted (it would
     // disable the inactivity guard).
     fs::write(&config, "[scan]\nrecency_seconds = 300\n").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let output = common::cleanme_command()
         .args([
             "--config",
             config.to_str().unwrap(),
@@ -1213,7 +1213,7 @@ esac
             .any(|line| line == "--profile")
     );
 
-    let simulate_output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let simulate_output = common::cleanme_command()
         .args([
             "--config",
             config.to_str().unwrap(),
@@ -1248,7 +1248,7 @@ esac
         1
     );
 
-    let policy_output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let policy_output = common::cleanme_command()
         .args([
             "--config",
             config.to_str().unwrap(),
@@ -1292,7 +1292,7 @@ esac
         1
     );
 
-    let invalid_package = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let invalid_package = common::cleanme_command()
         .args([
             "--config",
             config.to_str().unwrap(),
@@ -1331,7 +1331,7 @@ esac
         1
     );
 
-    let unsupported_package = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let unsupported_package = common::cleanme_command()
         .args([
             "--config",
             config.to_str().unwrap(),
@@ -1371,7 +1371,7 @@ esac
         1
     );
 
-    let package_output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let package_output = common::cleanme_command()
         .args([
             "--config",
             config.to_str().unwrap(),
@@ -1438,7 +1438,7 @@ fn the_log_format_reports_a_failed_config_edit_without_a_path() {
         fs::set_permissions(&editor, mode).unwrap();
     }
     let visual = format!("\"{}\" --wait", editor.display());
-    let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let output = common::cleanme_command()
         .args([
             "--config",
             config.to_str().unwrap(),
@@ -1471,7 +1471,7 @@ fn the_log_format_reports_a_failed_config_edit_without_a_path() {
     );
     // The human surface keeps the prose and the path: it is the surface that
     // is allowed to carry them.
-    let human = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let human = common::cleanme_command()
         .args(["--config", config.to_str().unwrap(), "config", "edit"])
         .env("VISUAL", &visual)
         .env("EDITOR", "editor-that-must-not-win")
@@ -1525,7 +1525,7 @@ exit 0
         format!("\"{}\" --wait", editor.display())
     };
     let run = |mode: &str| {
-        Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+        common::cleanme_command()
             .args(["--config", config.to_str().unwrap(), "config", "edit"])
             .env("VISUAL", &visual)
             .env("EDITOR", "editor-that-must-not-win")
@@ -1631,7 +1631,7 @@ impl MaintenanceFixture {
     /// M014 makes the working directory part of the contract, so a test that
     /// wants "the same run, somewhere else" needs to be able to say so.
     fn run_from(&self, cwd: &std::path::Path, args: &[&str]) -> std::process::Output {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"));
+        let mut command = common::cleanme_command();
         command.args([
             "--config",
             self.config.to_str().unwrap(),
@@ -1657,7 +1657,7 @@ impl MaintenanceFixture {
     /// is refused *because of* the format in one case, so inheriting the
     /// default `json` would make the two tests indistinguishable.
     fn run_with_format(&self, args: &[&str], format: &str) -> std::process::Output {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"));
+        let mut command = common::cleanme_command();
         command.args([
             "--config",
             self.config.to_str().unwrap(),
@@ -1684,7 +1684,7 @@ impl MaintenanceFixture {
 
     /// Human format with locate failure: the blocked human report path.
     fn run_human_with_locate_failure(&self, args: &[&str]) -> std::process::Output {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"));
+        let mut command = common::cleanme_command();
         command.args([
             "--config",
             self.config.to_str().unwrap(),
@@ -1711,7 +1711,7 @@ impl MaintenanceFixture {
     }
 
     fn run_with_locate_failure(&self, args: &[&str], fail_locate: bool) -> std::process::Output {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"));
+        let mut command = common::cleanme_command();
         command.args([
             "--config",
             self.config.to_str().unwrap(),
@@ -1762,7 +1762,7 @@ impl MaintenanceFixture {
         format: &str,
         believes: bool,
     ) -> std::process::Output {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"));
+        let mut command = common::cleanme_command();
         command.args([
             "--config",
             self.config.to_str().unwrap(),
@@ -2260,7 +2260,6 @@ fn directory_bytes(path: &std::path::Path) -> u64 {
     total
 }
 
-#[cfg(unix)]
 fn backdate_tree(path: &std::path::Path, old: std::time::SystemTime) {
     for entry in fs::read_dir(path).unwrap() {
         let entry = entry.unwrap();
@@ -2287,7 +2286,7 @@ fn backdate_tree(path: &std::path::Path, old: std::time::SystemTime) {
 fn bare_cleanup_with_no_known_roots_is_a_successful_no_op() {
     let fixture = MaintenanceFixture::new(false);
     let home = tempfile::tempdir().unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"));
+    let mut command = common::cleanme_command();
     command.args([
         "--config",
         fixture.config.to_str().unwrap(),
@@ -2881,7 +2880,7 @@ fn a_relative_root_names_the_same_directory_in_the_scan_and_the_cleanup_path() {
     std::os::unix::fs::symlink(&place, real.join("link")).unwrap();
 
     let run = |args: &[&str]| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"));
+        let mut command = common::cleanme_command();
         command.args([
             "--config",
             fixture.config.to_str().unwrap(),
@@ -2947,7 +2946,7 @@ fn json_scan_within_an_empty_root_is_a_successful_zero_result_report() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("config.toml");
     fs::write(&config, "[scan]\nrecency_seconds = 300\n").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let output = common::cleanme_command()
         .args([
             "--config",
             config.to_str().unwrap(),
@@ -2983,7 +2982,7 @@ fn json_scan_within_an_empty_root_is_a_successful_zero_result_report() {
 #[cfg(unix)]
 impl MaintenanceFixture {
     fn run_log(&self, args: &[&str]) -> std::process::Output {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"));
+        let mut command = common::cleanme_command();
         command.args([
             "--config",
             self.config.to_str().unwrap(),
@@ -3146,7 +3145,7 @@ fn log_mode_scope_block_is_one_line_with_a_typed_reason_and_exit_one() {
 #[test]
 fn log_mode_failed_cleanup_is_one_line_with_status_failed_and_exit_one() {
     let fixture = MaintenanceFixture::new(true);
-    let mut command = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"));
+    let mut command = common::cleanme_command();
     command.args([
         "--config",
         fixture.config.to_str().unwrap(),
@@ -3189,7 +3188,7 @@ fn log_mode_failed_cleanup_is_one_line_with_status_failed_and_exit_one() {
 fn log_mode_zero_result_maintenance_is_status_ok() {
     let fixture = MaintenanceFixture::new(false);
     let home = tempfile::tempdir().unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"));
+    let mut command = common::cleanme_command();
     command.args([
         "--config",
         fixture.config.to_str().unwrap(),
@@ -3219,7 +3218,7 @@ fn log_mode_scan_reports_the_resolved_scope() {
     let fixture = MaintenanceFixture::new(false);
     let home = tempfile::tempdir().unwrap();
     let seeded = common::inactive_project(&home.path().join("projects"), "seeded");
-    let cli_root = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let cli_root = common::cleanme_command()
         .args([
             "--config",
             fixture.config.to_str().unwrap(),
@@ -3255,7 +3254,7 @@ fn log_mode_stats_is_opt_in_stderr_and_leaves_the_single_line_alone() {
     // Run --stats first, then put the artifact back, so the two runs see the
     // same project and their lines are comparable. Comparing a pre-clean run
     // against a post-clean one would prove nothing about --stats.
-    let stats = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let stats = common::cleanme_command()
         .args([
             "--config",
             fixture.config.to_str().unwrap(),
@@ -3311,7 +3310,7 @@ fn log_mode_suppresses_normal_diagnostic_fan_out() {
     // blocked scope — which is exactly the state the human path narrates.
     fs::write(fixture.root.join("Cargo.toml"), "not a manifest [\n").unwrap();
 
-    let human = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let human = common::cleanme_command()
         .args([
             "--config",
             fixture.config.to_str().unwrap(),
@@ -3337,7 +3336,7 @@ fn log_mode_suppresses_normal_diagnostic_fan_out() {
         "premise: the human path does fan diagnostics out to stderr, got {human_stderr:?}"
     );
 
-    let log = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let log = common::cleanme_command()
         .args([
             "--config",
             fixture.config.to_str().unwrap(),
@@ -3377,7 +3376,7 @@ fn log_mode_fatal_error_is_one_bounded_stderr_line_and_no_stdout() {
     let fixture = MaintenanceFixture::new(true);
     let bad = fixture.temp.path().join("broken.toml");
     fs::write(&bad, "this is = not [ valid toml\n").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let output = common::cleanme_command()
         .args([
             "--config",
             bad.to_str().unwrap(),
@@ -3433,7 +3432,7 @@ fn json_and_human_output_are_unchanged_by_log_mode() {
     assert!(line.contains(" scope=explicit "), "{line}");
     assert!(line.contains(" mode=execute "), "{line}");
 
-    let human = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let human = common::cleanme_command()
         .args([
             "--config",
             json_fixture.config.to_str().unwrap(),
@@ -3466,7 +3465,7 @@ fn log_is_an_explicit_value_and_invalid_formats_still_fail_closed() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("config.toml");
     fs::write(&config, "[scan]\nrecency_seconds = 300\n").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let output = common::cleanme_command()
         .args([
             "--config",
             config.to_str().unwrap(),
@@ -3509,7 +3508,7 @@ fn scan_emits_exactly_one_json_document() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("config.toml");
     fs::write(&config, "[scan]\nrecency_seconds = 300\n").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let output = common::cleanme_command()
         .args([
             "--config",
             config.to_str().unwrap(),
@@ -3877,7 +3876,7 @@ impl StaleLearnedFixture {
     }
 
     fn run(&self, args: &[&str]) -> std::process::Output {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"));
+        let mut command = common::cleanme_command();
         command.args([
             "--config",
             self.config.to_str().unwrap(),
@@ -3902,7 +3901,7 @@ impl StaleLearnedFixture {
     }
 
     fn run_log(&self, args: &[&str]) -> std::process::Output {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"));
+        let mut command = common::cleanme_command();
         command.args([
             "--config",
             self.config.to_str().unwrap(),
@@ -3932,7 +3931,7 @@ impl StaleLearnedFixture {
     /// `FIXTURE_ROOT`, which would absorb the poison instead of refusing
     /// it — the stub-is-not-the-tool defect in a new costume).
     fn run_with_refused(&self, args: &[&str], needle: &str) -> std::process::Output {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"));
+        let mut command = common::cleanme_command();
         command.args([
             "--config",
             self.config.to_str().unwrap(),
@@ -4434,7 +4433,7 @@ fn json_format_config_is_rejected_not_emitted_as_non_json() {
     for subcommand in ["path", "show"] {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("config.toml");
-        let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+        let output = common::cleanme_command()
             .args(["--config", config.to_str().unwrap(), "--no-progress"])
             .args(["--format", "json", "config", subcommand])
             .output()
@@ -4473,7 +4472,7 @@ fn json_format_config_is_rejected_not_emitted_as_non_json() {
 fn a_cleanup_with_nothing_to_report_says_nothing_to_clean_and_exits_zero() {
     let dir = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let output = common::cleanme_command()
         .args(["clean", dir.path().to_str().unwrap()])
         .env("HOME", home.path())
         .env("XDG_STATE_HOME", home.path().join("state"))
@@ -4497,7 +4496,7 @@ fn a_cleanup_with_nothing_to_report_says_nothing_to_clean_and_exits_zero() {
     );
 
     // The machine contract is untouched by the shorter human surface.
-    let json_output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let json_output = common::cleanme_command()
         .args(["clean", "--format", "json", dir.path().to_str().unwrap()])
         .env("HOME", home.path())
         .env("XDG_STATE_HOME", home.path().join("state"))
@@ -4638,7 +4637,7 @@ impl WorkingDirectoryScopeFixture {
 
     /// A maintenance run from `cwd`, against the fixture's one project.
     fn run_from(&self, cwd: &std::path::Path, args: &[&str]) -> std::process::Output {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"));
+        let mut command = common::cleanme_command();
         command.args([
             "--config",
             self.config.to_str().unwrap(),
@@ -4807,7 +4806,7 @@ fn the_working_directory_is_exempt_from_the_maintainability_rule() {
     std::fs::create_dir_all(&elsewhere).unwrap();
 
     let run = |cwd: &std::path::Path| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"));
+        let mut command = common::cleanme_command();
         command.args([
             "--config",
             fixture.config.to_str().unwrap(),
@@ -5098,7 +5097,7 @@ fn a_duplicate_override_is_a_usage_error() {
         vec!["--full", "clean", "--full"],
         vec!["--cargo-preview", "clean", "--cargo-preview"],
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+        let output = common::cleanme_command()
             .args([
                 "--config",
                 config.to_str().unwrap(),
@@ -5132,7 +5131,7 @@ fn a_resolver_usage_error_in_log_mode_reports_the_usage_operation() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("config.toml");
     fs::write(&config, "[scan]\nrecency_seconds = 300\n").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let output = common::cleanme_command()
         .args([
             "--config",
             config.to_str().unwrap(),
@@ -5176,7 +5175,7 @@ fn a_scope_selector_on_a_read_only_subcommand_is_a_usage_error() {
         vec!["--full", "config", "path"],
         vec!["--full", "update"],
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+        let output = common::cleanme_command()
             .args([
                 "--config",
                 config.to_str().unwrap(),
@@ -5229,7 +5228,7 @@ fn a_policy_override_on_a_read_only_subcommand_is_a_usage_error() {
         vec!["--package", "fixture", "update"],
         vec!["--exclude", "/a/*", "config", "show"],
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+        let output = common::cleanme_command()
             .args([
                 "--config",
                 config.to_str().unwrap(),
@@ -5278,7 +5277,7 @@ fn a_closed_stdout_pipe_keeps_the_success_exit_code() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("config.toml");
     fs::write(&config, "[scan]\nrecency_seconds = 300\n").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let output = common::cleanme_command()
         .args(["--config", config.to_str().unwrap(), "config", "path"])
         .stdout(closed_peer_stdio())
         .stderr(Stdio::piped())
@@ -5309,7 +5308,7 @@ fn a_closed_stdout_pipe_keeps_the_exit_one_report_code() {
     let link = fixture._temp.path().join("closed-pipe-link");
     std::os::unix::fs::symlink(&target, &link).unwrap();
     fixture.write_state(std::slice::from_ref(&link));
-    let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let output = common::cleanme_command()
         .args([
             "--config",
             fixture.config.to_str().unwrap(),
@@ -5352,7 +5351,7 @@ fn a_closed_stderr_pipe_keeps_the_fatal_exit_code() {
     let config = dir.path().join("config.toml");
     fs::write(&config, "[scan]\nrecency_seconds = [not a number\n").unwrap();
     for format in ["human", "log"] {
-        let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+        let output = common::cleanme_command()
             .args([
                 "--config",
                 config.to_str().unwrap(),
@@ -5381,7 +5380,7 @@ fn fatal_human_error_keeps_multiline_toml_on_one_line() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("config.toml");
     fs::write(&config, "[scan]\nrecency_seconds = [not a number\n").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let output = common::cleanme_command()
         .args(["--config", config.to_str().unwrap(), "config", "show"])
         .output()
         .unwrap();
@@ -5402,6 +5401,33 @@ fn fatal_human_error_keeps_multiline_toml_on_one_line() {
     );
 }
 
+/// C064 D5: `config path` prints the complete escaped path, not a 200-char prefix.
+#[test]
+fn config_path_prints_a_long_path_without_truncation() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut long = dir.path().to_path_buf();
+    // Four 44-character segments exceed the 200-character display bound while
+    // the actual path stays below Windows' 260-character legacy limit.
+    for i in 0..4 {
+        long = long.join(format!("{}-{i}", "segment".repeat(6)));
+    }
+    fs::create_dir_all(&long).unwrap();
+    let config = long.join("config.toml");
+    fs::write(&config, "[scan]\nrecency_seconds = 300\n").unwrap();
+    let expected = config.to_str().unwrap();
+    assert!(expected.chars().count() > 200, "premise: {expected}");
+    let output = common::cleanme_command()
+        .args(["--config", expected, "config", "path"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        expected,
+        "config path must name the complete file"
+    );
+}
+
 /// D9: a newline-bearing config path is escaped, including bidi controls.
 #[cfg(unix)]
 #[test]
@@ -5409,7 +5435,7 @@ fn fatal_human_error_escapes_newlines_in_the_config_path() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("bad\nconfig-\u{202e}.toml");
     fs::write(&config, "[scan]\nrecency_seconds = [not a number\n").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let output = common::cleanme_command()
         .args(["--config", config.to_str().unwrap(), "config", "show"])
         .output()
         .unwrap();
@@ -5460,7 +5486,7 @@ fn cargo_failure_causes_escape_control_characters() {
     let config = dir.path().join("config.toml");
     fs::write(&config, "[scan]\nrecency_seconds = 300\n").unwrap();
 
-    let output = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let output = common::cleanme_command()
         .args([
             "--config",
             config.to_str().unwrap(),
@@ -5498,7 +5524,7 @@ fn cargo_failure_causes_escape_control_characters() {
         "a raw bidi character leaked to human stderr: {stderr:?}"
     );
 
-    let log = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"))
+    let log = common::cleanme_command()
         .args([
             "--config",
             config.to_str().unwrap(),
@@ -5543,7 +5569,7 @@ fn discovery_state_surfaces_escape_control_characters_in_the_state_path() {
     )
     .unwrap();
     let run = |args: &[&str]| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_cargo-cleanme"));
+        let mut command = common::cleanme_command();
         command.args([
             "--config",
             config.to_str().unwrap(),
@@ -5611,5 +5637,204 @@ fn discovery_state_surfaces_escape_control_characters_in_the_state_path() {
     assert!(
         !stderr.contains('\u{7f}'),
         "raw DEL leaked to routine stderr: {stderr:?}"
+    );
+}
+
+/// C064 D6: unusable discovery state is disclosed on `--full`, and a successful
+/// bounded scan announces that it replaced the unusable state.
+#[cfg(target_os = "linux")]
+#[test]
+fn invalid_discovery_state_is_disclosed_and_reported_when_bounded_scan_replaces_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let bin = temp.path().join("bin");
+    common::write_fake_cargo(&bin, temp.path());
+    let projects = temp.path().join("projects");
+    fs::create_dir_all(&projects).unwrap();
+    let root = common::inactive_project(&projects, "workspace");
+    let home = temp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let config = temp.path().join("config.toml");
+    fs::write(&config, "[scan]\nrecency_seconds = 300\n").unwrap();
+    let state_home = temp.path().join("state-home");
+    let state_file = state_home.join("cargo-cleanme/discovery-state.json");
+    fs::create_dir_all(state_file.parent().unwrap()).unwrap();
+    fs::write(&state_file, "{\"schema_version\": 0}").unwrap();
+    let run = |args: &[&str]| {
+        let mut command = common::cleanme_command();
+        command.args([
+            "--config",
+            config.to_str().unwrap(),
+            "--no-progress",
+            "--format",
+            "human",
+        ]);
+        command.args(args);
+        command
+            .env("PATH", path_with(&bin))
+            .env("HOME", &home)
+            .env("XDG_STATE_HOME", &state_home)
+            .env("FIXTURE_ROOT", &root)
+            .env("FIXTURE_TARGET", root.join("target"))
+            .env("CARGO_LOG", temp.path().join("cargo.log"))
+            .env("CARGO_ARGS_LOG", temp.path().join("cargo-args.log"))
+            .current_dir(&root)
+            .output()
+            .unwrap()
+    };
+
+    let full = run(&["--dry-run", "--full"]);
+    assert_eq!(full.status.code(), Some(0));
+    let stderr = String::from_utf8_lossy(&full.stderr).into_owned();
+    assert!(
+        stderr.contains("ignoring unusable discovery state")
+            && stderr.contains("Full cleanup has no learned roots to use"),
+        "full cleanup must disclose the unusable prior state: {stderr:?}"
+    );
+    assert!(
+        !stderr.contains("replaced unusable discovery state"),
+        "full cleanup does not publish a replacement: {stderr:?}"
+    );
+
+    // Scan the parent directory so the project's parent is inside the
+    // bounded scope and becomes a learned root.
+    let scan = run(&["--verbose", "scan", projects.to_str().unwrap()]);
+    assert_eq!(scan.status.code(), Some(0));
+    let stderr = String::from_utf8_lossy(&scan.stderr).into_owned();
+    assert!(
+        stderr.contains(
+            "replaced unusable discovery state after successful bounded scan reconciliation"
+        ),
+        "a successful bounded scan must report the replacement: {stderr:?}"
+    );
+    let replaced = fs::read_to_string(&state_file).unwrap();
+    let state: serde_json::Value = serde_json::from_str(&replaced).unwrap();
+    assert_eq!(state["schema_version"], 2, "{state}");
+    assert!(
+        state["learned_roots"]
+            .as_array()
+            .is_some_and(|roots| !roots.is_empty()),
+        "the replacement must publish learned roots: {state}"
+    );
+}
+
+/// C064 D13: production Cargo probes inherit `CARGO_TARGET_DIR`, so a scan
+/// reports the environment-selected target and cleanup removes that target
+/// rather than the workspace default.
+#[test]
+fn cargo_output_env_overrides_are_honored_by_probe_and_cleanup() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("workspace");
+    fs::create_dir_all(project.join("src")).unwrap();
+    fs::write(
+        project.join("Cargo.toml"),
+        "[package]\nname='probe-env-fixture'\nversion='0.1.0'\nedition='2021'\n",
+    )
+    .unwrap();
+    fs::write(project.join("src/main.rs"), "fn main() {}\n").unwrap();
+    let custom = temp.path().join("custom-target");
+    let home = temp.path().join("home");
+    let cargo_home = home.join(".cargo");
+    fs::create_dir_all(&cargo_home).unwrap();
+
+    let build = real_cargo_command()
+        .args(["build", "--offline", "--manifest-path"])
+        .arg(project.join("Cargo.toml"))
+        .env("CARGO_TARGET_DIR", &custom)
+        .env("CARGO_HOME", &cargo_home)
+        .env("HOME", &home)
+        .output()
+        .expect("run real Cargo build");
+    assert!(
+        build.status.success(),
+        "real Cargo fixture build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    fs::write(
+        custom.join("CACHEDIR.TAG"),
+        "Signature: 8a477f597d28d172789f06886806bc55\n",
+    )
+    .unwrap();
+    fs::write(custom.join("artifact.bin"), vec![9u8; 4096]).unwrap();
+
+    // No conventional `workspace/target` exists, so the custom directory is
+    // the only output group and the fixture discriminates on the probe alone.
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    backdate_tree(&project, old);
+    backdate_tree(&custom, old);
+
+    let config = temp.path().join("config.toml");
+    fs::write(&config, "[scan]\nrecency_seconds = 300\n").unwrap();
+    let state_home = temp.path().join("state-home");
+    let run = |args: &[&str]| {
+        let mut command = common::cleanme_command();
+        command.args([
+            "--config",
+            config.to_str().unwrap(),
+            "--no-progress",
+            "--format",
+            "json",
+        ]);
+        command.args(args);
+        command
+            .env("CARGO_TARGET_DIR", &custom)
+            .env("CARGO_HOME", &cargo_home)
+            .env("HOME", &home)
+            .env("XDG_STATE_HOME", &state_home)
+            .current_dir(&project)
+            .output()
+            .unwrap()
+    };
+
+    let scan = run(&["scan", project.to_str().unwrap()]);
+    assert_eq!(
+        scan.status.code(),
+        Some(0),
+        "scan stderr: {}",
+        String::from_utf8_lossy(&scan.stderr)
+    );
+    let scanned: serde_json::Value = serde_json::from_slice(&scan.stdout).unwrap();
+    assert_eq!(scanned["operation"], "scan");
+    let groups = scanned["result"]["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 1, "{scanned}");
+    let canonical_custom = fs::canonicalize(&custom).unwrap();
+    let display = std::path::PathBuf::from(groups[0]["display_path"].as_str().unwrap());
+    let physical: Vec<std::path::PathBuf> = groups[0]["physical_paths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| std::path::PathBuf::from(value.as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        display, canonical_custom,
+        "scan must report the environment-selected target directory: {scanned}"
+    );
+    assert!(
+        physical.iter().any(|path| path == &canonical_custom),
+        "scan physical paths must name the custom target: {scanned}"
+    );
+
+    let clean = run(&["clean", project.to_str().unwrap()]);
+    assert_eq!(
+        clean.status.code(),
+        Some(0),
+        "clean stderr: {}",
+        String::from_utf8_lossy(&clean.stderr)
+    );
+    let cleaned: serde_json::Value = serde_json::from_slice(&clean.stdout).unwrap();
+    assert_eq!(cleaned["operation"], "clean");
+    assert_eq!(cleaned["mode"], "execute");
+    assert_eq!(cleaned["result"]["summary"]["cleaned"], 1, "{cleaned}");
+    let output_roots = cleaned["result"]["units"][0]["output_roots"]
+        .as_array()
+        .unwrap();
+    assert!(
+        output_roots
+            .iter()
+            .any(|root| std::path::Path::new(root.as_str().unwrap()) == canonical_custom.as_path()),
+        "cleanup must report the environment-selected target root: {cleaned}"
+    );
+    assert!(
+        !custom.join("artifact.bin").exists(),
+        "cleanup must remove the environment-selected target: {cleaned}"
     );
 }

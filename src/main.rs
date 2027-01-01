@@ -260,7 +260,7 @@ fn run_config(
             if log {
                 stdout_line(&cargo_cleanme::output::log::config("path"))?;
             } else {
-                stdout_line(&sanitize_path(path))?;
+                stdout_line(&escaped_path(path))?;
             }
         }
         ConfigCommand::Show => {
@@ -320,7 +320,7 @@ fn run_config(
             if log {
                 stdout_line(&cargo_cleanme::output::log::config("edit"))?;
             } else {
-                stdout_line(&format!("edited {}", sanitize_path(path)))?;
+                stdout_line(&format!("edited {}", escaped_path(path)))?;
             }
         }
     }
@@ -468,7 +468,8 @@ fn run_cleanup(
     check_interactive_preconditions(&request, &options)?;
     let config = config::load_or_create(config_path)?;
     let mode = request.mode;
-    let resolved = resolve_cleanup_roots(&request.scope, config_path, &config, options, runner)?;
+    let mut resolved =
+        resolve_cleanup_roots(&request.scope, config_path, &config, options, runner)?;
     let configured = &config.cleanup.policy;
     let overrides = &request.overrides;
     let policy = build_policy(configured, overrides);
@@ -482,6 +483,7 @@ fn run_cleanup(
                 .clone()
                 .map(cargo_cleanme::cleanup::CleanupSelector::Package)
         });
+    let initially_emitted_omissions = resolved.omitted_diagnostics.clone();
     emit_omitted_and_unproven_notes(&resolved, options);
     let (policy, selector) =
         match emit_blocked_or_empty(&resolved, mode, policy, selector, options)? {
@@ -523,7 +525,7 @@ fn run_cleanup(
         omitted: resolved.omitted.clone(),
     };
     let cleanup = run_engine_guarded(
-        &resolved,
+        &mut resolved,
         &config,
         mode,
         &renderer,
@@ -534,6 +536,16 @@ fn run_cleanup(
     );
     renderer.finish_and_clear();
     let mut report = cleanup?;
+    if options.format != OutputFormat::Log {
+        for diagnostic in &resolved.omitted_diagnostics {
+            if !initially_emitted_omissions.contains(diagnostic) {
+                stderr_line(&format!(
+                    "cargo-cleanme: {}",
+                    cargo_cleanme::report::escape_path_text(diagnostic)
+                ));
+            }
+        }
+    }
     emit_cleanup_result(&mut report, &resolved, options, mode, wall_start)
 }
 
@@ -871,7 +883,7 @@ fn interactive_outcome(
 /// the fatal error unchanged.
 #[allow(clippy::too_many_arguments)]
 fn run_engine_guarded(
-    resolved: &ResolvedCleanup,
+    resolved: &mut ResolvedCleanup,
     config: &config::Config,
     mode: cargo_cleanme::cleanup::CleanMode,
     renderer: &cargo_cleanme::progress::IndicatifRenderer,
@@ -906,11 +918,9 @@ fn run_engine_guarded(
                             .iter()
                             .any(|p| p == std::path::Path::new(&path)) =>
                 {
-                    let omitted = reclassified.omitted.clone();
-                    let omission_notices = reclassified.omission_diagnostics().len();
-                    let admitted = collapse_roots(reclassified.admitted);
-                    if admitted.is_empty() {
-                        let diagnostics = omission_notices;
+                    adopt_reclassified_roots(resolved, reclassified);
+                    if resolved.roots.is_empty() {
+                        let diagnostics = resolved.omitted_diagnostics.len();
                         return Ok(empty_clean_report(
                             mode,
                             diagnostics,
@@ -920,7 +930,10 @@ fn run_engine_guarded(
                             selector.clone(),
                         ));
                     }
-                    let rebuilt = cargo_cleanme::cleanup::AdmissionPremise { omitted };
+                    let rebuilt = cargo_cleanme::cleanup::AdmissionPremise {
+                        omitted: resolved.omitted.clone(),
+                    };
+                    let admitted = resolved.roots.clone();
                     attempt(&admitted, Some(rebuilt))
                 }
                 _ => Ok(empty_clean_report(
@@ -940,6 +953,28 @@ fn run_engine_guarded(
         }
         Err(e) => Err(e),
     }
+}
+
+/// Adopt a successful reclassification into the resolved scope.
+///
+/// The retry changes the admitted root set and can add omission diagnostics.
+/// Everything downstream (the empty-retry count, verbose combined roots, quiet
+/// relative rendering, and the late note emission) must see the adopted set,
+/// not the stale pre-retry one. Operator provenance is pruned to paths that
+/// remain admitted.
+fn adopt_reclassified_roots(
+    resolved: &mut ResolvedCleanup,
+    classified: cargo_cleanme::policy::ClassifiedRoots,
+) {
+    let omitted_diagnostics = classified.omission_diagnostics();
+    let omitted = classified.omitted;
+    let admitted = collapse_roots(classified.admitted);
+    resolved
+        .operator_roots
+        .retain(|root| admitted.iter().any(|admitted| admitted == root));
+    resolved.roots = admitted;
+    resolved.omitted = omitted;
+    resolved.omitted_diagnostics = omitted_diagnostics;
 }
 
 /// The candidate set for the guarded retry, preserving operator provenance.
@@ -1066,7 +1101,8 @@ fn resolve_full_from_learned(
     options: RunOptions,
 ) -> Result<ResolvedCleanup, AppError> {
     let loaded = cargo_cleanme::discovery_state::load_default();
-    let Some((prior, _)) = cargo_cleanme::discovery_state::full_reconciliation_prior(&loaded)
+    let Some((prior, replacing_invalid)) =
+        cargo_cleanme::discovery_state::full_reconciliation_prior(&loaded)
     else {
         if let Some(message) = loaded.diagnostic() {
             stderr_line(&format!(
@@ -1088,6 +1124,12 @@ fn resolve_full_from_learned(
             needs_scan_nudge: true,
         });
     };
+    if replacing_invalid && let Some(message) = loaded.diagnostic() {
+        stderr_line(&format!(
+            "cargo-cleanme: {}; Full cleanup has no learned roots to use",
+            cargo_cleanme::report::escape_path_text(&message)
+        ));
+    }
     let mut notices = Vec::new();
     let gone = cargo_cleanme::discovery_state::absent_learned_roots(&prior);
     if !remember_only_existing_learned_roots(&prior, &mut notices) {
@@ -1371,10 +1413,34 @@ const SANITIZED_PATH_CHARS: usize = 200;
 /// escaping is the shared one — the same routine the library's report and
 /// selection surfaces use.
 fn sanitize_path_text(path: &str) -> String {
-    cargo_cleanme::report::escape_path_text(path)
-        .chars()
-        .take(SANITIZED_PATH_CHARS)
-        .collect()
+    let escaped = cargo_cleanme::report::escape_path_text(path);
+    if escaped.chars().count() <= SANITIZED_PATH_CHARS {
+        return escaped.into_owned();
+    }
+    // Cut between source characters, never inside an escaped control token:
+    // taking 200 escaped characters can split a token and leave the report
+    // with a dangling half-sequence. The escaped form of one character is at
+    // most eight characters, and the bound is fixed, so this loop is short.
+    let mut out = String::new();
+    let mut used = 0usize;
+    for c in path.chars() {
+        let source = c.to_string();
+        let piece = cargo_cleanme::report::escape_path_text(&source);
+        let width = piece.chars().count();
+        if used + width > SANITIZED_PATH_CHARS {
+            break;
+        }
+        out.push_str(&piece);
+        used += width;
+    }
+    out
+}
+
+/// Escape a path without the report bound, for commands whose output is the
+/// path itself (`config path`, `config edit` success). Truncating the answer
+/// to "which file?" is worse than a long line.
+fn escaped_path(path: &std::path::Path) -> String {
+    cargo_cleanme::report::escape_path_text(&path.display().to_string()).into_owned()
 }
 
 /// A path rendered for a human-readable report.
@@ -1937,7 +2003,7 @@ fn run_scan(
         // A bounded `scan ROOT` updates the global learned list for what it
         // saw under that directory. Roots outside the walk are untouched;
         // only a bare `scan` may expire them by age.
-        if let Some((prior, _)) =
+        if let Some((prior, replacing_invalid)) =
             cargo_cleanme::discovery_state::full_reconciliation_prior(&loaded_state)
         {
             let now = cargo_cleanme::discovery_state::now_seconds();
@@ -1966,7 +2032,14 @@ fn run_scan(
                 home.as_deref(),
             );
             match cargo_cleanme::discovery_state::publish(&next) {
-                Ok(()) => {}
+                Ok(()) => {
+                    if replacing_invalid {
+                        pending_notices.push(
+                            "replaced unusable discovery state after successful bounded scan reconciliation"
+                                .into(),
+                        );
+                    }
+                }
                 Err(error) => {
                     pending_notices.push(format!("discovery state was not saved: {error}"));
                 }
@@ -2829,6 +2902,53 @@ mod tests {
         );
     }
 
+    /// Adopting a successful retry updates roots, operator
+    /// provenance, omissions, and omission diagnostics together.
+    #[test]
+    fn adopt_reclassified_roots_updates_operator_provenance_and_diagnostics() {
+        let gone = tempfile::tempdir().unwrap();
+        let alive = tempfile::tempdir().unwrap();
+        let gone_path = gone.path().to_path_buf();
+        let alive_path = alive.path().to_path_buf();
+        let mut resolved = admit_automatic(
+            Vec::new(),
+            || {
+                vec![
+                    (
+                        gone_path.clone(),
+                        cargo_cleanme::policy::RootProvenance::Operator,
+                    ),
+                    (
+                        alive_path.clone(),
+                        cargo_cleanme::policy::RootProvenance::Operator,
+                    ),
+                ]
+            },
+            "routine",
+            None,
+        )
+        .expect("operator admission succeeds");
+        assert_eq!(resolved.roots.len(), 2);
+        std::fs::remove_dir(gone.path()).unwrap();
+        let reclassified =
+            cargo_cleanme::policy::classify_cleanup_roots(retry_candidates(&resolved))
+                .expect("reclassification succeeds");
+        assert!(reclassified.blocked.is_empty());
+        assert_eq!(reclassified.omitted_paths(), vec![gone_path.clone()]);
+        adopt_reclassified_roots(&mut resolved, reclassified);
+        assert_eq!(resolved.roots, vec![alive_path.clone()]);
+        assert_eq!(resolved.operator_roots, vec![alive_path]);
+        assert_eq!(resolved.omitted.len(), 1);
+        assert!(
+            resolved
+                .omitted_diagnostics
+                .iter()
+                .any(|line| line.contains("operator") && line.contains("unavailable")),
+            "the newly omitted operator root must be disclosed: {:?}",
+            resolved.omitted_diagnostics
+        );
+    }
+
     /// D6: operator entries are only evaluated when the working directory is
     /// not already reached by the admitted routine roots.
     #[test]
@@ -2862,5 +2982,24 @@ mod tests {
             "operator entries are not evaluated when the routine scope reaches the working directory"
         );
         assert!(resolved.operator_roots.is_empty());
+    }
+
+    #[test]
+    fn sanitize_path_text_never_splits_an_escape_token() {
+        let long = "a".repeat(SANITIZED_PATH_CHARS + 37);
+        assert_eq!(
+            sanitize_path_text(&long).chars().count(),
+            SANITIZED_PATH_CHARS
+        );
+        let boundary = format!("{}\u{7f}", "a".repeat(SANITIZED_PATH_CHARS - 2));
+        let sanitized = sanitize_path_text(&boundary);
+        assert_eq!(sanitized, "a".repeat(SANITIZED_PATH_CHARS - 2));
+        assert!(!sanitized.contains("\\u{7"));
+        // A DEL escapes to the six-character token \\u{7f}; place it so it
+        // fits exactly at the bound.
+        let escaped =
+            sanitize_path_text(&format!("{}\u{7f}", "a".repeat(SANITIZED_PATH_CHARS - 6)));
+        assert!(escaped.ends_with("\\u{7f}"), "{escaped}");
+        assert_eq!(escaped.chars().count(), SANITIZED_PATH_CHARS);
     }
 }

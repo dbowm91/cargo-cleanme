@@ -246,6 +246,11 @@ pub fn reconcile_full(
     // An incomplete pass retains every prior root, so the expiry rules
     // below — which are all rules about *absence* — do not run at all.
     let retain_all = mode == ReconciliationMode::IncompleteRetain;
+    // Match reconcile_scoped: canonicalize home and each project before the
+    // direct-child-home promotion test, so a symlinked home does not turn
+    // `home/app` into `home` and collapse nested learned roots.
+    let home = home.map(crate::traverse::canonical_or_raw);
+    let home = home.as_deref();
     let mut next = prior.clone();
     let observed_at = now.max(prior.last_full_at.unwrap_or(0));
     next.schema_version = CURRENT_SCHEMA;
@@ -270,13 +275,15 @@ pub fn reconcile_full(
     for o in observations {
         // A raw manifest is positive inventory, not proof of a maintainable
         // project location. Only Cargo-resolved workspaces seed Routine roots.
-        if let Some(project) = o.workspace.as_deref()
-            && automatic_root_is_maintainable(project, home)
-        {
+        if let Some(project) = o.workspace.as_deref() {
+            let project = crate::traverse::canonical_or_raw(project);
+            if !automatic_root_is_maintainable(&project, home) {
+                continue;
+            }
             let candidate = project
                 .parent()
                 .filter(|p| Some(*p) != home && !is_broad_root(p))
-                .unwrap_or(project);
+                .unwrap_or(project.as_path());
             // The `unwrap_or(project)` fallback can yield `/` itself
             // (parent `None`); `is_broad_root("/")` is true but was never
             // re-tested. Withhold broad roots from learning (fail-safe).
@@ -1514,6 +1521,43 @@ mod tests {
                 .any(|root| root.path == inside || root.path == scope),
             "the scoped walk must learn the observed project: {:?}",
             next.learned_roots
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn full_reconcile_canonicalizes_a_symlinked_home_before_direct_child_promotion() {
+        use std::os::unix::fs::symlink;
+        let real_home = tempfile::tempdir().unwrap();
+        let link_parent = tempfile::tempdir().unwrap();
+        let linked_home = link_parent.path().join("home-link");
+        symlink(real_home.path(), &linked_home).unwrap();
+        let project = real_home.path().join("app");
+        fs::create_dir_all(&project).unwrap();
+        let canonical_project = fs::canonicalize(&project).unwrap();
+        let observations = [ProjectObservation {
+            manifest: project.join("Cargo.toml"),
+            workspace: Some(project),
+        }];
+        let Reconciliation::Publish(state) = reconcile_full(
+            &DiscoveryState::default(),
+            &observations,
+            &[],
+            ReconciliationMode::Complete,
+            100,
+            30,
+            Some(&linked_home),
+        ) else {
+            panic!("complete Full reconciliation should publish")
+        };
+        assert_eq!(
+            state
+                .learned_roots
+                .iter()
+                .map(|root| root.path.as_path())
+                .collect::<Vec<_>>(),
+            vec![canonical_project.as_path()],
+            "a project directly under home is learned as the project, not promoted to home"
         );
     }
 }

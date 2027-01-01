@@ -127,37 +127,38 @@ set is valuable.
 
 ## Coverage shape, honestly
 
-**645** inline `#[test]` functions are **declared** in `src/`; **643** compile
-and run on Linux. Two are excluded there: one `#[cfg(windows)]`
-(`src/config.rs:877`) and one `#[cfg(any(target_os = "macos", windows))]`
-(`src/discovery.rs:1674`). A further **51** carry `#[cfg(unix)]` and **5** are
-Linux-only (`src/config.rs:1323`, `src/discovery.rs:1694`, `src/output.rs:302`,
-`src/workspace.rs:6876` and `src/traverse.rs:1515`, whose fixtures write a
+**685** inline `#[test]` functions are **declared** in `src/`; **683** compile
+and run on Linux x86_64. Two are excluded there: one `#[cfg(windows)]`
+(`src/config.rs:883`) and one `#[cfg(any(target_os = "macos", windows))]`
+(`src/discovery.rs:1746`). A further **55** carry `#[cfg(unix)]` and **5** are
+Linux-only (`src/config.rs:1329`, `src/discovery.rs:1766`, `src/output.rs:302`,
+`src/traverse.rs:1567` and `src/workspace.rs:7045`, whose fixtures write a
 file name that is not valid UTF-8), so the three hosted lanes compile
-**643 of 645 on Linux**, **589 of 645 on Windows**, and **639 of 645 on
-macOS** — `#[cfg(unix)]` is true *on* macOS, which is the half people get
-wrong. On Windows, 56 of the 645 are excluded: the 51 unix-gated tests and
-the five Linux-only ones. A green
+**683 of 685 on Linux x86_64** (682 on the aarch64 Linux host, which also
+excludes the x86_64-only `src/config.rs:1329`), **625 of 685 on Windows**, and
+**679 of 685 on macOS** — `#[cfg(unix)]` is true *on* macOS, which is the half
+people get wrong. On Windows, 60 of the 685 are excluded: the 55 unix-gated
+tests and the five Linux-only ones. A green
 local run is not a green run elsewhere — that is what the OS matrix in `ci.yml`
 is for, and why `check-fixture-portability.py` exists to catch a *new* ungated
 fixture before a lane disagrees about it.
 
 > **Count the tests a gate excludes, not the gates.** A naive "the `#[cfg(unix)]`
-> immediately above `#[test]`" grep finds 39, because Rust allows `#[test]` to
-> come *before* the gate (`src/cleanup.rs:8865` does exactly that, and eleven
-> more do). The answer is **51**, the number of tests a `#[cfg(unix)]` gate
-> actually excludes. Derive these numbers with a brace-tracking parser that
+> immediately above `#[test]`" grep finds 41 of the **55** tests a `#[cfg(unix)]`
+> gate actually excludes, because Rust allows `#[test]` to come *before* the
+> gate (`src/policy.rs:853-854` does exactly that, and thirteen more do).
+> Derive these numbers with a brace-tracking parser that
 > evaluates each test's *effective* gate set, and check them against
-> `cargo test --lib -- --list` on the host platform; anything else silently
+> `cargo test --lib --bins -- --list` on the host platform; anything else silently
 > disagrees. The Windows figure can be checked further still: cross-compile the
 > test binaries for `x86_64-pc-windows-gnu` and confirm they carry exactly the
 > derived set.
 
-State which number you mean. "645 tests" (declared) and "643 passing" (on
-Linux) are both true, and a record that gives one while meaning the other is
+State which number you mean. "685 tests" (declared) and "683 passing" (on
+Linux x86_64) are both true, and a record that gives one while meaning the other is
 ambiguous in the direction that matters.
 
-Of the 645, **39.5% live in two modules** (`cleanup.rs` 158, `workspace.rs` 97).
+Of the 685, **38.5% live in two modules** (`cleanup.rs` 165, `workspace.rs` 99).
 That concentration is a direct consequence of the architecture: cleanup and
 workspace resolution are where the invariants are. It is not a balanced suite,
 and a flat count would hide that. A change to a small module can be genuinely

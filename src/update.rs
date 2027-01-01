@@ -406,11 +406,32 @@ pub fn classify_provenance(current_exe: &Path) -> Provenance {
     classify_provenance_in(current_exe, default_cargo_home())
 }
 
+/// Resolve a Cargo home from the configured variable, the platform home, and
+/// the process working directory.
+///
+/// A relative `CARGO_HOME` is resolved against the cwd, as Cargo resolves it.
+/// When no configured value exists, the platform base home supplies
+/// `.cargo`, so the detection works on Windows and other platforms where
+/// `HOME` is not the native variable.
+fn cargo_home_with(
+    configured: Option<PathBuf>,
+    base_home: Option<PathBuf>,
+    cwd: Option<PathBuf>,
+) -> Option<PathBuf> {
+    match configured {
+        Some(path) if path.is_absolute() => Some(path),
+        Some(path) => cwd.map(|cwd| cwd.join(path)),
+        None => base_home.map(|home| home.join(".cargo")),
+    }
+}
+
 /// The Cargo home this process would use, or `None` if it cannot be determined.
 fn default_cargo_home() -> Option<PathBuf> {
-    std::env::var_os("CARGO_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cargo")))
+    cargo_home_with(
+        std::env::var_os("CARGO_HOME").map(PathBuf::from),
+        directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf()),
+        std::env::current_dir().ok(),
+    )
 }
 
 /// The classification itself, with the Cargo home supplied explicitly.
@@ -459,7 +480,9 @@ pub fn classify_provenance_in(current_exe: &Path, cargo_home: Option<PathBuf>) -
     // must not be made to lie.
     if let Some(home) = cargo_home.as_deref() {
         let bin_root = home.join("bin");
-        if current_exe.parent() == Some(bin_root.as_path()) {
+        let live_parent = current_exe.parent().map(crate::traverse::canonical_or_raw);
+        let actual_bin_root = crate::traverse::canonical_or_raw(&bin_root);
+        if live_parent.as_deref() == Some(actual_bin_root.as_path()) {
             return match read_cargo_record(home, PRODUCT, binary_name(current_exe)) {
                 CargoRecord::Recorded { version } => Provenance::CargoManaged {
                     bin_root,
@@ -2105,6 +2128,72 @@ mod tests {
             }
             other => panic!("expected UnprovableOwnership, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn cargo_home_resolution_handles_absolute_relative_and_platform_homes() {
+        let work = std::env::temp_dir().join("cleanme-work");
+        let absolute = std::env::temp_dir().join("cleanme-cargo-home");
+        let platform_home = std::env::temp_dir().join("cleanme-platform-home");
+        assert_eq!(
+            cargo_home_with(
+                Some(absolute.clone()),
+                Some(platform_home.clone()),
+                Some(work.clone()),
+            ),
+            Some(absolute)
+        );
+        assert_eq!(
+            cargo_home_with(
+                Some(PathBuf::from("relative-cargo")),
+                None,
+                Some(work.clone()),
+            ),
+            Some(work.join("relative-cargo"))
+        );
+        assert_eq!(
+            cargo_home_with(Some(PathBuf::from("relative-cargo")), None, None),
+            None,
+            "a relative CARGO_HOME without a cwd is unknown, not the process root"
+        );
+        assert_eq!(
+            cargo_home_with(None, Some(platform_home.clone()), Some(work)),
+            Some(platform_home.join(".cargo")),
+            "the platform base home supplies .cargo when CARGO_HOME is unset"
+        );
+        assert_eq!(cargo_home_with(None, None, None), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_cargo_home_bin_is_not_mistaken_for_self_managed() {
+        use std::os::unix::fs::symlink;
+        let real_home = tempfile::tempdir().unwrap();
+        let link_parent = tempfile::tempdir().unwrap();
+        let linked_home = link_parent.path().join("cargo-home-link");
+        symlink(real_home.path(), &linked_home).unwrap();
+        let bin = real_home.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let live = bin.join(PRODUCT);
+        std::fs::write(&live, live_stub()).unwrap();
+
+        let absent = classify_provenance_in(&live, Some(linked_home.clone()));
+        assert_not_self_managed(&absent, "a symlinked Cargo home with no record");
+        assert!(
+            matches!(absent, Provenance::UnprovableOwnership { .. }),
+            "expected UnprovableOwnership, got {absent:?}"
+        );
+
+        std::fs::write(
+            real_home.path().join(".crates.toml"),
+            real_crates_toml(PRODUCT, "0.1.3", &[PRODUCT]),
+        )
+        .unwrap();
+        let recorded = classify_provenance_in(&live, Some(linked_home));
+        assert!(
+            matches!(recorded, Provenance::CargoManaged { .. }),
+            "a symlinked Cargo home with a record is Cargo-managed: {recorded:?}"
+        );
     }
 
     // An unreadable or unparseable ownership record must never classify as self-managed.

@@ -7,7 +7,7 @@ the one architecture deep dive your change touches.
 
 A single Rust crate that finds Cargo build output and cleans it **through
 Cargo**, never by deleting directories. One binary over one library of 16
-modules, 18 source files, 48,127 lines in `src/`. No async runtime of its own.
+modules, 18 source files, 48,644 lines in `src/`. No async runtime of its own.
 `cargo metadata` is the only binary dependency that matters for safety.
 
 The working tree is **0.2.18**, and `v0.2.18` is tagged and published; the work
@@ -74,7 +74,7 @@ a file that is being rewritten rots immediately.
 | 7 | The cleanup pipeline | What happens on `clean`, end to end |
 | 8 | Cross-cutting invariants | The eight rules that span modules — read before changing any of them |
 | 9 | Tooling and verification surfaces | The gates, and what each one actually proves |
-| 10 | Findings from the deep dives | 179 known defects and their dispositions — **check here before adding a new one** |
+| 10 | Findings from the deep dives | 192 known defects and their dispositions — **check here before adding a new one** |
 | 11 | How the code got this way | The plan corpus |
 | 12 | Index of deep dives | The sixteen deep dives |
 | 13 | Reading order | If you read one thing, read this |
@@ -258,18 +258,18 @@ source of truth for module line counts and the inline-test total; verify each
 against `src/`, fix the overview first, then align the deep dives.
 
 The same rule applies to **per-platform test counts**, which have disagreed
-across three documents: they are 676 declared, 674 on Linux x86_64, 673 on the
-aarch64 Linux host, 618 on Windows, and 670 on macOS x86_64. Those figures count
+across three documents: they are 685 declared, 683 on Linux x86_64, 682 on the
+aarch64 Linux host, 625 on Windows, and 679 on macOS x86_64. Those figures count
 `src/` — the **lib target and the bin target together** — while a CI lane prints
-one number per target, so the Linux x86_64 lane's library line reads 658 and the
-Windows lane's 603. Derive them with a
+one number per target, so the Linux x86_64 lane's library line reads 665 and the
+Windows lane's 608. Derive them with a
 brace-tracking parser that evaluates each
 test's *effective* gate set against `rustc --print cfg --target <triple>`, and
 cross-check against `cargo test --lib --bins -- --list`. **Count the tests a gate
 excludes, not the gates.** A naive "the `#[cfg(unix)]` immediately above a
-`#[test]`" grep finds 39 of the **53** tests a `#[cfg(unix)]` gate actually
+`#[test]`" grep finds 41 of the **55** tests a `#[cfg(unix)]` gate actually
 excludes, because Rust allows `#[test]` to precede the gate — fourteen of the
-53 have it that way. The remaining gates in test scope sit on helpers and on
+55 have it that way. The remaining gates in test scope sit on helpers and on
 blocks *inside* a test function, which exclude no test at all: a block inside
 a test is removed on Windows, and the test still compiles and still runs. A
 derivation that subtracts gate counts instead of test counts lands 16 high on
@@ -288,15 +288,16 @@ carrying it: run `48172184015` reported 564 library and 11 binary tests, the
 575 this section then claimed.
 
 That evidence describes the **2026-12-08** tree and has **not** been re-run
-since. The current tree derives **603** library and **15** binary tests on
-Windows — **618** in total, with **58** excluded tests — so the Windows figure
+since. The current tree derives **608** library and **17** binary tests on
+Windows — **625** in total, with **60** excluded tests — so the Windows figure
 is now *derived* rather than executed; the cross-compile has to be repeated
 before that number is executed again. The macOS figure was last re-checked by
 execution on 2026-12-09, when the host's own `cargo test --lib --bins -- --list`
-carried the derived 636 names; this tree derives 654 library and 16 binary
-names (670), which has not been re-run. On 2026-12-27 the aarch64 Linux host's
-own `cargo test --lib --bins -- --list` listed 673 names (657 library and 16
-binary), matching the derived figure for that platform.
+carried the derived 636 names; this tree derives 661 library and 18 binary
+names (679), which has not been re-run. On 2026-12-27 the aarch64 Linux host's
+own `cargo test --lib --bins -- --list` listed 682 names (664 library and 18
+binary), matching the derived figure for that platform; the Linux x86_64
+derivation is 683 (665 library and 18 binary).
 
 ## 7. Planning and decision records
 
@@ -413,7 +414,7 @@ closure records.
 | Path | Contents |
 |---|---|
 | `src/` | the crate — 18 files; `main.rs` is the binary, `lib.rs` declares the 16 library modules |
-| `tests/` | `cli_contract.rs` (89 tests), `end_to_end.rs` (4), `git_worktrees.rs` (1), `common/` |
+| `tests/` | `cli_contract.rs` (92 tests), `end_to_end.rs` (4), `git_worktrees.rs` (1), `common/` |
 | `architecture/` | `overview.md` + 16 deep dives |
 | `docs/` | `USAGE.md`, `AUTOMATION.md`, `INSTALLING.md`, `RELEASING.md`, `TROUBLESHOOTING.md`, `UPDATE.md` |
 | `plans/` | decision records — see §7 |

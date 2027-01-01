@@ -16,9 +16,10 @@ fixed-argv smoke cannot express:
     mode with progress disabled, stdout is exactly one JSON document that
     parses, and the fixture tree is byte-identical before and after.
 
-Everything runs in a private temporary directory with an isolated
-configuration home, so the release runner observes no writes outside that
-directory and no destructive cleanup command is ever invoked.
+Everything runs from a private temporary directory with its configuration
+file isolated through `--config`. Bounded `scan` may still update the runner's
+standard learned-state file outside that directory; the fixture tree is
+verified byte-identical, and no destructive cleanup command is invoked.
 """
 from __future__ import annotations
 
@@ -90,8 +91,11 @@ def smoke_env() -> dict[str, str]:
     `scripts/release-benchmark.py`.)
 
     The application config is isolated with `--config`, which is the only
-    mechanism that isolates *this program* without disturbing Cargo. Nothing
-    outside the invocation's own temporary directory is read or written.
+    mechanism that isolates *this program's config* without disturbing Cargo.
+    Bounded `scan` still publishes learned discovery state to the runner's
+    standard state directory (derived from `HOME`/`USERPROFILE`/`XDG_STATE_HOME`),
+    and those variables are deliberately left untouched for Cargo, so that
+    standard state file may be written outside the temporary directory.
     """
     env = dict(os.environ)
     env["NO_COLOR"] = "1"
@@ -180,8 +184,10 @@ def check_cargo_premise(fixture: Path, cwd: Path, env: dict[str, str]) -> None:
 
 def check_bounded_scan(candidate: Path, cwd: Path, env: dict[str, str], fixture: Path) -> None:
     before = tree_fingerprint(fixture)
-    # `--config` keeps this program's own state inside the invocation-owned
-    # temporary directory while leaving Cargo's environment untouched.
+    # `--config` keeps this program's configuration file inside the
+    # invocation-owned temporary directory while leaving Cargo's environment
+    # untouched; bounded scan may still update the runner's standard
+    # learned-state file outside it.
     #
     # The root is passed absolutely. A relative root is kept verbatim by
     # discovery, so the product ends up asking Cargo for

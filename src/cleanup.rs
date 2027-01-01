@@ -1410,7 +1410,7 @@ impl CleanupRunner for SystemCleanupRunner {
         args: &[OsString],
         env: &[(OsString, OsString)],
     ) -> io::Result<ProcessOutput> {
-        let mut cmd = workspace::cargo_command_without_global_output_env(cwd);
+        let mut cmd = workspace::cargo_command(cwd);
         cmd.args(args);
         for (k, v) in env {
             cmd.env(k, v);
@@ -3700,8 +3700,8 @@ fn observe_unit_groups(observer: &dyn ProgressObserver, unit: &workspace::Cleanu
 ///
 /// `All` selects everything. `Ancestry` and `Roots` match in both containment directions because a parent manifest may own the anchor's output. Compare canonical-or-raw paths to prevent symlinked prefixes from failing open. An unresolved selection blocks everything.
 ///
-/// Unlike [`CleanupSelection::admits`], this tests manifests inside the proof boundary, not workspace roots as candidates. `admits` uses exact equality for `Roots` and an unresolved `WorkingDirectory` selects nothing; this predicate uses bidirectional containment, and a resolved `WorkingDirectory` admits all manifests. Thus unresolved participants inside the boundary block rather than slip through.
-fn boundary_admits(selection: &CleanupSelection, manifest: &Path) -> bool {
+/// Unlike [`CleanupSelection::admits`], this tests a path inside the proof boundary, not a workspace root as a candidate. `admits` uses exact equality for `Roots` and an unresolved `WorkingDirectory` selects nothing; this predicate uses bidirectional containment, and a resolved `WorkingDirectory` admits all paths. A manifest participant is tested with [`manifest_boundary_admits`].
+fn boundary_admits(selection: &CleanupSelection, path: &Path) -> bool {
     fn under(path: &Path, root: &Path) -> bool {
         let canon_path = traverse::canonical_or_raw(path);
         let canon_root = traverse::canonical_or_raw(root);
@@ -3710,15 +3710,50 @@ fn boundary_admits(selection: &CleanupSelection, manifest: &Path) -> bool {
     match selection {
         CleanupSelection::All | CleanupSelection::PerLearnedRoot => true,
         CleanupSelection::WorkingDirectory => true,
-        CleanupSelection::Ancestry(anchor) => under(manifest, anchor),
-        CleanupSelection::Roots(roots) => roots.iter().any(|root| under(manifest, root)),
-        // reported, not blocking — the treatment already gives every
+        CleanupSelection::Ancestry(anchor) => under(path, anchor),
+        CleanupSelection::Roots(roots) => roots.iter().any(|root| under(path, root)),
         // Excluded roots are outside the proof boundary and candidate set: their
         // incomplete coverage is reported, not blocking. Keep their manifests
         // discovered and classified, preserving shared ownership. Exclusion
         // narrows proof and candidates, never discovery.
         CleanupSelection::ExcludeRoots { inner, roots } => {
-            inner.admits(manifest)
+            boundary_admits(inner, path)
+                && !roots
+                    .iter()
+                    .any(|unproven| path_is_within(path, &unproven.root))
+        }
+    }
+}
+
+/// Whether a manifest is inside the proof boundary.
+///
+/// A manifest is a file, while an anchor and a Root are directories. Comparing
+/// the manifest itself with a directory root fails containment for an ancestor
+/// manifest that owns the selected member, and using workspace-root selection
+/// semantics for an unresolved participant drops every manifest under
+/// `Roots` or `WorkingDirectory`. This predicate therefore tests the manifest
+/// against the root in both directions: the manifest inside the root, or the
+/// root inside the manifest's directory.
+fn manifest_boundary_admits(selection: &CleanupSelection, manifest: &Path) -> bool {
+    fn under_manifest(manifest: &Path, root: &Path) -> bool {
+        let canon_manifest = traverse::canonical_or_raw(manifest);
+        let canon_root = traverse::canonical_or_raw(root);
+        if canon_manifest.starts_with(&canon_root) {
+            return true;
+        }
+        canon_manifest.parent().is_some_and(|parent| {
+            let canon_parent = traverse::canonical_or_raw(parent);
+            canon_root.starts_with(&canon_parent)
+        })
+    }
+    match selection {
+        CleanupSelection::All
+        | CleanupSelection::PerLearnedRoot
+        | CleanupSelection::WorkingDirectory => true,
+        CleanupSelection::Ancestry(anchor) => under_manifest(manifest, anchor),
+        CleanupSelection::Roots(roots) => roots.iter().any(|root| under_manifest(manifest, root)),
+        CleanupSelection::ExcludeRoots { inner, roots } => {
+            manifest_boundary_admits(inner, manifest)
                 && !roots
                     .iter()
                     .any(|unproven| path_is_within(manifest, &unproven.root))
@@ -3745,7 +3780,7 @@ fn split_unresolved_for_boundary(
     let mut reported = Vec::new();
     let mut out_of_scope = Vec::new();
     for participant in unresolved {
-        if !boundary_admits(selection, &participant.manifest) {
+        if !manifest_boundary_admits(selection, &participant.manifest) {
             out_of_scope.push(participant.clone());
             continue;
         }
@@ -5691,6 +5726,37 @@ mod tests {
     use std::sync::Mutex;
     use tempfile::TempDir;
 
+    /// Test-only cleanup runner that strips ambient Cargo output redirects.
+    struct IsolatedSystemCleanupRunner;
+
+    impl CargoRunner for IsolatedSystemCleanupRunner {
+        fn run(&self, cwd: &Path, args: &[OsString]) -> io::Result<ProcessOutput> {
+            workspace::run_cargo_probe_isolated(cwd, args)
+        }
+    }
+
+    impl CleanupRunner for IsolatedSystemCleanupRunner {
+        fn run(&self, cwd: &Path, args: &[OsString]) -> io::Result<ProcessOutput> {
+            CargoRunner::run(self, cwd, args)
+        }
+        fn run_with_env(
+            &self,
+            cwd: &Path,
+            args: &[OsString],
+            env: &[(OsString, OsString)],
+        ) -> io::Result<ProcessOutput> {
+            let mut command = workspace::cargo_command(cwd);
+            command.env_remove("CARGO_TARGET_DIR");
+            command.env_remove("CARGO_BUILD_BUILD_DIR");
+            command.args(args);
+            for (key, value) in env {
+                command.env(key, value);
+            }
+            let output = command.output()?;
+            Ok(workspace::process_output_from(output))
+        }
+    }
+
     /// Both listing surfaces print the same hint and recommend the visible command.
     #[test]
     fn both_listing_surfaces_print_the_same_nested_workspace_hint() {
@@ -6422,7 +6488,7 @@ mod tests {
             std::slice::from_ref(&root),
             0,
             CleanMode::Simulate,
-            &SystemCleanupRunner,
+            &IsolatedSystemCleanupRunner,
             &noop,
             &CleanupSelection::All,
         )
@@ -6455,7 +6521,7 @@ mod tests {
             0,
             &[],
             CleanMode::Simulate,
-            &SystemCleanupRunner,
+            &IsolatedSystemCleanupRunner,
             &noop,
             &CleanupPolicy::default(),
             None,
@@ -6523,7 +6589,7 @@ mod tests {
             std::slice::from_ref(&root),
             0,
             CleanMode::Simulate,
-            &SystemCleanupRunner,
+            &IsolatedSystemCleanupRunner,
             &noop,
             &narrowed,
         )
@@ -6541,7 +6607,7 @@ mod tests {
             0,
             &[],
             CleanMode::Simulate,
-            &SystemCleanupRunner,
+            &IsolatedSystemCleanupRunner,
             &noop,
             &CleanupPolicy::default(),
             None,
@@ -6683,7 +6749,7 @@ mod tests {
             0,
             &[],
             CleanMode::Simulate,
-            &SystemCleanupRunner,
+            &IsolatedSystemCleanupRunner,
             &noop,
             &CleanupPolicy::default(),
             None,
@@ -6751,7 +6817,7 @@ mod tests {
             0,
             &[],
             CleanMode::Simulate,
-            &SystemCleanupRunner,
+            &IsolatedSystemCleanupRunner,
             &noop,
             &CleanupPolicy::default(),
             None,
@@ -6795,7 +6861,7 @@ mod tests {
             0,
             &[],
             CleanMode::Simulate,
-            &SystemCleanupRunner,
+            &IsolatedSystemCleanupRunner,
             &noop,
             &CleanupPolicy::default(),
             None,
@@ -6862,7 +6928,7 @@ mod tests {
             0,
             &[],
             CleanMode::Execute,
-            &SystemCleanupRunner,
+            &IsolatedSystemCleanupRunner,
             &noop,
             &CleanupPolicy::default(),
             None,
@@ -7000,7 +7066,7 @@ mod tests {
             std::slice::from_ref(&root),
             0,
             CleanMode::Execute,
-            &SystemCleanupRunner,
+            &IsolatedSystemCleanupRunner,
             &NoopObserver,
             &CleanupSelection::All,
         )
@@ -7760,6 +7826,85 @@ mod tests {
             ),
             "the human report names the held-back poison: {text}"
         );
+    }
+
+    /// An ancestor manifest owns the selected member, while a sibling
+    /// directory diagnostic remains outside the boundary.
+    #[test]
+    fn ancestor_manifest_is_admitted_for_anchor_and_root_selections() {
+        let d = tempfile::tempdir().unwrap();
+        let base = d.path().canonicalize().unwrap();
+        let member = base.join("workspace/member");
+        std::fs::create_dir_all(&member).unwrap();
+        let ancestor = base.join("workspace/Cargo.toml");
+        std::fs::write(&ancestor, "").unwrap();
+        let sibling = base.join("workspace/sibling");
+        std::fs::create_dir_all(&sibling).unwrap();
+        for selection in [
+            CleanupSelection::Ancestry(member.clone()),
+            CleanupSelection::Roots(vec![member.clone()]),
+        ] {
+            assert!(
+                manifest_boundary_admits(&selection, &ancestor),
+                "the ancestor manifest is in the proof boundary: {selection:?}"
+            );
+            assert!(
+                !boundary_admits(&selection, &sibling),
+                "a sibling directory diagnostic stays outside the boundary: {selection:?}"
+            );
+            let unrelated = base.join("outside/Cargo.toml");
+            std::fs::create_dir_all(unrelated.parent().unwrap()).unwrap();
+            std::fs::write(&unrelated, "").unwrap();
+            assert!(
+                !manifest_boundary_admits(&selection, &unrelated),
+                "an unrelated manifest stays outside: {selection:?}"
+            );
+        }
+    }
+
+    /// ExcludeRoots recurses on manifests and keeps Roots and
+    /// WorkingDirectory inner selections from dropping every participant.
+    #[test]
+    fn exclude_roots_admits_manifests_for_roots_and_working_directory_inner() {
+        let d = tempfile::tempdir().unwrap();
+        let base = d.path().canonicalize().unwrap();
+        let member = base.join("member");
+        let excluded = base.join("excluded");
+        std::fs::create_dir_all(&member).unwrap();
+        std::fs::create_dir_all(&excluded).unwrap();
+        let admitted_manifest = member.join("Cargo.toml");
+        let excluded_manifest = excluded.join("Cargo.toml");
+        std::fs::write(&admitted_manifest, "").unwrap();
+        std::fs::write(&excluded_manifest, "").unwrap();
+        let excluded_root = crate::domain::UnprovenRoot {
+            root: excluded.clone(),
+            detail: "incomplete".into(),
+        };
+        for inner in [
+            CleanupSelection::Roots(vec![member.clone()]),
+            CleanupSelection::WorkingDirectory,
+        ] {
+            let selection = CleanupSelection::ExcludeRoots {
+                inner: Box::new(inner),
+                roots: vec![excluded_root.clone()],
+            };
+            assert!(
+                manifest_boundary_admits(&selection, &admitted_manifest),
+                "an admitted manifest survives inner selection and exclusion: {selection:?}"
+            );
+            assert!(
+                !manifest_boundary_admits(&selection, &excluded_manifest),
+                "the excluded root's manifest is out of the boundary: {selection:?}"
+            );
+            assert!(
+                boundary_admits(&selection, &member.join("nested/Cargo.toml")),
+                "nested path diagnostics follow the inner boundary, not exact-root equality"
+            );
+            assert!(
+                !boundary_admits(&selection, &excluded.join("nested/Cargo.toml")),
+                "nested path diagnostics under an excluded root are out of the boundary"
+            );
+        }
     }
 
     /// Simulate predicts the spawns without spawning; CargoPreview runs
@@ -9717,7 +9862,7 @@ mod tests {
         let old = SystemTime::now() - Duration::from_secs(3600);
         backdate(d.path(), old);
         let noop = NoopObserver;
-        let runner = SystemCleanupRunner;
+        let runner = IsolatedSystemCleanupRunner;
         let policy = CleanupPolicy {
             min_reclaimable_bytes: u64::MAX,
             ..Default::default()
@@ -9988,7 +10133,7 @@ mod tests {
             0,
             &[],
             CleanMode::Execute,
-            &SystemCleanupRunner,
+            &IsolatedSystemCleanupRunner,
             &NoopObserver,
             &CleanupPolicy::default(),
             Some(CleanupSelector::Package("app-a@0.1.0".into())),
@@ -10057,7 +10202,7 @@ mod tests {
         let old = SystemTime::now() - Duration::from_secs(3600);
         backdate(d.path(), old);
         let noop = NoopObserver;
-        let runner = SystemCleanupRunner;
+        let runner = IsolatedSystemCleanupRunner;
         // An idle external artifact directory is cleanable. An allow-list
         // entry is not what admits it, and it still cannot admit Uncertain.
         let skipped = clean_with(&root, 0, &[], CleanMode::Simulate, &runner, &noop).unwrap();
@@ -10927,7 +11072,7 @@ mod tests {
             0,
             &[],
             CleanMode::Simulate,
-            &SystemCleanupRunner,
+            &IsolatedSystemCleanupRunner,
             &NoopObserver,
             &policy,
         )
@@ -12660,7 +12805,7 @@ mod tests {
             OsString::from("CARGO_TARGET_DIR"),
             target.clone().into_os_string(),
         )];
-        let runner = SystemCleanupRunner;
+        let runner = IsolatedSystemCleanupRunner;
         let packaged = runner
             .run_with_env(
                 &root,
@@ -14047,7 +14192,7 @@ mod tests {
             0,
             &[],
             CleanMode::Simulate,
-            &SystemCleanupRunner,
+            &IsolatedSystemCleanupRunner,
             &NoopObserver,
             &CleanupPolicy::default(),
             None,

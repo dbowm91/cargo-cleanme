@@ -73,7 +73,7 @@ verification ladder — is inventoried in
 
 `Provenance` (`src/update.rs:139-161`) has exactly four variants, and each
 channel maps to one of them. The classification is computed by
-`classify_provenance_in` (`src/update.rs:422`), which is a positive-evidence
+`classify_provenance_in` (`src/update.rs:443`), which is a positive-evidence
 decision: it never infers ownership from a filename or a directory shape.
 
 | Channel | Mechanism | Platforms | Install location | `Provenance` |
@@ -98,7 +98,7 @@ chooses `/usr/local/bin` (elevated) or `$HOME/.local/bin` (normal user)
 `VerifiableSelfManaged`. The source comment on that fall-through names the
 installers directly: it "keeps the published installer's `/usr/local/bin` and
 `~/.local/bin` on the self-managed path", because "'no Cargo evidence anywhere'
-must remain eligible" (`src/update.rs:501-508`). **If either installer were
+must remain eligible" (`src/update.rs:524-531`). **If either installer were
 changed to install into `$CARGO_HOME/bin`, every installation it created would
 immediately become un-updatable.** That is a cross-component coupling invisible
 from either side alone.
@@ -106,9 +106,9 @@ from either side alone.
 **The classification is by positive record, not by location.** A binary sitting
 inside `<cargo root>/bin` is `CargoManaged` only if Cargo's own metadata records
 this package and this binary name there; if the root records nothing, the result
-is `UnprovableOwnership`, not `CargoManaged` (`src/update.rs:455-498`). The
+is `UnprovableOwnership`, not `CargoManaged` (`src/update.rs:476-522`). The
 same applies to the ancestor scan that covers `cargo install --root DIR`
-(`src/update.rs:501-509`). A directory that merely *looks* like an install root
+(`src/update.rs:532-554`). A directory that merely *looks* like an install root
 is not evidence.
 
 The load-bearing property is therefore **distinguishability**, and it holds with
@@ -168,10 +168,21 @@ set, then parses each installer to extract the triples it can select
 `powershell_mapping` at `scripts/check-installer-contract.py:94`) and fails if
 either can select a triple with no published asset. Since C022 the check takes a
 fixture root and the exec bit git recorded rather than reading the repository
-(`check` at `scripts/check-installer-contract.py:337`), which is what lets
-`--self-test` (`scripts/check-installer-contract.py:623`) build isolated trees
+(`check` at `scripts/check-installer-contract.py:530`), which is what lets
+`--self-test` (`scripts/check-installer-contract.py:814`) build isolated trees
 and require a rejection for each defect class instead of only reporting that
 today's tree passes.
+
+The invariant scans use language-aware filters rather than raw text or a
+single regex: `_code_only_posix`
+(`scripts/check-installer-contract.py:337`) and `_code_only_powershell`
+(`scripts/check-installer-contract.py:432`) blank quoted literals while keeping
+command substitutions and `$(...)` subexpressions visible, so prose mentioning
+`sudo` is ignored but a substitution that executes it is caught. TLS-bypass
+markers are checked against the comment-stripped code
+(`scripts/check-installer-contract.py:661-663`), so a quoted executable flag
+such as `CURL_FLAGS="--insecure"` still fails while a comment mentioning it does
+not; the self-test (`:814`, cases around `:1097-1135`) pins both directions.
 
 ### 3.1 `packaging/install.sh`
 
@@ -286,7 +297,7 @@ shell-appropriate:
   elevation branch exists on both sides (POSIX checks `id -u`, Windows checks the
   Windows principal role) but resolves differently. Only the *asset* and
   *triple* contract is machine-checked between the installers
-  (`scripts/check-installer-contract.py:71-97`), not the destination rule — which
+  (`scripts/check-installer-contract.py:71-124`), not the destination rule — which
   is correct, because the destinations cannot be the same across OSes. What
   *can* be machine-checked and is not: that neither destination is ever inside a
   Cargo root, which is the property §2 depends on.
@@ -401,7 +412,11 @@ by staleness. The outputs are **13 generated artefacts** in total:
 
 The `--check` flag is what makes CI enforcement possible: it regenerates in
 memory and compares against the checked-in tree instead of writing
-(`xtask/src/main.rs:32`, `55-66`).
+(`xtask/src/main.rs:32`, `55-66`). Both operator-facing hints name the feature
+flag — the module doc (`xtask/src/main.rs:3`), the CLI error telling the
+operator to regenerate (`:70-73`), and the self-test assertion on that message
+(`:276-280`) all use `cargo run --quiet --features dev-tools --bin generate-docs`,
+so copying the suggested command cannot fail on a default-features build.
 
 ### 4.2 Naming convention in `completions/`
 
@@ -582,11 +597,19 @@ passed to `eggpack ci _resolve-release`
 target, plus one aggregate (`check-release-contract.py:1715-1718`).
 
 Two details carry real weight. The **toolchain is pinned to an exact version**,
-`+1.99.0`, not to a channel — that is what `check_release_toolchains` exists to
-enforce, and the CI comment calls it "the gate that keeps a rebuild of one tag
-from using a different compiler." And **every build is `--locked` and
-`--package cargo-cleanme --bin cargo-cleanme`**, so the maintenance-only binary
-cannot be produced as a release artefact even accidentally.
+`+1.99.0`, not to a channel — that is what `check_release_toolchains`
+(`scripts/check-release-contract.py:64-150`) exists to enforce, and the CI
+comment calls it "the gate that keeps a rebuild of one tag from using a
+different compiler." The check now parses the generated workflow structurally:
+`_rust_toolchain_actions` (`:782`) finds both block and flow-map action steps and
+reads the action's direct `with:` toolchain through `_action_toolchain_input`
+(`:743`), while `_run_commands` (`:814`) scans comment-stripped `run` scripts.
+Its self-test (`:1015`) rejects a missing action input, a sibling `env:
+toolchain`, a commented-out toolchain, a mismatched or empty input, and floating
+`+stable` run commands, while accepting a matching flow-map action. And **every
+build is `--locked` and `--package cargo-cleanme --bin cargo-cleanme`**, so the
+maintenance-only binary cannot be produced as a release artefact even
+accidentally.
 
 The Linux targets are cross-compiled with `cargo-zigbuild` pinned to `0.23.3`
 (`release-binaries.yml:143`) with the `.2.17` target suffix, which establishes
@@ -985,7 +1008,12 @@ mistake.
 **The per-target artefact smoke** — the release-side consumer validation. All five
 targets in `release/eggpack/consumer-validators.json` invoke
 `scripts/smoke-release-candidate.py`, with a 180-second timeout and 64 KiB
-output limits per target. The per-target release step itself is deliberately
+output limits per target. The script isolates its configuration with `--config`
+inside a private temporary directory, but does not override `HOME` or
+`XDG_STATE_HOME`: bounded `scan` can still update the runner's standard
+learned-state file outside that directory. Its header states this precisely
+(`scripts/smoke-release-candidate.py:19-22`), and the fixture tree is verified
+byte-identical before and after. The per-target release step itself is deliberately
 minimal — `--version`, 10-second timeout
 (`release/eggpack/qualification-bindings.toml`) — and the reason is stated in that
 file's own comment: a single fixed argv cannot also cover `--help`, a bounded

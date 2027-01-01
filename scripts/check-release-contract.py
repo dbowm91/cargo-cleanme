@@ -112,18 +112,41 @@ def check_release_toolchains(pack: dict, workflow: str, msrv: str | None) -> lis
         return problems
 
     release_rust = distinct[0]
-    for triple, rust in sorted(pinned.items()):
-        if f'toolchain: "{rust}"' not in workflow:
+    actions = _rust_toolchain_actions(workflow)
+    if not actions:
+        problems.append(
+            f"generated workflow has no dtolnay/rust-toolchain step; it does "
+            f"not set up the pinned rust {release_rust} from pack.toml"
+        )
+    for number, action, toolchain in actions:
+        if toolchain is None:
             problems.append(
-                f"generated workflow does not set up {rust} for {triple}; the "
-                f"rendered workflow has drifted from pack.toml"
+                f"line {number} uses {action} without a toolchain input; "
+                f"expected the pinned rust {release_rust} from pack.toml"
             )
-        if "+'stable'" in workflow or 'toolchain: "stable"' in workflow:
+        elif not toolchain:
             problems.append(
-                "generated workflow still resolves a floating `stable` toolchain; "
-                "regenerate it from the pinned pack.toml"
+                f"line {number} uses {action} with an empty toolchain input; "
+                f"expected the pinned rust {release_rust} from pack.toml"
             )
-            break
+        elif toolchain == "stable":
+            problems.append(
+                f"line {number} uses {action} with floating `stable`; "
+                f"expected the pinned rust {release_rust} from pack.toml"
+            )
+        elif toolchain != release_rust:
+            problems.append(
+                f"line {number} uses {action} with toolchain {toolchain!r}; "
+                f"expected the pinned rust {release_rust} from pack.toml"
+            )
+    floating = re.compile(r"\+(?:'stable'|\"stable\"|stable)(?![A-Za-z0-9_])")
+    for number, command in _run_commands(workflow):
+        match = floating.search(command)
+        if match is not None:
+            problems.append(
+                f"line {number} runs a floating `{match.group(0)}` toolchain; "
+                f"expected the pinned rust {release_rust} from pack.toml"
+            )
     return problems
 
 
@@ -726,13 +749,15 @@ def _action_toolchain_input(entries: list[dict], index: int) -> str | None:
         if value.startswith("{"):
             flow = _parse_flow_map(value)
             if flow is not None and isinstance(flow.get("toolchain"), str):
-                toolchain = flow["toolchain"].strip()
-                if toolchain:
-                    return toolchain
+                return flow["toolchain"].strip()
             continue
         if value:
             continue
-        children = [child for child in window[position + 1 :] if child["indent"] > map_indent]
+        children: list[dict] = []
+        for child in window[position + 1 :]:
+            if child["indent"] <= map_indent:
+                break
+            children.append(child)
         child_keys = [
             child
             for child in children
@@ -743,10 +768,85 @@ def _action_toolchain_input(entries: list[dict], index: int) -> str | None:
         child_indent = min(child["indent"] for child in child_keys)
         for child in child_keys:
             if child["indent"] == child_indent and child["key"] == "toolchain":
-                toolchain = _yaml_scalar(child["value"]).strip()
-                if toolchain:
-                    return toolchain
+                return _yaml_scalar(child["value"]).strip()
     return None
+
+
+def _is_rust_toolchain_action(uses_value: str) -> str | None:
+    action = uses_value.strip().split("@", 1)[0].strip()
+    if action == "dtolnay/rust-toolchain" or action.startswith("dtolnay/rust-toolchain/"):
+        return action
+    return None
+
+
+def _rust_toolchain_actions(workflow: str) -> list[tuple[int, str, str | None]]:
+    """Every dtolnay rust-toolchain step and its declared toolchain input."""
+    entries = _structure_entries(workflow)
+    actions: list[tuple[int, str, str | None]] = []
+    for index, entry in enumerate(entries):
+        if entry.get("flow") is not None:
+            flow = _parse_flow_map(entry["flow"])
+            if flow is None:
+                continue
+            uses_value = flow.get("uses")
+            if not isinstance(uses_value, str):
+                continue
+            action = _is_rust_toolchain_action(uses_value)
+            if action is None:
+                continue
+            toolchain: str | None = None
+            with_value = flow.get("with")
+            if isinstance(with_value, dict):
+                candidate = with_value.get("toolchain")
+                if isinstance(candidate, str):
+                    toolchain = candidate.strip()
+            actions.append((entry["number"], action, toolchain))
+            continue
+        if entry["key"] != "uses":
+            continue
+        action = _is_rust_toolchain_action(_yaml_scalar(entry["value"]))
+        if action is None:
+            continue
+        actions.append((entry["number"], action, _action_toolchain_input(entries, index)))
+    return actions
+
+
+def _run_commands(workflow: str) -> list[tuple[int, str]]:
+    """Comment-stripped `run:` scripts with the line each entry starts on."""
+    entries = _structure_entries(workflow)
+    lines = workflow.splitlines()
+    commands: list[tuple[int, str]] = []
+    for entry in entries:
+        if entry.get("flow") is not None:
+            flow = _parse_flow_map(entry["flow"])
+            if flow is not None and isinstance(flow.get("run"), str):
+                commands.append((entry["number"], flow["run"]))
+            continue
+        if entry["key"] != "run":
+            continue
+        value = entry["value"].strip()
+        if re.fullmatch(r"[|>][0-9+-]*", value):
+            body: list[str] = []
+            cursor = entry["number"]
+            block_indent = entry["item_indent"]
+            while cursor < len(lines):
+                raw = lines[cursor]
+                if raw.strip() == "" or _yaml_indent(raw) > block_indent:
+                    body.append(raw)
+                    cursor += 1
+                    continue
+                break
+            commands.append(
+                (
+                    entry["number"],
+                    "\n".join(
+                        line for line in body if not line.lstrip().startswith("#")
+                    ),
+                )
+            )
+        else:
+            commands.append((entry["number"], _yaml_scalar(entry["value"])))
+    return commands
 
 
 def check_workflow_action_pinning(
@@ -919,6 +1019,8 @@ def self_test() -> int:
     These are the regressions the rule was written for, including the one that
     actually shipped: `rust = "stable"` on every required target.
     """
+    toolchain_sha = "2c7215f132e9ebf062739d9130488b56d53c060c"
+
     def pack_with(rust: str, second: str | None = None) -> dict:
         targets = [{"target": "a", "support": "required", "toolchain": {"rust": rust}}]
         if second is not None:
@@ -927,8 +1029,24 @@ def self_test() -> int:
             )
         return {"targets": targets}
 
-    def workflow_with(rust: str) -> str:
-        return f'          toolchain: "{rust}"\n'
+    def step_workflow(steps: str) -> str:
+        return (
+            "permissions:\n  contents: read\n"
+            "jobs:\n"
+            "  build:\n"
+            "    steps:\n"
+            + steps
+        )
+
+    def rust_step(rust: str) -> str:
+        return (
+            f"      - uses: dtolnay/rust-toolchain@{toolchain_sha} # v1\n"
+            "        with:\n"
+            f'          toolchain: "{rust}"\n'
+        )
+
+    def workflow_with(rust: str, extra_steps: str = "") -> str:
+        return step_workflow(rust_step(rust) + extra_steps)
 
     cases: list[tuple[str, dict, str, bool]] = [
         ("floating stable is rejected", pack_with("stable"), workflow_with("1.99.0"), True),
@@ -962,6 +1080,113 @@ def self_test() -> int:
             "one exact builder everywhere is accepted",
             pack_with("1.99.0", "1.99.0"),
             workflow_with("1.99.0"),
+            False,
+        ),
+        (
+            "a workflow with no rust-toolchain action is rejected",
+            pack_with("1.99.0"),
+            step_workflow(
+                "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n"
+            ),
+            True,
+        ),
+        (
+            "an empty with block is not satisfied by a sibling env toolchain",
+            pack_with("1.99.0"),
+            step_workflow(
+                f"      - uses: dtolnay/rust-toolchain@{toolchain_sha} # v1\n"
+                "        with:\n"
+                "        env:\n"
+                '          toolchain: "1.99.0"\n'
+            ),
+            True,
+        ),
+        (
+            "a comment naming the toolchain does not satisfy a missing action input",
+            pack_with("1.99.0"),
+            step_workflow(
+                f'      - uses: dtolnay/rust-toolchain@{toolchain_sha} # toolchain: "1.99.0"\n'
+            ),
+            True,
+        ),
+        (
+            "a nested non-direct with key is not the toolchain input",
+            pack_with("1.99.0"),
+            step_workflow(
+                f"      - uses: dtolnay/rust-toolchain@{toolchain_sha} # v1\n"
+                "        with:\n"
+                "          settings:\n"
+                '            toolchain: "1.99.0"\n'
+            ),
+            True,
+        ),
+        (
+            "a mismatching action toolchain is rejected",
+            pack_with("1.99.0"),
+            workflow_with("1.98.1"),
+            True,
+        ),
+        (
+            "an empty action toolchain input is rejected",
+            pack_with("1.99.0"),
+            workflow_with(""),
+            True,
+        ),
+        (
+            "an unrelated env toolchain does not satisfy the release check",
+            pack_with("1.99.0"),
+            step_workflow(
+                "      - run: echo setup\n"
+                "        env:\n"
+                '          toolchain: "1.99.0"\n'
+            ),
+            True,
+        ),
+        (
+            "an unrelated env stable value does not reject a pinned action",
+            pack_with("1.99.0"),
+            workflow_with(
+                "1.99.0",
+                "      - run: echo setup\n"
+                "        env:\n"
+                '          toolchain: "stable"\n',
+            ),
+            False,
+        ),
+        (
+            "a matching flow-map action is accepted",
+            pack_with("1.99.0"),
+            step_workflow(
+                f'      - {{ uses: "dtolnay/rust-toolchain@{toolchain_sha}", '
+                'with: { toolchain: "1.99.0" } } # v1\n'
+            ),
+            False,
+        ),
+        (
+            "a floating +stable run is rejected",
+            pack_with("1.99.0"),
+            workflow_with(
+                "1.99.0",
+                "      - run: cargo +stable build --release\n",
+            ),
+            True,
+        ),
+        (
+            "a floating +'stable' run is rejected",
+            pack_with("1.99.0"),
+            workflow_with(
+                "1.99.0",
+                "      - run: cargo +'stable' build --release\n",
+            ),
+            True,
+        ),
+        (
+            "a commented +stable run is accepted",
+            pack_with("1.99.0"),
+            workflow_with(
+                "1.99.0",
+                "      - run: cargo +1.99.0 build --release # not +stable\n",
+            ),
             False,
         ),
     ]
@@ -1343,7 +1568,6 @@ def self_test() -> int:
 
     # `dtolnay/rust-toolchain` takes one singular, required `toolchain:` input.
     # A pin without it passes the SHA check and fails every job at runtime.
-    toolchain_sha = "2c7215f132e9ebf062739d9130488b56d53c060c"
 
     def action_workflow(step: str) -> str:
         return (
@@ -1435,6 +1659,33 @@ def self_test() -> int:
                 "        }\n"
             ),
             False,
+        ),
+        (
+            "an empty with block followed by a sibling env toolchain is rejected",
+            action_workflow(
+                f"      - uses: dtolnay/rust-toolchain@{toolchain_sha} # stable\n"
+                "        with:\n"
+                "        env:\n"
+                "          toolchain: stable\n"
+            ),
+            True,
+        ),
+        (
+            "a comment naming the toolchain cannot satisfy a missing input",
+            action_workflow(
+                f"      - uses: dtolnay/rust-toolchain@{toolchain_sha} # toolchain: stable\n"
+            ),
+            True,
+        ),
+        (
+            "a nested non-direct toolchain key is rejected",
+            action_workflow(
+                f"      - uses: dtolnay/rust-toolchain@{toolchain_sha} # stable\n"
+                "        with:\n"
+                "          settings:\n"
+                "            toolchain: stable\n"
+            ),
+            True,
         ),
     ]
     for name, workflow, expect_problem in toolchain_cases:

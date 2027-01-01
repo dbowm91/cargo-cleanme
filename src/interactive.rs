@@ -180,7 +180,11 @@ const MIN_SESSION_HEIGHT: usize = 6;
 /// admits: the hint still has to be readable when the exit is armed, because
 /// an armed exit that announces nothing is an exit the operator cannot trust.
 /// Below the compact hint's width the *other* fields give way instead.
-const ARMED_HINT_COMPACT: &str = "(Esc again)";
+const ARMED_HINT_COMPACT: &str = "Esc again";
+
+/// Narrowest slice of the filter kept visible when the status layout chooses
+/// between the full and compact head and hint.
+const MIN_FILTER_WIDTH: usize = 3;
 
 /// Narrowest workspace-name column the layout will keep.
 const MIN_NAME_WIDTH: usize = 8;
@@ -642,51 +646,60 @@ impl Session {
     /// hint and the position indicator — and the left-hand side carries the
     /// mode and the filter. The hint's slot is reserved whether or not the exit
     /// is armed, so arming it never resizes the filter field under the
-    /// operator's eyes.
+    /// operator's eyes. The full head and the full hint are used only when the
+    /// remaining budget can still show part of the filter; a narrower line uses
+    /// the compact head and hint instead of hiding the field outright.
     fn status_line(&self, width: usize) -> String {
         let mode = self.mode.as_str();
         let position = self.position_indicator();
-        let armed = if self.mode == Mode::Normal && self.exit_armed {
-            ARMED_HINT
-        } else {
-            ""
-        };
         let caret = if self.mode == Mode::Insert { "_" } else { "" };
         let filter = if self.filter.is_empty() && self.mode == Mode::Normal {
             "<none>".to_string()
         } else {
             self.filter.clone()
         };
-        let head = format!("{mode}  filter: ");
-        // Reserve the slot in both states; use the compact hint below full width.
-        // At admitted widths keep its compact floor by truncating the head and
-        // retypable filter, so arming the exit always changes the visible frame.
-        let fixed = display_width(&head) + display_width(&position) + display_width(caret);
-        let available = width.saturating_sub(fixed + 1);
-        let slot = if available >= display_width(ARMED_HINT) {
-            display_width(ARMED_HINT)
-        } else if width > display_width(ARMED_HINT_COMPACT) + display_width(&position) {
-            // Keep the compact hint readable beside the position indicator.
-            display_width(ARMED_HINT_COMPACT)
+        let full_head = format!("{mode}  filter: ");
+        let compact_head = format!("{mode} ");
+        // The one-cell gap keeps the left field separated from the position.
+        let chrome = display_width(&position) + display_width(caret) + 1;
+        let left_for = |slot: usize| width.saturating_sub(slot + chrome);
+        let full_slot = display_width(ARMED_HINT);
+        let compact_slot = display_width(ARMED_HINT_COMPACT);
+        let full_head_need = display_width(&full_head) + MIN_FILTER_WIDTH;
+        let compact_head_need = display_width(&compact_head) + MIN_FILTER_WIDTH;
+        // Choose the slot before looking at exit_armed, and only spend the
+        // full hint when the filter still has room beside it.
+        let slot = if left_for(full_slot) >= full_head_need {
+            full_slot
+        } else if left_for(compact_slot) >= compact_head_need {
+            compact_slot
+        } else if width >= compact_slot + display_width(&position) {
+            // Below the admitted minimum keep the hint readable and let the
+            // filter give way; the layout still fits the terminal.
+            compact_slot
         } else {
-            // Below minimum width the surface refuses to run.
             0
         };
-        let armed_text = if armed.is_empty() {
-            String::new()
-        } else if slot >= display_width(ARMED_HINT) {
-            ARMED_HINT.to_string()
-        } else if slot >= display_width(ARMED_HINT_COMPACT) {
-            ARMED_HINT_COMPACT.to_string()
+        let left_budget = left_for(slot);
+        let head = if left_budget >= full_head_need {
+            full_head
         } else {
-            String::new()
+            compact_head
         };
-        let right = format!("{armed_text:<slot$}{position}", slot = slot);
-        // The filter gives way before the head, after the right side and caret.
-        let left_budget = width.saturating_sub(display_width(&right) + display_width(caret) + 1);
         let head = truncate_end(&head, left_budget);
         let room = left_budget.saturating_sub(display_width(&head));
         let left = format!("{head}{}{caret}", truncate_end(&filter, room));
+        let armed = self.mode == Mode::Normal && self.exit_armed;
+        let armed_text = if !armed {
+            ""
+        } else if slot >= full_slot {
+            ARMED_HINT
+        } else if slot >= compact_slot {
+            ARMED_HINT_COMPACT
+        } else {
+            ""
+        };
+        let right = format!("{armed_text:<slot$}{position}", slot = slot);
         let gap = width.saturating_sub(display_width(&left) + display_width(&right));
         format!("{left}{}{right}", " ".repeat(gap))
     }
@@ -2981,6 +2994,27 @@ mod tests {
                     "line overflows {w} columns: {line:?}"
                 );
             }
+        }
+    }
+
+    /// Keep filter content visible at every admitted width, before and after
+    /// arming; the compact head and hint trade width, not the field itself.
+    #[test]
+    fn the_filter_stays_visible_at_narrow_admitted_widths_before_and_after_arming() {
+        for w in MIN_SESSION_WIDTH as u16..=80 {
+            let mut s = Session::new(sample()).with_color(false).with_size(w, 12);
+            filter(&mut s, "be");
+            let before = s.frame()[1].clone();
+            assert!(
+                before.contains("be"),
+                "the filter must be visible before arming at {w} columns: {before:?}"
+            );
+            press(&mut s, &[Key::Esc]);
+            let after = s.frame()[1].clone();
+            assert!(
+                after.contains("be"),
+                "the filter must be visible after arming at {w} columns: {after:?}"
+            );
         }
     }
 

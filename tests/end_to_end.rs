@@ -688,7 +688,7 @@ fn a_neighbouring_projects_sources_inside_a_covering_output_root_are_never_clean
     // separately matters because the preflight would otherwise mask a
     // classifier regression behind a still-safe outcome -- a green test that no
     // longer tests what its name says.
-    let scan = run_scan(case, &workspace::SystemCargoRunner);
+    let scan = run_scan(case, &common::IsolatedCargoRunner);
     assert!(
         !scan.groups.iter().any(|group| {
             group.ownership == domain::OutputOwnershipClass::PrivateBounded

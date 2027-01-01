@@ -2,8 +2,8 @@
 
 > Component deep dive · part of the [architecture overview](overview.md)
 
-`src/policy.rs` — 1,694 lines, 846 of them production; the inline test
-module is 847 lines.
+`src/policy.rs` — 1,695 lines, 847 of them production; the inline test
+module is 848 lines.
 
 ## 1. Responsibility
 
@@ -32,9 +32,9 @@ containment collapse (`:802-851`); the rustup managed-tool prune list
 **Does not own:** filesystem traversal (`discovery.rs`), manifest → workspace
 resolution (`workspace.rs`), activity classification (`traverse.rs`), state
 reconciliation and atomic publish (`discovery_state.rs`), the cleanup root list
-(`main.rs:1171-1273`), the per-root coverage *measurement* that feeds the Full
+(`main.rs:1213-1315`), the per-root coverage *measurement* that feeds the Full
 gate (`discovery.rs:602-652`), and the user-facing scope *label*
-(`main.rs:1673-1679`).
+(`main.rs:1739-1745`).
 
 **Actual dependency set.** A grep for `crate::` in `policy.rs` yields exactly
 five modules:
@@ -128,7 +128,7 @@ precedence therefore matters only for a future programmatic caller.
 
 Note the asymmetry with cleanup, which is decided in `cli.rs` rather than here:
 for `clean`, `--full` wins over a ROOT argument, because the merged scope match
-tests `full` first (`cli.rs:508-526`) — although clap has already refused the
+tests `full` first (`cli.rs:553-588`) — although clap has already refused the
 pair outright.
 
 ### Fields populated on `EffectiveScanPolicy`
@@ -143,7 +143,7 @@ All three paths share one construction site (`policy.rs:53-57`). `recency` is
 scope-independent — it is `Duration::from_secs(config.recency_seconds)` on
 every path (`policy.rs:22`, `:54`). The type is
 `domain::EffectiveScanPolicy` (`domain.rs:27-32`); `recency` is captured at
-`main.rs:1987` and turned into the activity cutoff at `main.rs:1990`, not by
+`main.rs:2060` and turned into the activity cutoff at `main.rs:2063`, not by
 the walker.
 
 ### Errors returned
@@ -190,9 +190,9 @@ only three of them:
 
 Which spelling reaches which scope is decided in `cli.rs` and `main.rs`, not
 here: `scan ROOT` → Explicit, `scan --known` → Routine, `scan --all` → Global
-(`cli.rs:384-405`, `main.rs:1427-1432`); `cargo cleanme ROOT` → Explicit,
+(`cli.rs:384-405`, `main.rs:1493-1498`); `cargo cleanme ROOT` → Explicit,
 `cargo cleanme --full` → Global, and `clean --known` plus the bare front door →
-the maintenance scope (`cli.rs:469-487`, `cli.rs:508-526`), which resolves to
+the maintenance scope (`cli.rs:452-465`, `cli.rs:490-504`, `cli.rs:553-588`), which resolves to
 Routine **or** to Explicit when a `scan.root` is configured (§7.8).
 
 ### `Explicit(root)` — the user named a place
@@ -207,9 +207,9 @@ only branch of `resolve` that can fail. A symlink *to* a directory is rejected.
 ### `Routine(roots)` — the maintenance scope, bounded
 
 The Routine *scan* is `scan --known`
-(`main.rs:1427-1432` → `run_scan(None, false, …)`); the Routine *cleanup* is the
+(`main.rs:1493-1498` → `run_scan(None, false, …)`); the Routine *cleanup* is the
 bare front door and `clean --known`, which resolve their scope through
-`policy::resolve` at `main.rs:1004-1010`. Roots are existing seed
+`policy::resolve` at `main.rs:1039-1045`. Roots are existing seed
 directories under `$HOME` plus retained learned roots from the state file (§5).
 Worked example: a developer with `~/Code/api` and `~/Code/web` plus a learned
 root at `~/scratch/lab`, where the state file's `last_project_seen_at` for
@@ -226,8 +226,8 @@ example on Linux: roots is `["/"]` and the platform prunes are
 `/proc`, `/sys`, `/dev`, `/run` (`policy.rs:789-792`), so the walk is
 filesystem-root breadth minus pseudo-filesystems. `scan.ignore` / `scan.unignore`
 apply. This is also the only scope that runs
-`discovery_state::reconcile_full` afterwards (`main.rs:2031`, reached only when
-`full` is true — `main.rs:1414`).
+`discovery_state::reconcile_full` afterwards (`main.rs:2104`, reached only when
+`full` is true — `main.rs:1480`).
 
 ### Cost / benefit
 
@@ -242,7 +242,7 @@ than narrow it permanently, and lists "Full scans remain expensive by design" as
 an accepted cost (*Consequences*).
 
 Cross-reference: this module is pipeline step 2 of `run_scan`
-(`main.rs:1706`), described in [the overview's scan pipeline](overview.md) §6 as
+(`main.rs:1772`), described in [the overview's scan pipeline](overview.md) §6 as
 "Resolve scope — `policy::resolve` turns `{cli_root, full}` into concrete roots
 + a recency window".
 
@@ -497,7 +497,7 @@ in-memory state the traversal just proved, and the per-root coverage verdict.
   generation the traversal just proved, never from a disk reload that could be
   an older generation after a failed or unsupported publication. A *failed
   save* is not a refusal — it stays a stderr warning for the caller
-  (`main.rs:965-973`).
+  (`main.rs:1000-1008`).
 - **A non-zero reconciliation code no longer refuses.** The platform walk's
   incompleteness is not evidence that *every* learned root is unproven — it is
   evidence that the platform walk did not finish. When the code is zero the
@@ -671,8 +671,8 @@ subtree to be scanned twice.
     maintainability test (`policy.rs:704`) and nothing else — no containment
     check is performed here. The "no broad/platform roots are learned"
     guarantee is a *derivation-time* rule in `discovery_state.rs`
-    (`is_broad_root` at `discovery_state.rs:528`, the home-equality filter at
-    `discovery_state.rs:278`), i.e. ADR 002 §2, and it is not re-asserted here.
+    (`is_broad_root` at `discovery_state.rs:535`, the home-equality filter at
+    `discovery_state.rs:285`), i.e. ADR 002 §2, and it is not re-asserted here.
     A hand-edited or stale state file can therefore inject a
     root outside the home directory into Routine scope, and `clean --known` will
     use it.
@@ -698,27 +698,30 @@ subtree to be scanned twice.
 8. **A configured `scan.root` redirects the maintenance scope; it does not
    disable it.** `clean --known` and the bare front door resolve their scope
    through `policy::resolve` with `cli_root: None, full: false` when a root is
-   configured (`main.rs:1196-1206`), and the resulting `ScanScope::Explicit`
-   arm is handled explicitly (`main.rs:1207-1226`): the configured root becomes
+   configured (`main.rs:1238-1248`), and the resulting `ScanScope::Explicit`
+   arm is handled explicitly (`main.rs:1249-1268`): the configured root becomes
    the scope that gets cleaned, and the machine label is `"explicit"`. With no
-   configured root the Routine path (`main.rs:1228-1270`) skips
+   configured root the Routine path (`main.rs:1270-1312`) skips
    `policy::resolve` and builds the same Automatic scope directly through
    `routine_cleanup_candidates` and `admit_automatic`, loading discovery state
    once; `ScanScope::Global` is refused rather than treated as an empty scope
-   (`main.rs:1207-1213`). Setting `scan.root` is therefore not orthogonal to
+   (`main.rs:1249-1255`). Setting `scan.root` is therefore not orthogonal to
    `--known`: it changes what `--known` cleans.
 9. **The JSON `scope` field is derived from the resolved policy, not from the
-   CLI flags** (`main.rs:1673-1679`): `Global` → `"full"`, `Explicit` and
+   CLI flags** (`main.rs:1739-1744`): `Global` → `"full"`, `Explicit` and
    `ExplicitRoots` → `"explicit"`, `Routine` → `"routine"`. The function's own
    doc comment records the earlier defect — deriving it from `root.is_some()`
    reported `"routine"` for a scan that was in fact pinned to one explicit root
-   (`main.rs:1669-1672`). The contract test is
+   (`main.rs:1735-1738`). The contract test is
    `json_scope_label_follows_the_resolved_scope_not_the_cli_flags`
-   (`tests/cli_contract.rs:523`), and `known_scan_resolves_routine_without_a_configured_root_and_explicit_with_one`
-   (`tests/cli_contract.rs:2464`) pins the same label for `scan --known` with
-   and without a configured root.
+   (`tests/cli_contract.rs:524`), which pins the CLI-root Explicit label and
+   asserts bare `scan` resolves to the Full reconciliation rather than
+   consulting `scan.root`; the policy-side companion
+   `maintenance_scope_is_routine_without_a_configured_root` (`src/policy.rs:983`)
+   pins the Routine variant for the maintenance scope. The old `scan --known`
+   spelling is now rejected by the parser (`tests/cli_contract.rs:975-1005`).
 10. **The safety-envelope coupling.** `clean --known` routes its cleanup roots
-    through `policy::resolve` (`main.rs:1196-1206`), so any change to scope resolution
+    through `policy::resolve` (`main.rs:1238-1248`), so any change to scope resolution
     changes the set of roots a destructive command may operate on. A scope
     change is a safety change and belongs in the same review as the proof work
     in [the cleanup deep dive](09-cleanup.md).
@@ -738,11 +741,11 @@ subtree to be scanned twice.
     boundary, not a refactor.
 13. **The operator's roots are added to the Routine scope, never substituted
     for it.** ADR 009's working directory joins the maintenance scope through
-    `admit_automatic` (`main.rs:1393-1469`), which classifies the Routine
-    candidates first, asks `working_directory_is_unreached` (`main.rs:1326-1333`)
+    `admit_automatic` (`main.rs:1459-1535`), which classifies the Routine
+    candidates first, asks `working_directory_is_unreached` (`main.rs:1368-1375`)
     whether the Routine scope already reaches the operator's directory, and
     only then classifies the operator's candidates and *extends* the admitted
-    set (`main.rs:1412-1421`). The universe may only ever grow, so a wider
+    set (`main.rs:1478-1487`). The universe may only ever grow, so a wider
     universe can only reclassify `private` bytes as `shared` — never the
     reverse: adding a participant reveals a co-owner rather than hiding one,
     while narrowing the universe could promote shared bytes to private and
@@ -764,9 +767,9 @@ subtree to be scanned twice.
 | `cli_root_wins_and_bypasses_filters` | `policy.rs:911` | CLI root over configured root over a configured `ignore`/`unignore`; asserts `ScanScope::Explicit`, `DiscoveryFilters::Bypassed`, `recency == 300` |
 | `configured_root_wins_over_global` | `policy.rs:934` | configured root yields `ScanScope::Explicit` rather than Global/Routine |
 | `full_resolution_ignores_a_configured_root` | `policy.rs:955` | `full: true` returns Global before `config.root` is consulted |
-| `maintenance_scope_is_routine_without_a_configured_root` | `policy.rs:980` | no configured root resolves to `ScanScope::Routine` regardless of machine seeds |
-| `routine_state_errors_fall_back_to_seeds_with_one_warning` | `policy.rs:999` | `RecoverableInvalid` and `UnsupportedNewer` both fall back to existing seeds and produce a warning |
-| `automatic_roots_classify_by_provenance_and_explicit_roots_stay_strict` | `policy.rs:1029` | C028 decision table: automatic `NotFound`/non-directory omit, explicit defects stay fatal |
+| `maintenance_scope_is_routine_without_a_configured_root` | `policy.rs:983` | no configured root resolves to `ScanScope::Routine` regardless of machine seeds |
+| `routine_state_errors_fall_back_to_seeds_with_one_warning` | `policy.rs:1002` | `RecoverableInvalid` and `UnsupportedNewer` both fall back to existing seeds and produce a warning |
+| `automatic_roots_classify_by_provenance_and_explicit_roots_stay_strict` | `policy.rs:1030` | C028 decision table: automatic `NotFound`/non-directory omit, explicit defects stay fatal |
 | `symlinked_automatic_roots_block_and_are_never_followed_or_omitted` | `policy.rs:1081` | C028: symlink-to-dir and broken-link automatic roots block (`#[cfg(unix)]`) |
 | `trailing_slash_symlink_roots_classify_like_plain_symlinks` | `policy.rs:1120` | B1: `link/` and `link/.` classify exactly like a plain symlink — fatal for explicit, blocking for automatic (`#[cfg(unix)]`) |
 | `admission_premise_recheck_detects_reappearance_and_disappearance` | `policy.rs:1148` | C028 late recheck: reappearance/disappearance invalidates the premise; surviving files and vanished non-directories do not |
@@ -802,7 +805,7 @@ Integration: `tests/end_to_end.rs:124` is the only *integration* test that
 calls `policy::resolve` end to end, and it uses a **configured** root with
 `cli_root: None` (`end_to_end.rs:120-123`). `tests/cli_contract.rs:197`
 asserts the JSON `scope` field equals `"explicit"`, and per §7.9 that string
-comes from the resolved policy (`main.rs:1332-1336`), so the assertion does
+comes from the resolved policy (`main.rs:1374-1378`), so the assertion does
 exercise the resolved scope rather than the flags.
 
 **Honest gaps** — scope behaviour a reader should not assume is covered:
@@ -824,14 +827,14 @@ exercise the resolved scope rather than the flags.
   `retention_days == 0`, boundary equality, and the future-timestamp case. The
   only `routine_roots_from_state` test (`policy.rs:686`) exercises the
   *degraded* load arms, never the `Loaded` arm that owns the filter.
-- `clean --known` root derivation (`main.rs:1171-1273`), including the
+- `clean --known` root derivation (`main.rs:1213-1315`), including the
   configured-root interaction in §7.8, has no test in `src/policy.rs`.
   `main.rs` has sixteen inline tests, none of which reach root derivation; the
   nearest coverage is
   `json_scope_label_follows_the_resolved_scope_not_the_cli_flags`
   (`tests/cli_contract.rs:524`) on the *scan* side and
   `bare_cleanup_with_no_known_roots_is_a_successful_no_op`
-  (`tests/cli_contract.rs:2287`) on the empty-scope side.
+  (`tests/cli_contract.rs:2286`) on the empty-scope side.
 
 ## 9. Review checklist
 
@@ -853,7 +856,7 @@ exercise the resolved scope rather than the flags.
    the root when `retention_days == 0` or the timestamp is in the future; ADR
    002 §5 requires the same for any new expiry path.
 6. **Do not add a containment check to learned roots here without reading
-   `discovery_state.rs:528` first** — `is_broad_root` already exists at
+   `discovery_state.rs:535` first** — `is_broad_root` already exists at
    derivation time; `policy.rs:710` deliberately consumes learned paths
    verbatim.
 7. **A `u16`/`u32` or range assumption must be traced to `config::load`.**
@@ -868,8 +871,8 @@ exercise the resolved scope rather than the flags.
    `policy.rs:574-580` — the *intended* exit-2 refusal, not a defect. The
    removed `policy.rs:545` refusal is gone by decision, not by accident:
    see §5.
-9. **Scope changes are safety changes for `clean --known`.** `main.rs:1171-1273`
-   and `main.rs:471` turn this module's output into the bounded root list
+9. **Scope changes are safety changes for `clean --known`.** `main.rs:1213-1315`
+   and `main.rs:471-472` turn this module's output into the bounded root list
    a destructive command receives; re-verify §7.8 and §7.10 before landing.
 10. **Do not widen the Full gate by accident.** `policy.rs:609-625` is the
     ADR 008 §5b route 5b-i rule: the proof boundary is the learned root, and a

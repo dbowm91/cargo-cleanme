@@ -14,15 +14,15 @@ one-line `indicatif` composition.
 
 Does **not** own:
 
-- **The final report** — that is stdout, via `report::render` (`main.rs:1694-1701`) or
-  `output::scan` (`main.rs:1681-1687`) or `output::log::scan` (`main.rs:1751`).
-  `Reporting` (`progress.rs:21`) is announced (`main.rs:1724-1731`) then immediately
-  followed by `finish_and_clear()` (`main.rs:1669-1672`); the phase is written into the
+- **The final report** — that is stdout, via `report::render` (`main.rs:1760-1767`) or
+  `output::scan` (`main.rs:1747-1753`) or `output::log::scan` (`main.rs:1817`).
+  `Reporting` (`progress.rs:21`) is announced (`main.rs:1790-1797`) then immediately
+  followed by `finish_and_clear()` (`main.rs:2108-2109`); the phase is written into the
   message and a draw is requested, but the clear lands before any `Reporting`
   frame can survive on screen, so no `Reporting` frame is ever seen.
 - **Any domain truth.** Every number the renderer shows is a side effect of an
   observer call; the report's numbers come from `ScanCounters`, carried in from
-  discovery at `main.rs:1781` and written into the report at `main.rs:1808`.
+  discovery at `main.rs:1847` and written into the report at `main.rs:1874`.
   Independent counter sets — see §8.
 - **Phase sequencing.** `cleanup.rs:1424-1428` maps `CleanMode` → `ScanPhase`; the
   renderer reacts to whatever phase a caller names.
@@ -32,8 +32,8 @@ Does **not** own:
 | Axis | Evidence |
 |---|---|
 | Draw target is fd 2 | `ProgressDrawTarget::stderr_with_hz(10)` (`progress.rs:257`) |
-| Report is fd 1 | `output::stdout_line` / `write_stdout` for human (`main.rs:2066`, `main.rs:1515-1526`), JSON (`main.rs:2051-2057`, `main.rs:1487-1496`), log (`main.rs:2058-2063`, `main.rs:1497-1501`) |
-| Clear precedes report | `finish_and_clear()` at `main.rs:2036` (scan), `main.rs:535` (cleanup) |
+| Report is fd 1 | `output::stdout_line` / `write_stdout` for human (`main.rs:2139`, `main.rs:1581-1592`), JSON (`main.rs:2124-2130`, `main.rs:1553-1562`), log (`main.rs:2131-2136`, `main.rs:1563-1567`) |
+| Clear precedes report | `finish_and_clear()` at `main.rs:2109` (scan), `main.rs:537` (cleanup) |
 
 The user-facing consequence: `cargo cleanme scan | jq` shows progress on the
 terminal and keeps stdout pipeable. §5 shows the TTY check is on **stderr only**,
@@ -61,10 +61,10 @@ retired. Everything the production half needs is `std` (`progress.rs:7-14`) or
 
 | Variant | Work it represents | Entered from | Total known in advance? |
 |---|---|---|---|
-| `Discovery` | Filesystem walk for `Cargo.toml` | `main.rs:1755` | No — indeterminate |
-| `Resolution` | `cargo metadata` per manifest | `main.rs:1544` | No — no `units_total` ever |
-| `Analysis` | Parallel sizing + activity classification | `main.rs:1622-1630`, total at `workspace.rs:1661` | Yes — determinate |
-| `Reporting` | About to write the stdout report | `main.rs:1724-1731` | No — never drawn |
+| `Discovery` | Filesystem walk for `Cargo.toml` | `main.rs:1821` | No — indeterminate |
+| `Resolution` | `cargo metadata` per manifest | `main.rs:1610` | No — no `units_total` ever |
+| `Analysis` | Parallel sizing + activity classification | `main.rs:1688-1696`, total at `workspace.rs:1684` | Yes — determinate |
+| `Reporting` | About to write the stdout report | `main.rs:1790-1797` | No — never drawn |
 | `CleanupPreview` | Cargo's own `clean --dry-run` preview | `cleanup.rs:1425` | Yes — `cleanup.rs:1587` |
 | `CleanupSimulate` | Application simulation, no Cargo spawned | `cleanup.rs:1426` | Yes — `cleanup.rs:1587` |
 | `CleanupExecute` | Real cleanup through Cargo | `cleanup.rs:1427` | Yes — `cleanup.rs:1587` |
@@ -80,18 +80,18 @@ is a complete, allocation-free implementation.
 | `dirs_visited(u64)` | batch delta | Entries walked, batched at 512 (`discovery.rs:842-845`) | `Discovery` |
 | `dirs_pruned(u64)` | batch delta | Entries cut by prune rules, batched at 64 (`discovery.rs:932-934`) | `Discovery` |
 | `manifests_found(u64)` | batch delta | Validated `Cargo.toml` files (`discovery.rs:929-930`) | `Discovery` |
-| `discovery_issues(u64)` | final count | Discovery-stage diagnostics, kept separate from Cargo resolution failures (`main.rs:1452`) | `Discovery` → `Resolution` |
-| `workspaces_resolved(u64)` | batch delta | Successful `cargo metadata` runs (`workspace.rs:1016`) | `Resolution` |
-| `cargo_failure()` | — | One Cargo workspace-resolution command failed, at either locate or metadata (`workspace.rs:895`, `:959`, `:972`, `:987`, `:1070`, `:1233`, `:1255`, `:1279`) | `Resolution` |
-| `empty_skipped()` | — | Group skipped: no eligible bytes (`workspace.rs:2179`, `2428`) | `Analysis` |
-| `active_skipped()` | — | Group or workspace skipped: protected by source activity (`workspace.rs:2245`, `2447`) | `Analysis` |
-| `group_measured(u64)` | bytes | A group finished sizing (`workspace.rs:2488`) | `Analysis` |
-| `reportable_group(&Path, u64)` | path, bytes | A group qualifies for the report (`workspace.rs:2517`, `cleanup.rs:3694`) | `Analysis`, cleanup |
-| `units_total(ScanPhase, u64)` | phase, total | Announce the unit count for a phase | `Analysis` (`workspace.rs:2542`), cleanup (`cleanup.rs:2304`) |
-| `unit_completed(ScanPhase)` | phase | One unit finished | `Analysis` (`workspace.rs:2379-2489`), cleanup (23 sites, `cleanup.rs:2623-3361`) |
+| `discovery_issues(u64)` | final count | Discovery-stage diagnostics, kept separate from Cargo resolution failures (`main.rs:1518`) | `Discovery` → `Resolution` |
+| `workspaces_resolved(u64)` | batch delta | Successful `cargo metadata` runs (`workspace.rs:1039`) | `Resolution` |
+| `cargo_failure()` | — | One Cargo workspace-resolution command failed, at either locate or metadata (`workspace.rs:918`, `:959`, `:972`, `:987`, `:1070`, `:1233`, `:1255`, `:1279`) | `Resolution` |
+| `empty_skipped()` | — | Group skipped: no eligible bytes (`workspace.rs:2202`, `2428`) | `Analysis` |
+| `active_skipped()` | — | Group or workspace skipped: protected by source activity (`workspace.rs:2268`, `2447`) | `Analysis` |
+| `group_measured(u64)` | bytes | A group finished sizing (`workspace.rs:2511`) | `Analysis` |
+| `reportable_group(&Path, u64)` | path, bytes | A group qualifies for the report (`workspace.rs:2540`, `cleanup.rs:3694`) | `Analysis`, cleanup |
+| `units_total(ScanPhase, u64)` | phase, total | Announce the unit count for a phase | `Analysis` (`workspace.rs:2565`), cleanup (`cleanup.rs:2304`) |
+| `unit_completed(ScanPhase)` | phase | One unit finished | `Analysis` (`workspace.rs:2402-2512`), cleanup (23 sites, `cleanup.rs:2623-3361`) |
 
-`active_skipped` reports one active **workspace** (`workspace.rs:2245`) and one
-**group** (`workspace.rs:2476`); the source comment at `workspace.rs:2240-2244`
+`active_skipped` reports one active **workspace** (`workspace.rs:2268`) and one
+**group** (`workspace.rs:2499`); the source comment at `workspace.rs:2263-2267`
 records why the workspace count must not be added to the group counter.
 
 Everything else:
@@ -102,14 +102,14 @@ Everything else:
 | `TestObserver::new` | `-> Self` (`:83-85`) | `Default` constructor |
 | `TestObserver::total_for` | `(phase: ScanPhase) -> Option<u64>` (`:87`) | **Last** total announced for a phase, or `None` |
 | `TestObserver::completed_count` | `(phase: ScanPhase) -> usize` (`:97`) | Count of `unit_completed` events for a phase |
-| `should_show_progress` | `(no_progress: bool) -> bool` (`:167`) | Gate; see §5 |
+| `should_show_progress` | `(no_progress: bool) -> bool` (`:163`) | Gate; see §5 |
 | `IndicatifRenderer::new` | `(hidden: bool, verbose: bool) -> Self` (`:256-275`) | **Inverted** flag: `true` means *hidden*; `verbose` adds the counters to the line |
-| `…::new_in_memory_for_test` | `(verbose: bool) -> (Self, InMemoryTerm)` (`:288`) | Same composition, vt100-backed screen |
+| `…::new_in_memory_for_test` | `(verbose: bool) -> (Self, InMemoryTerm)` (`:282`) | Same composition, vt100-backed screen |
 | `…::is_hidden` | `-> bool` (`:296-298`) | Construction flag, not terminal capability |
-| `…::coordinated_bar_count` | `-> usize` (`:309`) | 1 visible / 0 hidden |
-| `…::has_shared_draw_target` | `-> bool` (`:316`) | `multi.is_some()` |
-| `…::set_determinate_total` | `(&self, total: u64)` (`:328`) | **No callers anywhere** — §6 |
-| `…::finish_and_clear` | `(&self)` (`:465-467`) | Wipes the transient region; returns `()` |
+| `…::coordinated_bar_count` | `-> usize` (`:304`) | 1 visible / 0 hidden |
+| `…::has_shared_draw_target` | `-> bool` (`:311`) | `multi.is_some()` |
+| `…::set_determinate_total` | `(&self, total: u64)` (`:323`) | **No callers anywhere** — §6 |
+| `…::finish_and_clear` | `(&self)` (`:425-440`) | Wipes the transient region; returns `()` |
 | `…::refresh_count` | `-> u64` (`:442-444`) | Draws that passed the 100 ms gate |
 | `…::top_groups` | `-> Vec<(PathBuf, u64)>` (`:446-448`) | Clone of the ≤5-entry candidate list |
 | `…::determinate_total_value` | `-> u64` (`:450-452`) | Current scope's total |
@@ -144,12 +144,12 @@ after `group_measured(100)`, `determinate_done_value()` is still `0`; only
 
 **`Send + Sync` (`progress.rs:39`) is a contract, and today no call site
 exercises it across a thread.** The observer is threaded as a
-`&dyn ProgressObserver` (`main.rs:1754`, `discovery.rs:381`, `workspace.rs:538`),
+`&dyn ProgressObserver` (`main.rs:1820`, `discovery.rs:381`, `workspace.rs:561`),
 but every observer call in the crate happens on the calling thread. The
 `dua_core::walk_roots` pool (`discovery.rs:715`) is handed the *descend filter*
 closure (`discovery.rs:755`), not the observer; the observer is called from the
 consumer loop at `discovery.rs:813`. The bounded-parallel Cargo resolution
-(`workspace.rs:562-563`) likewise keeps the observer out of its workers. So
+(`workspace.rs:585-586`) likewise keeps the observer out of its workers. So
 `Send + Sync` is forward-looking permission, not a bound the current code needs —
 and it is exactly why the trait is also the reason every method takes `&self`:
 shared counters under `&self` require interior mutability, `AtomicU64` for the
@@ -160,19 +160,19 @@ counters, `Mutex` for the candidate list, the phase, and the draw timestamp
 **Testability:** `discovery`, `workspace` and `cleanup` are tested with
 `NoopObserver` (152 references across `src/` and `tests/`; `cleanup.rs` alone
 names it 81 times) and with
-`TestObserver` for event assertions (`cleanup.rs:11040`, `:11071`, `:11736`;
-`workspace.rs:6380`, `:6739`); without a trait every one of those tests would need
+`TestObserver` for event assertions (`cleanup.rs:11185`, `:11071`, `:11736`;
+`workspace.rs:6412`, `:6739`); without a trait every one of those tests would need
 a real terminal or a global renderer hook. **Multiple independent producers, one
 renderer:** the scan and cleanup paths each build a single `IndicatifRenderer`
-(`main.rs:516`, `main.rs:1751`) and never learn about one another — none of
+(`main.rs:518`, `main.rs:1817`) and never learn about one another — none of
 `discovery`, `workspace`, `cleanup` imports `indicatif` (the only `indicatif` use
 in `src/` is in this file), and none knows whether the renderer is a spinner, a TTY
 bar, a test double, or absent. A third producer exists since M014: the
 interactive candidate listing runs on its own **hidden** renderer
-(`main.rs:529`), because a live bar would fight the repainting selection list.
+(`main.rs:531`), because a live bar would fight the repainting selection list.
 
 **"The observer must never be able to fail a scan" — honoured.** Enforced at four
-levels, and `main.rs:1754-1755` is accurate. **No fallible signature exists:**
+levels, and `main.rs:1820-1821` is accurate. **No fallible signature exists:**
 every method returns `()` (`progress.rs:40-52`), so there is nothing to propagate
 and no `?` is ever written against an observer. **Construction is infallible:**
 `new` returns `Self`, not `Result` (`progress.rs:256`) — a terminal that cannot be
@@ -193,12 +193,12 @@ message). `Resolution` has no cheap cardinality — one subprocess per manifest,
 failures unknown until run. `Reporting` is never left on screen.
 
 **Determinate: `Analysis` and the three cleanup phases.** `Analysis` gets its
-total from `workspace::analyze_groups` at `workspace.rs:2567` (and redundantly from
-`main.rs:1988`). Cleanup gets its total at `cleanup.rs:2304`, gated on complete
+total from `workspace::analyze_groups` at `workspace.rs:2590` (and redundantly from
+`main.rs:2061`). Cleanup gets its total at `cleanup.rs:2304`, gated on complete
 ownership coverage — the comment at `cleanup.rs:2303` is explicit that a
 partial total would be a lie.
 
-**Re-scoping semantics.** `main.rs:1676` says *"Phase first (re-scopes totals),
+**Re-scoping semantics.** `main.rs:1742` says *"Phase first (re-scopes totals),
 then total (starts fresh scope)"*. Verified against the renderer; the two steps
 are distinct operations:
 
@@ -226,10 +226,10 @@ done `0`).
 **Two gates, and they are different kinds of thing.** A call site must satisfy
 both before a renderer exists at all.
 
-1. **Format gate** — `main.rs:1432-1433` (scan) and `main.rs:492-493` (cleanup),
+1. **Format gate** — `main.rs:1498-1499` (scan) and `main.rs:494-495` (cleanup),
    both `options.format == OutputFormat::Human && progress::should_show_progress(no_progress)`.
 2. **Construction gate** — `IndicatifRenderer::new(!show, options.verbose)` at
-   `main.rs:1751` and `main.rs:516`. The renderer's `hidden` flag is the
+   `main.rs:1817` and `main.rs:518`. The renderer's `hidden` flag is the
    *negation* of the gate, so `show` being false produces a renderer whose every
    draw path short-circuits.
 
@@ -266,8 +266,8 @@ The row-3 asymmetry is real but is conventional Unix behaviour (a tool writes to
 the terminal it is attached to); the crate is *more* permissive here than an
 `is_stdout_terminal` check would be.
 
-**Both non-Human formats suppress progress on a TTY** (`main.rs:1432-1433`,
-`main.rs:492-493`). JSON is a deliberate choice: a machine-readable consumer should get
+**Both non-Human formats suppress progress on a TTY** (`main.rs:1498-1499`,
+`main.rs:494-495`). JSON is a deliberate choice: a machine-readable consumer should get
 no ANSI noise in any captured stream. But the *scope* is too wide, because
 progress goes to stderr and JSON to stdout. A user running `--format json` on a
 TTY loses all feedback about a scan that can take minutes, for no correctness
@@ -279,7 +279,7 @@ it.
 `--format log` exists to be *read by a program* line by line. A spinner
 interleaving control sequences with `LogLine` records would corrupt that stream,
 so the format gate is load-bearing there in a way it is not for JSON. Log mode
-also drops the scan's per-diagnostic stderr fan-out (`main.rs:1702`, gated on
+also drops the scan's per-diagnostic stderr fan-out (`main.rs:1768`, gated on
 `options.format != OutputFormat::Log`) so its stderr carries
 only `--stats`; the diagnostics instead ride along as the log line's
 `diagnostics=N` count (`output.rs:448`). Progress suppression and diagnostic
@@ -377,7 +377,7 @@ consumer could assert on them.
 
 **`finish_and_clear` (`progress.rs:425-440`)** calls `multi.clear()` then
 `finish_and_clear()` on the main bar. Clearing matters because the
-report is written with `output::stdout_line` (`main.rs:2066`, `main.rs:1525`), which emits `\n` and
+report is written with `output::stdout_line` (`main.rs:2139`, `main.rs:1591`), which emits `\n` and
 nothing else — any residual frame would remain interleaved above the report in
 terminal history. Idempotent (`progress.rs:815` calls it twice) and safe when
 hidden (`progress.rs:425-428`).
@@ -497,30 +497,30 @@ exit code? No — definitively.** Traced end to end:
 
 1. No trait method returns a `Result` (`progress.rs:40-52`); nothing to propagate.
 2. No caller in `src/` writes `?` against an observer call. All are bare
-   statements: `discovery.rs:843`, `workspace.rs:2542`, `cleanup.rs:2304`,
-   `main.rs:1988`.
+   statements: `discovery.rs:843`, `workspace.rs:2565`, `cleanup.rs:2304`,
+   `main.rs:2061`.
 3. `new` is infallible (`progress.rs:256`); the only fallible indicatif call,
    `multi.clear()`, has its `io::Result` dropped at `progress.rs:436`.
 4. The exit code comes from scan truth only: `Ok(1)` iff `full_incomplete`
-   (`main.rs:2192-2193`), else `Ok(0)` (`main.rs:2195`). No progress value
+   (`main.rs:2265-2266`), else `Ok(0)` (`main.rs:2268`). No progress value
    participates, and a failed state publish does not participate either.
 
-`main.rs:1754-1755` is accurate, and the mechanism is exactly infallible
+`main.rs:1820-1821` is accurate, and the mechanism is exactly infallible
 construction plus refresh throttling.
 
 **Is progress output guaranteed to go to stderr and never stdout? Yes.** The only
 production draw target is `stderr_with_hz` (`progress.rs:264`); the in-memory
 constructor never touches fd 2. Every stdout write in the pipeline goes through
 `output::stdout_line` (or `output::write_stdout` for the update JSON stream)
-rather than `println!` — scan at `main.rs:2052-2057` (JSON), `main.rs:2058-2063`
-(log), `main.rs:2066` (human); cleanup at `main.rs:1490-1496` (JSON),
-`main.rs:1497-1501` (log), `main.rs:1502-1503` (the empty-scope note),
-`main.rs:1509` ("Nothing to clean."), and `main.rs:1515-1526` (human). The
-`--stats` case holds too: stats go to stderr — cleanup at `main.rs:728-743`,
-scan at `main.rs:2169-2183` — and never to stdout.
-Cleanup's state-generation line (`main.rs:719-721`) is likewise stdout, so it is
+rather than `println!` — scan at `main.rs:2125-2130` (JSON), `main.rs:2131-2136`
+(log), `main.rs:2139` (human); cleanup at `main.rs:1556-1562` (JSON),
+`main.rs:1563-1567` (log), `main.rs:1568-1569` (the empty-scope note),
+`main.rs:1575` ("Nothing to clean."), and `main.rs:1581-1592` (human). The
+`--stats` case holds too: stats go to stderr — cleanup at `main.rs:740-755`,
+scan at `main.rs:2242-2256` — and never to stdout.
+Cleanup's state-generation line (`main.rs:731-733`) is likewise stdout, so it is
 behind the same Human-only gate as the human report — and, since M020, behind a
-`--verbose` gate as well (`main.rs:713-716`), because which state generation a
+`--verbose` gate as well (`main.rs:725-728`), because which state generation a
 run used is debugging information rather than a result.
 
 **Are the observer calls cheap enough for a hot loop? Mostly yes, one exception.**
@@ -533,7 +533,7 @@ honour it: `discovery.rs:829-831` batches `dirs_visited` at 512 entries,
 The exception: **`unit_completed` takes a `Mutex` on every call** —
 `reset_totals_for_phase` locks `current_phase` (`progress.rs:327`) before checking
 whether the phase changed. That lock is taken by every `unit_completed` (23 sites
-in `cleanup.rs:2623-3361`, 6 in `workspace.rs:2379-2489`) and every `units_total`.
+in `cleanup.rs:2623-3361`, 6 in `workspace.rs:2402-2512`) and every `units_total`.
 Bounded by group and unit count, not entry count, so not a hot-loop problem — but
 an uncontended lock per progress unit that a `load`/`store` on an `AtomicU8` phase
 tag would avoid.
@@ -551,14 +551,14 @@ sorts and truncates — *then* calls `maybe_draw`, which returns immediately. Te
 check each.
 
 **Can the bar's counts disagree with the report? Yes, by construction.** The
-renderer's counters (`progress.rs:209-215`) and `ScanCounters` (`main.rs:1665`)
+renderer's counters (`progress.rs:209-215`) and `ScanCounters` (`main.rs:1731`)
 are independent values fed by independent increments. The bar's `visited` counts
 **every entry** — `dirs_visited` receives `batch_visited += 1` per entry including
 files (`discovery.rs:844`) — while `ScanCounters.directories_visited` counts
 **directories only**: *"`directories_visited` counts directories only; `visited`
 keeps counting every entry (files included) as the traversal total (L6)"*
 (`discovery.rs:825-826`). So one run shows "visited N" on the bar and a different,
-smaller visited-entries number in the report (`main.rs:1664`), and neither labels
+smaller visited-entries number in the report (`main.rs:1730`), and neither labels
 the other. The hardcoded `analyzing` label that used to compound this is gone:
 `phase_label` (`progress.rs:349-359`) names the real phase, so a `CleanupExecute`
 run reads `cleaning 3/12 …` rather than `analyzing 3/12 …`. The duplication is the
@@ -581,10 +581,10 @@ cannot emit escape sequences to a real display even if a test leaked the rendere
 — and the property is only half pinned.** The C023 work changed the shape of this
 question. `finish_and_clear()` is now called on the failure paths, not only on
 success: the scan path clears the renderer before returning the discovery error
-(`main.rs:1448`) and before returning the recency-window error (`main.rs:1448`),
+(`main.rs:1836`) and before returning the recency-window error (`main.rs:2068`),
 and the cleanup path clears **before** the fallible cleanup call
-(`main.rs:535` before `main.rs:536-537`) rather than after it. The reason is
-recorded twice, at `main.rs:535` (cleanup) and `main.rs:1770` (scan): a
+(`main.rs:537` before the `?` at `main.rs:538`) rather than after it. The reason is
+recorded twice, at `main.rs:520-523` (cleanup) and `main.rs:1825-1827` (scan): a
 `?` escaping with the bar still live lets indicatif's `impl Drop for BarState`
 (indicatif `state.rs:219-232`) *finish* the bar rather than clear it, so the
 retained line stayed on screen above the `cargo-cleanme: …` message.
@@ -707,16 +707,16 @@ directly). Not covered by `tests/cli_contract.rs` either, which always passes
 
 1. **Stdout/stderr separation intact.** The only production draw target is
    `stderr_with_hz` (`progress.rs:264`); every report write goes through
-   `stdout_line` (`main.rs:1496`, `:1465`, `:1470`, `:1476`, `:1482`, `:1492`,
+   `stdout_line` (`main.rs:1562`, `:1465`, `:1470`, `:1476`, `:1482`, `:1492`,
    `:2035`, `:2037`, `:2044`). A new code path passing `MultiProgress::new()`
    or any other target breaks pipeability silently.
 2. **The TTY check is stderr-only and must stay that way.**
    `stderr_is_terminal` (`progress.rs:179-182`) inspects fd 2 and never fd 1.
    Adding a stdout check would suppress progress for `cleanme scan | jq` — the
    case the separation exists to support.
-3. **The format gate at `main.rs:1749-1750` and `main.rs:514-515` is duplicated,
+3. **The format gate at `main.rs:1815-1816` and `main.rs:516-517` is duplicated,
    not shared.** Both must be edited together or `scan` and `clean` will disagree;
-   the `!show` inversion at `main.rs:1751` / `main.rs:516` is easy to drop, and
+   the `!show` inversion at `main.rs:1817` / `main.rs:518` is easy to drop, and
    so is the second argument — `options.verbose` must be threaded to both, or the
    two paths render different surfaces. Adding a fourth `OutputFormat` variant
    means touching both, and a variant added without them would silently inherit
@@ -740,8 +740,8 @@ directly). Not covered by `tests/cli_contract.rs` either, which always passes
    counter set is not. Fixing that means sharing one counter set, not patching
    the label.
 8. **The error paths now clear the bar — and the ordering is still unpinned.**
-   `main.rs:1770` and `main.rs:1995` clear before the scan error returns, and
-   `main.rs:535` clears before the fallible cleanup call at `main.rs:536-537`. Reverting
+   `main.rs:1836` and `main.rs:2068` clear before the scan error returns, and
+   `main.rs:537` clears before the fallible cleanup call at `main.rs:527-538`. Reverting
    that ordering leaves every test green (C023 §11.4). A `Drop` impl on
    `IndicatifRenderer` would make the failure path deterministic without a pty
    harness.
