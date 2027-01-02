@@ -686,6 +686,124 @@ def self_test() -> int:
                 f"  FAIL resolve_tag did not root git at the script checkout: {recorded}"
             )
 
+        # glibc floors: readelf's exit code is part of the measurement. A
+        # nonzero exit must raise (the caller fails validation), an empty
+        # version list is None (the caller also fails validation), and a
+        # successful read picks the highest required version.
+        original_which = validator.shutil.which
+        original_run = validator.subprocess.run
+        original_fail = validator.fail
+        original_note = validator.note
+        original_floor = validator.glibc_floor
+
+        class FakeCompleted:
+            def __init__(self, returncode: int, stdout: str, stderr: str = "") -> None:
+                self.returncode = returncode
+                self.stdout = stdout
+                self.stderr = stderr
+
+        validator.shutil.which = lambda name: "/usr/bin/readelf" if name == "readelf" else None
+        try:
+            validator.subprocess.run = lambda *a, **k: FakeCompleted(
+                0,
+                "0x001  Name: GLIBC_2.17\n0x002  Name: GLIBC_2.34\n"
+                "0x003  Name: GLIBC_2.2.5\n",
+            )
+            floor = validator.glibc_floor(Path("binary"))
+
+            validator.subprocess.run = lambda *a, **k: FakeCompleted(
+                1, "", "readelf: Error: Not an ELF file"
+            )
+            try:
+                validator.glibc_floor(Path("binary"))
+                unreadable = None
+            except LookupError as error:
+                unreadable = str(error)
+
+            validator.subprocess.run = lambda *a, **k: FakeCompleted(0, "")
+            absent = validator.glibc_floor(Path("binary"))
+        finally:
+            validator.shutil.which = original_which
+            validator.subprocess.run = original_run
+
+        if floor != "2.34.0":
+            failures.append(
+                f"glibc_floor did not pick the highest required version: {floor!r}"
+            )
+            print(f"  FAIL glibc_floor did not pick the highest required version: {floor!r}")
+        elif unreadable is None or "Not an ELF" not in unreadable:
+            failures.append(
+                f"glibc_floor did not fail on a nonzero readelf exit: {unreadable!r}"
+            )
+            print(
+                f"  FAIL glibc_floor did not fail on a nonzero readelf exit: {unreadable!r}"
+            )
+        elif absent is not None:
+            failures.append(
+                f"glibc_floor did not report an empty version list as None: {absent!r}"
+            )
+            print(
+                f"  FAIL glibc_floor did not report an empty version list as None: {absent!r}"
+            )
+        else:
+            print(
+                "  ok   glibc_floor picks the highest version and rejects reader errors"
+            )
+
+        # check_glibc_evidence must record an error (not a note) when the
+        # floor is None or unmeasurable, and a note when it was measured.
+        recorded_errors: list[str] = []
+        recorded_notes: list[str] = []
+        validator.fail = recorded_errors.append
+        validator.note = recorded_notes.append
+        try:
+            validator.glibc_floor = lambda path: None
+            validator.check_glibc_evidence("x86_64-unknown-linux-gnu", Path("binary"))
+            none_errors = list(recorded_errors)
+            none_notes = list(recorded_notes)
+            recorded_errors.clear()
+            recorded_notes.clear()
+
+            def raise_missing(path):
+                raise LookupError("readelf is not on PATH")
+
+            validator.glibc_floor = raise_missing
+            validator.check_glibc_evidence("x86_64-unknown-linux-gnu", Path("binary"))
+            missing_errors = list(recorded_errors)
+            recorded_errors.clear()
+            recorded_notes.clear()
+
+            validator.glibc_floor = lambda path: "2.17"
+            validator.check_glibc_evidence("x86_64-unknown-linux-gnu", Path("binary"))
+            measured_errors = list(recorded_errors)
+            measured_notes = list(recorded_notes)
+        finally:
+            validator.fail = original_fail
+            validator.note = original_note
+            validator.glibc_floor = original_floor
+
+        if not none_errors or none_notes:
+            failures.append(
+                "an absent glibc floor was not recorded as a failure: "
+                f"errors={none_errors!r}, notes={none_notes!r}"
+            )
+            print("  FAIL an absent glibc floor was not recorded as a failure")
+        elif not any("readelf is not on PATH" in e for e in missing_errors):
+            failures.append(
+                f"an unmeasurable glibc floor was not recorded as a failure: {missing_errors!r}"
+            )
+            print("  FAIL an unmeasurable glibc floor was not recorded as a failure")
+        elif measured_errors or not measured_notes:
+            failures.append(
+                "a measured glibc floor was not accepted: "
+                f"errors={measured_errors!r}, notes={measured_notes!r}"
+            )
+            print("  FAIL a measured glibc floor was not accepted")
+        else:
+            print(
+                "  ok   unmeasured or unreadable glibc floors fail validation"
+            )
+
     if failures:
         print(
             f"check-staged-validation-contract: self test FAILED ({len(failures)} case(s))",

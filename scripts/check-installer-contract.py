@@ -662,6 +662,17 @@ def check(root: Path, recorded_mode: str) -> list[str]:
             if marker in text:
                 fail(f"{label} contains a TLS-bypass marker: {marker}")
 
+    # The downloaded bytes must have been served over HTTPS, not merely
+    # requested over it. HttpClient follows redirects, so a redirect to
+    # http:// would pass a pre-flight check on the original URL unless the
+    # final RequestMessage URI is re-checked (install.sh uses curl's
+    # --proto-redir for the same guarantee).
+    if "RequestMessage.RequestUri" not in powershell_code:
+        fail(
+            "packaging/install.ps1 does not check the post-redirect URI; "
+            "HttpClient follows redirects, so an HTTPS-to-HTTP downgrade is not caught"
+        )
+
     # Placement must stage beside the destination and rename over it only
     # after verification. A cross-directory temp or a direct copy can truncate
     # or delete a working binary when the install is interrupted or fails.
@@ -784,6 +795,10 @@ if (-not $cargoFallbackHost) {
     $sidecar = "$asset.sha256"
     Write-Note "$BaseUrl/$asset $sidecar"
     Get-FileHash -Algorithm sha256 $sidecar
+    $response = $client.GetAsync($BaseUrl).GetAwaiter().GetResult()
+    if ($response.RequestMessage.RequestUri -notmatch '^https://') {
+        Write-Note "redirected"
+    }
 }
 
 $Directory = '/tmp/bin'
@@ -1132,6 +1147,15 @@ def self_test() -> int:
         "a quoted PowerShell TLS bypass marker is rejected",
         append("packaging/install.ps1", '\n$flags = "SkipCertificateCheck"\n'),
         "TLS-bypass marker: SkipCertificateCheck",
+    )
+    expect(
+        "a PowerShell installer without post-redirect HTTPS validation is rejected",
+        edit(
+            "packaging/install.ps1",
+            "if ($response.RequestMessage.RequestUri -notmatch '^https://') {",
+            "if ($false) {",
+        ),
+        "does not check the post-redirect URI",
     )
 
     # The durable exec-bit fact is what git recorded, so that branch is proven

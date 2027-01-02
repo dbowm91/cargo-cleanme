@@ -230,7 +230,7 @@ all rejected by one declaration.
 `cli.rs` cannot consult `scan.root`, so it cannot narrow the canonical
 reconciliation command by accident — `policy::resolve` returns
 `ScanScope::Global` before it ever looks at configuration
-(`full_resolution_ignores_a_configured_root`, `src/policy.rs:955`). `Cli::invocation`
+(`full_resolution_ignores_a_configured_root`, `src/policy.rs:956`). `Cli::invocation`
 turns the three shapes into `ScanIntent::Full` / `Explicit(root)` /
 `Maintenance` at `src/cli.rs:250-261`.
 
@@ -386,7 +386,7 @@ clap has already rejected the combination.
 (`src/cli.rs:592-603`) and for the `clean` alias (`src/cli.rs:592-603`).
 `cleanup.rs`'s inline test asserts the mapping against the stable labels rather
 than against a `Default` (`cli_modes_map_to_preview_simulate_execute`,
-`src/cleanup.rs:6347`).
+`src/cleanup.rs:6428`).
 
 Three properties are load-bearing:
 
@@ -1088,7 +1088,7 @@ failure grouping, and the interactive TTY.
 - **No hosted integration case runs a Full scan.** `scan --all` walks the whole
   platform; the suite keeps every case bounded on purpose. The invariant it
   would prove is instead asserted where it is decided:
-  `full_resolution_ignores_a_configured_root` (`src/policy.rs:955`) plus
+  `full_resolution_ignores_a_configured_root` (`src/policy.rs:956`) plus
   `scan_scope_selection_is_full_explicit_or_maintenance` (`src/cli.rs:1351`).
   That pair is an argument, not an observation — a reader should weigh it as
   such. (`scan_emits_exactly_one_json_document`,

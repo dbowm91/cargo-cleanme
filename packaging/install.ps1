@@ -10,7 +10,8 @@
     scope, and the Cargo source fallback policy.
 
     Security posture:
-      * HTTPS only; TLS 1.2 is the enforced floor.
+      * HTTPS only; TLS 1.2 is the enforced floor. Redirects are followed but
+        the final request URI is re-checked, so a downgrade to http:// fails.
       * The SHA-256 sidecar is mandatory. A missing or malformed digest is a
         hard failure, never a Cargo fallback.
       * The downloaded candidate must print exactly "cargo-cleanme X.Y.Z"
@@ -147,6 +148,18 @@ function Get-RemoteFile {
         $client.Timeout = [TimeSpan]::FromSeconds(300)
         $client.DefaultRequestHeaders.Add('User-Agent', $UserAgent)
         $response = $client.GetAsync($Uri, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
+        # HttpClient follows redirects before returning. Re-check the URI that
+        # actually served the response: a GitHub asset redirect downgraded to
+        # http:// would otherwise pass the pre-flight check on the original URL.
+        $finalUri = $Uri
+        if ($response.RequestMessage -and $response.RequestMessage.RequestUri) {
+            $finalUri = $response.RequestMessage.RequestUri.AbsoluteUri
+        }
+        if ($finalUri -notmatch '^https://') {
+            if ($finalUri -notmatch '^http://' -or $env:CARGO_CLEANME_INSTALL_ALLOW_INSECURE -ne '1') {
+                Stop-Install "release download redirected to a non-HTTPS URL: $finalUri"
+            }
+        }
         $status = [int] $response.StatusCode
         if ($response.IsSuccessStatusCode) {
             $bytes = $response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()

@@ -1970,6 +1970,113 @@ def case_final_destination_unexecutable(release: Path, base_url: str, work: Path
         record(name, True)
 
 
+def case_curlrc_is_ignored(release: Path, base_url: str, work: Path, asset: str) -> None:
+    """An ambient .curlrc must not inject options into the download.
+
+    curl honors --disable only as its first option: anywhere later it has
+    already read ~/.curlrc. A dead proxy in that file then turns a working
+    download into a transport failure, which is what this case provokes.
+    """
+    clear_control(release, asset)
+    clear_control(release, f"{asset}.sha256")
+    curl_home = _isolated_home(work, "curlrc-home")
+    (curl_home / ".curlrc").write_text('proxy = "http://127.0.0.1:1"\n', encoding="utf-8")
+    dest = work / "curlrc-ignored"
+    env = {
+        "HOME": str(curl_home),
+        "CURL_HOME": str(curl_home),
+        "XDG_CONFIG_HOME": str(curl_home),
+        "NO_PROXY": "",
+        "no_proxy": "",
+        "ALL_PROXY": "",
+        "all_proxy": "",
+        "HTTP_PROXY": "",
+        "http_proxy": "",
+        "HTTPS_PROXY": "",
+        "https_proxy": "",
+    }
+    result = run_sh(["--dir", str(dest), "--no-path"], base_url, env)
+    combined = result.stdout + result.stderr
+    name = "[posix-install] an ambient .curlrc cannot inject a proxy into the download"
+    if result.returncode != 0:
+        record(
+            name,
+            False,
+            f"exit {result.returncode} with a dead-proxy .curlrc: {combined.strip()[:240]!r}",
+        )
+    elif not installed_binary(dest).is_file():
+        record(name, False, "the installer exited 0 but placed no binary")
+    else:
+        record(name, True)
+    clear_control(release, asset)
+    clear_control(release, f"{asset}.sha256")
+
+
+def case_home_unset_does_not_abort(release: Path, base_url: str, work: Path, asset: str) -> None:
+    """An unset HOME must not abort a successful install under `set -u`.
+
+    profile_persistence_permitted expanded `$HOME` unguarded. The script
+    deliberately allows HOME to be unset (the default destination becomes
+    /tmp/.local/bin), placed the binary, printed success, and then `set -u`
+    killed it with a non-zero exit. The default destination is fixed, so the
+    case uses it, forces replacement, and restores whatever it found.
+    """
+    clear_control(release, asset)
+    clear_control(release, f"{asset}.sha256")
+    name = "[posix-install] an unset HOME does not abort a successful install"
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        skip(name, "root installs default to /usr/local/bin rather than /tmp/.local/bin")
+        return
+    dest_dir = Path("/tmp/.local/bin")
+    dest = installed_binary(dest_dir)
+    previous = dest.read_bytes() if dest.is_file() else None
+    local_existed = dest_dir.parent.exists()
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in ("HOME", "SHELL", "ZDOTDIR", "CURL_HOME")
+    }
+    env["CARGO_CLEANME_INSTALL_BASE_URL"] = base_url
+    env["CARGO_CLEANME_INSTALL_LATEST_URL"] = base_url
+    env["CARGO_CLEANME_INSTALL_ALLOW_INSECURE"] = "1"
+    env["NO_COLOR"] = "1"
+    result = subprocess.run(
+        [posix_shell() or "sh", str(INSTALL_SH), "--force"],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=180,
+        check=False,
+    )
+    combined = result.stdout + result.stderr
+    try:
+        if result.returncode != 0:
+            record(
+                name,
+                False,
+                f"exit {result.returncode} with HOME unset: {combined.strip()[:240]!r}",
+            )
+        elif "unbound variable" in combined.lower():
+            record(name, False, "the shell reported an unbound HOME variable")
+        elif not dest.is_file():
+            record(name, False, "the installer exited 0 but placed no binary")
+        else:
+            record(name, True)
+    finally:
+        if previous is not None:
+            dest.write_bytes(previous)
+            dest.chmod(0o755)
+        elif dest.exists():
+            dest.unlink()
+        if not local_existed:
+            for directory in (dest_dir, dest_dir.parent):
+                try:
+                    directory.rmdir()
+                except OSError:
+                    break
+    clear_control(release, asset)
+    clear_control(release, f"{asset}.sha256")
+
 # The roster is a list rather than a hand-written call sequence so the driver
 # can state how many cases a run owes the operator. A case quietly dropped from
 # this tuple would otherwise reduce coverage while every remaining case stayed
@@ -2028,6 +2135,8 @@ POSIX_INSTALL_CASES = (
     case_posix_signal_exits_promptly,
     case_candidate_version_exit_status,
     case_final_destination_unexecutable,
+    case_curlrc_is_ignored,
+    case_home_unset_does_not_abort,
 )
 
 

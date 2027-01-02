@@ -566,17 +566,24 @@ fn is_broad_root(path: &Path) -> bool {
         return true;
     }
     #[cfg(windows)]
-    if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-        matches!(
-            n.to_ascii_lowercase().as_str(),
-            "users"
-                | "documents and settings"
-                | "windows"
-                | "program files"
-                | "program files (x86)"
-                | "programdata"
-        )
-    }) {
+    // Only a direct child of a drive or share root is the platform directory
+    // itself: `C:\\Users` is broad, `C:\\Users\\Alice` and
+    // `D:\\dev\\users` merely share a basename with one.
+    if path
+        .parent()
+        .is_some_and(|parent| parent.parent().is_none())
+        && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+            matches!(
+                n.to_ascii_lowercase().as_str(),
+                "users"
+                    | "documents and settings"
+                    | "windows"
+                    | "program files"
+                    | "program files (x86)"
+                    | "programdata"
+            )
+        })
+    {
         return true;
     }
     false
@@ -1592,6 +1599,21 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![canonical_project.as_path()],
             "a project directly under home is learned as the project, not promoted to home"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn platform_directories_are_broad_only_directly_below_a_root() {
+        assert!(is_broad_root(Path::new(r"C:\Users")));
+        assert!(is_broad_root(Path::new(r"C:\Windows")));
+        assert!(
+            !is_broad_root(Path::new(r"C:\Users\Alice")),
+            "a user directory is not the platform Users directory"
+        );
+        assert!(
+            !is_broad_root(Path::new(r"D:\dev\users")),
+            "a nested directory that merely shares a platform name is not broad"
         );
     }
 }

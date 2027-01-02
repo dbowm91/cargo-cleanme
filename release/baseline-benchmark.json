@@ -9,20 +9,20 @@
     "workspaces": 2,
     "locate": 2,
     "metadata": 2,
-    "groups_measured": 0,
-    "reportable": 0,
-    "bytes": 0,
+    "groups_measured": 2,
+    "reportable": 2,
+    "bytes": 53248,
     "failures": 0,
     "unresolved_ownership": 0
   },
   "timings_observed_seconds": {
-    "discovery": 0.00063,
-    "locate": 0.02624,
-    "metadata": 0.027030000000000002,
-    "source_activity": 0.00083,
-    "output_sizing": 0.0,
-    "elapsed": 0.07
+    "discovery": 0.00102,
+    "locate": 0.08159999999999999,
+    "metadata": 0.0815,
+    "source_activity": 0.001,
+    "output_sizing": 0.00031,
+    "elapsed": 0.59
   },
-  "release_binary_bytes": 12125624,
-  "normal_dependency_count": 177
+  "release_binary_bytes": 12190064,
+  "normal_dependency_count": 197
 }

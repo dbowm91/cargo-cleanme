@@ -13,7 +13,8 @@
 # Security posture:
 #   * HTTPS only; no HTTP downgrade, no redirect to another host scheme.
 #   * curl option injection from the environment is disabled where the
-#     platform curl supports it.
+#     platform curl supports it. curl reads `~/.curlrc` unless `--disable` is
+#     its *first* option, so `--disable` is passed immediately after `curl`.
 #   * The SHA-256 sidecar is mandatory. A missing or malformed digest is a
 #     hard failure, never a Cargo fallback.
 #   * The downloaded candidate must print exactly `cargo-cleanme X.Y.Z`
@@ -304,13 +305,17 @@ fetch_to() {
 	# `--fail` alone cannot distinguish 404 from 503: both exit 22. Ask curl
 	# for the status and classify here, so a server fault can never be
 	# mistaken for a genuinely absent asset and turned into a Cargo fallback.
-	curl --silent --show-error --location \
+	#
+	# `--disable` must be curl's *first* option: curl reads `~/.curlrc` before
+	# parsing the command line unless `--disable` comes first, so anywhere later
+	# lets a user's curlrc inject proxies, headers, or options into this
+	# security-sensitive download.
+	curl --disable --silent --show-error --location \
 		--proto "$_proto" --proto-redir "$_proto" \
 		--tlsv1.2 \
 		--connect-timeout 15 --max-time 300 \
 		--retry 0 \
 		--user-agent "$USER_AGENT" \
-		--disable \
 		--output "$_out" \
 		--write-out '%{http_code}' \
 		-- "$_url" 2>/dev/null || printf '000'
@@ -405,7 +410,7 @@ shell_profile_target() {
 			esac
 			;;
 		esac
-		printf '%s/.zshrc' "$HOME"
+		printf '%s/.zshrc' "${HOME:-}"
 		return 0
 		;;
 	bash)
@@ -415,16 +420,16 @@ shell_profile_target() {
 		# is what makes the entry actually take effect; elsewhere .bashrc is the
 		# file a terminal shell reads.
 		if [ "$PATH_PROFILE_OS" = "macos" ]; then
-			for _candidate in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+			for _candidate in "${HOME:-}/.bash_profile" "${HOME:-}/.bash_login" "${HOME:-}/.profile"; do
 				if [ -f "$_candidate" ]; then
 					printf '%s' "$_candidate"
 					return 0
 				fi
 			done
-			printf '%s/.bash_profile' "$HOME"
+			printf '%s/.bash_profile' "${HOME:-}"
 			return 0
 		fi
-		printf '%s/.bashrc' "$HOME"
+		printf '%s/.bashrc' "${HOME:-}"
 		return 0
 		;;
 	esac
@@ -769,7 +774,9 @@ profile_persistence_permitted() {
 	[ "$SHOW_PATH_HINT" -eq 1 ] || return 1
 	[ "$INSTALL_DIR_EXPLICIT" -eq 0 ] || return 1
 	[ "$SYSTEM_SCOPE" -eq 0 ] || return 1
-	[ -n "$HOME" ] || return 1
+	# `set -u` is active: an unset HOME must not abort a successful install
+	# after the binary is already placed.
+	[ -n "${HOME:-}" ] || return 1
 	[ "$INSTALL_DIR" = "$CANONICAL_USER_DIR" ] || return 1
 	return 0
 }

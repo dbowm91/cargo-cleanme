@@ -171,6 +171,37 @@ impl Provenance {
         }
     }
 
+    /// Quote a path for a copy/paste manager command when it would otherwise be
+    /// split or expanded by the shell. Paths with no special characters keep
+    /// their exact spelling.
+    fn shell_quoted_path(path: &Path) -> String {
+        let text = path.display().to_string();
+        #[cfg(windows)]
+        {
+            // A Windows file name cannot contain a double quote, so quoting the
+            // whole path is sufficient.
+            if text.chars().any(|c| {
+                c.is_whitespace() || matches!(c, '&' | '|' | '<' | '>' | '^' | '%' | '(' | ')')
+            }) {
+                format!("\"{text}\"")
+            } else {
+                text
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let safe = |c: char| {
+                c.is_ascii_alphanumeric()
+                    || matches!(c, '/' | '.' | '_' | '-' | '+' | ':' | '@' | '%' | ',' | '=')
+            };
+            if !text.is_empty() && text.chars().all(safe) {
+                text
+            } else {
+                format!("'{}'", text.replace('\'', "'\\''"))
+            }
+        }
+    }
+
     /// The exact command the user should run instead, when there is one.
     pub fn remediation(&self) -> Option<String> {
         match self {
@@ -183,7 +214,7 @@ impl Provenance {
                 Some(match install_root {
                     Some(root) => format!(
                         "cargo install {PRODUCT} --locked --force --root {}",
-                        root.display()
+                        Self::shell_quoted_path(root)
                     ),
                     None => format!("cargo install {PRODUCT} --locked --force"),
                 })
@@ -647,7 +678,11 @@ impl CargoRecord {
 fn read_cargo_record(root: &Path, package: &str, binary: &str) -> CargoRecord {
     let path = root.join(".crates.toml");
 
-    let metadata = match std::fs::metadata(&path) {
+    // Inspect the directory entry itself first: `fs::metadata` follows a
+    // symlink, so a dangling link would collapse into `NotFound` and be read
+    // as absence. The entry's presence is positive evidence of a Cargo root
+    // even when its target is missing.
+    let entry = match std::fs::symlink_metadata(&path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return CargoRecord::Absent,
         Err(error) => {
             return CargoRecord::Uninterpretable {
@@ -657,7 +692,27 @@ fn read_cargo_record(root: &Path, package: &str, binary: &str) -> CargoRecord {
                 ),
             };
         }
-        Ok(metadata) => metadata,
+        Ok(meta) => meta,
+    };
+    let metadata = if entry.file_type().is_symlink() {
+        match std::fs::metadata(&path) {
+            Ok(resolved) => resolved,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return CargoRecord::Uninterpretable {
+                    detail: format!("the Cargo record {} is a dangling symlink", path.display()),
+                };
+            }
+            Err(error) => {
+                return CargoRecord::Uninterpretable {
+                    detail: format!(
+                        "the Cargo record {} is a symlink that could not be resolved: {error}",
+                        path.display()
+                    ),
+                };
+            }
+        }
+    } else {
+        entry
     };
 
     // A record that is not a regular file, or that is implausibly large, is
@@ -2081,6 +2136,46 @@ mod tests {
     }
 
     #[test]
+    fn remediation_quotes_a_root_path_containing_whitespace() {
+        let dir = tempfile::tempdir().unwrap();
+        let spaced = dir.path().join("my tools");
+        let provenance = Provenance::CargoManaged {
+            bin_root: spaced.join("bin"),
+            install_root: Some(spaced.clone()),
+            version: "0.1.3".into(),
+        };
+        let command = provenance
+            .remediation()
+            .expect("cargo-managed has a command");
+        let expected_arg = if cfg!(windows) {
+            format!("\"{}\"", spaced.display())
+        } else {
+            format!("'{}'", spaced.display())
+        };
+        assert!(
+            command.ends_with(&format!(" --root {expected_arg}")),
+            "a root with whitespace must be quoted: {command}"
+        );
+        // A path with no special characters keeps its exact spelling.
+        let plain = dir.path().join("plainroot");
+        let plain_provenance = Provenance::CargoManaged {
+            bin_root: plain.join("bin"),
+            install_root: Some(plain.clone()),
+            version: "0.1.3".into(),
+        };
+        assert_eq!(
+            plain_provenance.remediation().as_deref(),
+            Some(
+                format!(
+                    "cargo install {PRODUCT} --locked --force --root {}",
+                    plain.display()
+                )
+                .as_str()
+            )
+        );
+    }
+
+    #[test]
     fn cargo_managed_installation_is_refused_with_the_manager_command() {
         let dir = tempfile::tempdir().unwrap();
         let cargo_home = dir.path().to_path_buf();
@@ -2364,6 +2459,44 @@ mod tests {
             matches!(provenance, Provenance::UnprovableOwnership { .. }),
             "expected UnprovableOwnership, got {provenance:?}"
         );
+    }
+
+    #[test]
+    fn an_ancestor_cargo_root_with_a_dangling_record_symlink_is_unprovable() {
+        // A dangling `.crates.toml` symlink is positive evidence of a Cargo
+        // root even though its target is missing. Reading it as absence let the
+        // ancestor walk fall through to hashing and replace a binary Cargo
+        // still records.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let dir = tempfile::tempdir().unwrap();
+            let live = broken_cargo_root(dir.path(), None);
+            symlink(
+                dir.path().join("missing-record.toml"),
+                dir.path().join(".crates.toml"),
+            )
+            .unwrap();
+            let provenance = classify_provenance_in(&live, None);
+            assert_not_self_managed(&provenance, "a dangling .crates.toml symlink");
+            match provenance {
+                Provenance::UnprovableOwnership { detail } => {
+                    assert!(detail.contains("dangling symlink"), "{detail}");
+                }
+                other => panic!("expected UnprovableOwnership, got {other:?}"),
+            }
+
+            // Control: a symlink to a real record is still read as the record.
+            let target = dir.path().join("real-record.toml");
+            std::fs::write(&target, real_crates_toml(PRODUCT, "0.1.3", &[PRODUCT])).unwrap();
+            std::fs::remove_file(dir.path().join(".crates.toml")).unwrap();
+            symlink(&target, dir.path().join(".crates.toml")).unwrap();
+            let provenance = classify_provenance_in(&live, None);
+            assert!(
+                matches!(&provenance, Provenance::CargoManaged { version, .. } if version == "0.1.3"),
+                "a symlink to a real record must still record ownership: {provenance:?}"
+            );
+        }
     }
 
     #[test]

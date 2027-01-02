@@ -965,6 +965,29 @@ const NESTED_WORKSPACE_HINT: &str = "a nested crate that believes it is in a wor
      empty `[workspace]` table or a parent `workspace.exclude` entry; otherwise clean a healthy \
      workspace explicitly, e.g. `cargo cleanme ROOT`";
 
+/// Escape and bound one human listing field: escape first so no raw control
+/// or format character reaches the surface, then truncate on source-character
+/// boundaries so an escape token is never split.
+fn bounded_escaped_field(text: &str, max_chars: usize) -> String {
+    let escaped = crate::report::escape_path_text(text);
+    if escaped.chars().count() <= max_chars {
+        return escaped.into_owned();
+    }
+    let mut out = String::new();
+    let mut used = 0usize;
+    for c in text.chars() {
+        let source = c.to_string();
+        let piece = crate::report::escape_path_text(&source);
+        let width = piece.chars().count();
+        if used + width > max_chars {
+            break;
+        }
+        out.push_str(&piece);
+        used += width;
+    }
+    out
+}
+
 /// Bounded human listing of retained ownership participants, shared by the
 /// blocked path (under the block message) and the unblocked path (under a
 /// "reported, not blocking" header). Same bound, same overflow line, same
@@ -976,21 +999,9 @@ fn append_unresolved_listing(out: &mut String, unresolved: &[UnresolvedOwnership
     let mut listed = 0usize;
     let mut workspace_hint = false;
     for participant in unresolved.iter().take(MAX_LISTED) {
-        let manifest = participant
-            .manifest
-            .display()
-            .to_string()
-            .chars()
-            .filter(|ch| !ch.is_control())
-            .take(MAX_FIELD_CHARS)
-            .collect::<String>();
-        let reason = participant
-            .reason
-            .replace('\n', " ")
-            .chars()
-            .filter(|ch| !ch.is_control())
-            .take(MAX_FIELD_CHARS)
-            .collect::<String>();
+        let manifest =
+            bounded_escaped_field(&participant.manifest.display().to_string(), MAX_FIELD_CHARS);
+        let reason = bounded_escaped_field(&participant.reason.replace('\n', " "), MAX_FIELD_CHARS);
         out.push_str(&format!(
             "  unresolved [{}] {}: {}\n",
             participant.stage, manifest, reason
@@ -1041,7 +1052,8 @@ impl CleanReport {
             // A mid-run block (rediscovery, per-spawn premise recheck) can
             // fire after earlier units already ran: completed rows stay
             // visible so the human surface matches the JSON `units` list.
-            out.push_str(&format!("{}\n", block.message));
+            let message = block.message.replace('\n', " ");
+            out.push_str(&format!("{}\n", crate::report::escape_path_text(&message)));
             // A blocked scope with retained ownership participants names them
             // here (bounded, human surface only): the block message alone
             // carries a count, which never told the operator which manifest
@@ -1139,10 +1151,11 @@ impl CleanReport {
                 result.reason_code,
                 CleanupReasonCode::SkippedRootBlocked | CleanupReasonCode::SkippedOutputClaim
             ) {
+                let detail = result.detail.replace('\n', " ");
                 out.push_str(&format!(
                     "skipped  {}  {}\n",
                     options.path(&result.display_path),
-                    result.detail
+                    crate::report::escape_path_text(&detail)
                 ));
             }
         }
@@ -3461,27 +3474,16 @@ pub fn blocked_listing_detail(
     block: &ScopeBlock,
     unresolved: &[UnresolvedOwnershipParticipant],
 ) -> String {
-    let mut detail = block.message.clone();
+    let mut detail =
+        crate::report::escape_path_text(&block.message.replace('\n', " ")).into_owned();
     const MAX_LISTED: usize = 5;
     const MAX_FIELD_CHARS: usize = 200;
     let mut listed = 0usize;
     let mut workspace_hint = false;
     for participant in unresolved.iter().take(MAX_LISTED) {
-        let manifest = participant
-            .manifest
-            .display()
-            .to_string()
-            .chars()
-            .filter(|ch| !ch.is_control())
-            .take(MAX_FIELD_CHARS)
-            .collect::<String>();
-        let reason = participant
-            .reason
-            .replace('\n', " ")
-            .chars()
-            .filter(|ch| !ch.is_control())
-            .take(MAX_FIELD_CHARS)
-            .collect::<String>();
+        let manifest =
+            bounded_escaped_field(&participant.manifest.display().to_string(), MAX_FIELD_CHARS);
+        let reason = bounded_escaped_field(&participant.reason.replace('\n', " "), MAX_FIELD_CHARS);
         detail.push_str(&format!(
             "\n  unresolved [{}] {}: {}",
             participant.stage, manifest, reason
@@ -5966,6 +5968,85 @@ mod tests {
             !empty.contains("unresolved ["),
             "no participants means no rows: {empty}"
         );
+    }
+
+    #[test]
+    fn unresolved_listing_escapes_control_and_format_characters() {
+        let unresolved = vec![UnresolvedOwnershipParticipant {
+            manifest: PathBuf::from("/work/a/\u{202e}esc\u{1b}[31m/Cargo.toml"),
+            stage: "locate",
+            reason: "failed \u{202e}bad\u{1b}[0m".into(),
+            capability: UnknownCapability::Unproven,
+            located_manifest: None,
+        }];
+        let mut unblocked = String::new();
+        append_unresolved_listing(&mut unblocked, &unresolved);
+        let block = ScopeBlock::new(
+            ScopeBlockReason::OwnershipUnproven,
+            "blocked \u{202e}for\u{1b}[31m reason".into(),
+        );
+        let blocked = blocked_listing_detail(&block, &unresolved);
+        for (surface, text) in [("unblocked", unblocked), ("blocked", blocked)] {
+            assert!(
+                text.contains("\\u{202e}"),
+                "{surface}: bidi control escaped: {text:?}"
+            );
+            assert!(text.contains("\\u{1b}"), "{surface}: ESC escaped: {text:?}");
+            assert!(
+                !text.contains('\u{202e}'),
+                "{surface}: raw bidi leaked: {text:?}"
+            );
+            assert!(
+                !text.contains('\u{1b}'),
+                "{surface}: raw ESC leaked: {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn unresolved_listing_truncation_never_splits_an_escape_token() {
+        // /work/ (6) + 190 'a' = 196 chars, then ESC needs six escaped chars:
+        // the 200-char bound must drop the whole token, never a prefix of it.
+        let manifest = format!("/work/{}\u{1b}/Cargo.toml", "a".repeat(190));
+        let unresolved = vec![UnresolvedOwnershipParticipant {
+            manifest: PathBuf::from(&manifest),
+            stage: "locate",
+            reason: "x".into(),
+            capability: UnknownCapability::Unproven,
+            located_manifest: None,
+        }];
+        let mut listing = String::new();
+        append_unresolved_listing(&mut listing, &unresolved);
+        assert!(
+            listing.contains(&"a".repeat(190)),
+            "the bounded prefix must survive: {listing:?}"
+        );
+        assert!(
+            !listing.contains("\\u{"),
+            "a split escape token leaked: {listing:?}"
+        );
+
+        let long = format!("/work/{}", "b".repeat(300));
+        let unresolved = vec![UnresolvedOwnershipParticipant {
+            manifest: PathBuf::from(&long),
+            stage: "locate",
+            reason: "x".into(),
+            capability: UnknownCapability::Unproven,
+            located_manifest: None,
+        }];
+        let mut listing = String::new();
+        append_unresolved_listing(&mut listing, &unresolved);
+        assert!(
+            !listing.contains(&long),
+            "an unbounded field must be truncated: {listing:?}"
+        );
+        let row = listing.lines().next().expect("one row");
+        let field = row
+            .split(": ")
+            .next()
+            .and_then(|head| head.split_whitespace().last())
+            .expect("the manifest field");
+        assert_eq!(field.chars().count(), 200, "the 200-char bound holds");
     }
 
     #[test]
@@ -15527,5 +15608,39 @@ mod tests {
         assert!(text.contains("\\u{202e}"), "bidi control escaped: {text:?}");
         assert!(!text.contains('\u{1b}'), "raw control leaked: {text:?}");
         assert!(!text.contains('\u{202e}'), "raw bidi leaked: {text:?}");
+    }
+
+    /// The blocked surface and the quiet skipped rows escape dynamic text too.
+    #[test]
+    fn cleanup_block_message_and_quiet_skip_detail_are_escaped() {
+        let mut report = empty_report_over("/work");
+        report.scope_blocked = Some(ScopeBlock::new(
+            ScopeBlockReason::OwnershipUnproven,
+            "blocked by \u{1b}[31m\u{202e}path".into(),
+        ));
+        for options in [
+            crate::report::HumanOptions::quiet(Vec::new()),
+            crate::report::HumanOptions::verbose(),
+        ] {
+            let text = report.render(&options);
+            assert!(text.contains("\\u{1b}"), "ESC escaped: {text:?}");
+            assert!(text.contains("\\u{202e}"), "bidi escaped: {text:?}");
+            assert!(!text.contains('\u{1b}'), "raw ESC leaked: {text:?}");
+            assert!(!text.contains('\u{202e}'), "raw bidi leaked: {text:?}");
+        }
+
+        let mut quiet_report = empty_report_over("/work");
+        let mut row = unit_row("/work/alpha/target", CleanOutcome::Skipped, 100);
+        row.reason_code = CleanupReasonCode::SkippedOutputClaim;
+        row.detail = "claim \u{1b}[32m\u{202e}overlap".into();
+        quiet_report.results.push(row);
+        let text = quiet_report.render(&crate::report::HumanOptions::quiet(Vec::new()));
+        assert!(text.contains("\\u{1b}"), "quiet ESC escaped: {text:?}");
+        assert!(text.contains("\\u{202e}"), "quiet bidi escaped: {text:?}");
+        assert!(!text.contains('\u{1b}'), "quiet raw ESC leaked: {text:?}");
+        assert!(
+            !text.contains('\u{202e}'),
+            "quiet raw bidi leaked: {text:?}"
+        );
     }
 }

@@ -469,7 +469,8 @@ pub fn recheck_admission_premise(
     }
     for path in admitted {
         match fs::symlink_metadata(path) {
-            Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {}
+            Ok(meta)
+                if meta.is_dir() && !meta.file_type().is_symlink() && !path_is_symlink(path) => {}
             Ok(_) => {
                 return Some((
                     path.clone(),
@@ -1184,6 +1185,25 @@ mod tests {
         fs::remove_dir(&admitted).unwrap();
         let (path, _) = check(&admitted, &absent).expect("must flag");
         assert_eq!(path, admitted);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn admission_premise_recheck_rejects_a_symlink_with_a_trailing_separator() {
+        use std::os::unix::fs::symlink;
+        let d = tempfile::tempdir().unwrap();
+        let target = d.path().join("target");
+        fs::create_dir(&target).unwrap();
+        let link = d.path().join("link");
+        symlink(&target, &link).unwrap();
+        let plain = recheck_admission_premise(std::slice::from_ref(&link), &[]);
+        assert!(plain.is_some(), "a plain symlink is flagged");
+        let slashed = PathBuf::from(format!("{}/", link.display()));
+        let violation = recheck_admission_premise(std::slice::from_ref(&slashed), &[])
+            .expect("a trailing-separator symlink is not a real admitted directory");
+        assert_eq!(violation.0, slashed);
+        // Control: a real directory is still an admitted directory.
+        assert!(recheck_admission_premise(std::slice::from_ref(&target), &[]).is_none());
     }
 
     /// The gate partitions the learned roots by their **own** coverage

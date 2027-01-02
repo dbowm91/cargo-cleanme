@@ -10,10 +10,10 @@ repository-root `config.toml` (48 lines), and `src/editor.rs` (456 lines:
 
 **Owns** — the four config structs, their `serde` attributes and defaults
 (`src/config.rs:13-69`); reading, validating and normalizing a config file
-(`load`, `src/config.rs:101-191`); first-use creation from an embedded template
-(`create_initial`, `src/config.rs:378-482`); which config file an invocation
+(`load`, `src/config.rs:121-214`); first-use creation from an embedded template
+(`create_initial`, `src/config.rs:436-542`); which config file an invocation
 means (`ConfigPathResolver`, `src/config.rs:70-89`); the `config show`
-projection (`show`, `src/config.rs:483-485`); editor resolution
+projection (`show`, `src/config.rs:543-545`); editor resolution
 (`editor::resolve_editor`, `src/editor.rs:7-37`).
 
 **Does not own** — any policy *decision* (`config.rs` validates shape and range;
@@ -21,7 +21,7 @@ scope and recency belong to `policy::resolve`, `src/policy.rs:20-59`, and the
 CLI-over-config merge of the *cleanup policy* to `src/main.rs:354-369`; see
 [Policy & scope](04-policy-and-scope.md)); any authorization decision
 (`cleanup.allowed_output_roots` is carried and absoluteness-checked here,
-interpreted by `cleanup::is_authorized`, `src/cleanup.rs:1443-1451`; see
+interpreted by `cleanup::is_authorized`, `src/cleanup.rs:1456-1464`; see
 [Cleanup](09-cleanup.md)); process launching (`editor.rs` resolves,
 `src/main.rs:274-284` spawns); persisted discovery state, a separate file with its
 own atomic publish (see [Discovery state](06-discovery-state.md)).
@@ -30,7 +30,7 @@ own atomic publish (see [Discovery state](06-discovery-state.md)).
 `config.toml`, enforced from both sides: `src/config.rs:12` embeds the repository
 file verbatim at compile time (`include_str!("../config.toml")`), and the only
 runtime consumer of those checked-in bytes is `create_initial`
-(`src/config.rs:417`, and again in the `create_new` fallback at `:435-439`).
+(`src/config.rs:475`, and again in the `create_new` fallback at `:493-497`).
 `config.toml:5-7` states it directly — runtime configuration "is resolved from
 the platform application config directory (or `--config PATH`); this repository
 file is a distribution template and is never loaded implicitly from the current
@@ -47,24 +47,24 @@ setting.
 
 | Section | Field | Type | Default | Meaning |
 |---|---|---|---|---|
-| `[scan]` | `recency_seconds` | `u64` | `300` (`src/config.rs:64-66`, `:44`) | Inactivity window: a candidate must be untouched at least this long. `0` is rejected; values above `u64::MAX / 1_000_000_000` are rejected (`:110-117`). |
-| `[scan]` | `root` | `Option<PathBuf>` | `None` (`:45`, `:57`) | Exclusive scan scope. Must be absolute (`:123-125`). Consulted only outside a Full scope — see below. A CLI root takes precedence (`src/policy.rs:31`). |
+| `[scan]` | `recency_seconds` | `u64` | `300` (`src/config.rs:64-66`, `:44`) | Inactivity window: a candidate must be untouched at least this long. `0` is rejected; values above `u64::MAX / 1_000_000_000` are rejected (`:133-140`). |
+| `[scan]` | `root` | `Option<PathBuf>` | `None` (`:45`, `:57`) | Exclusive scan scope. Must be absolute (`:146-148`). Consulted only outside a Full scope — see below. A CLI root takes precedence (`src/policy.rs:31`). |
 | `[scan]` | `ignore` | `Vec<String>` | `[]` (`:47`, `:58`) | Absolute glob patterns pruned from global and Routine discovery. Compiled with `globset` (`:95-98`) and matched against the lossy string form of the walked path, which starts from a canonicalized root (`src/discovery.rs:37-42`, `src/discovery.rs:515-516`). |
-| `[scan]` | `unignore` | `Vec<PathBuf>` | `[]` (`:49`, `:59`) | Exact absolute directories re-included beneath ignored trees. Not globs — a component-wise prefix test (`p.starts_with(u)`) resolved by `Filters::disposition` (`src/discovery.rs:57-75`). Must be absolute (`config.rs:133-135`). |
+| `[scan]` | `unignore` | `Vec<PathBuf>` | `[]` (`:49`, `:59`) | Exact absolute directories re-included beneath ignored trees. Not globs — a component-wise prefix test (`p.starts_with(u)`) resolved by `Filters::disposition` (`src/discovery.rs:57-75`). Must be absolute (`config.rs:156-158`). |
 | `[scan]` | `learned_root_retention_days` | `u32` | `30` (`src/config.rs:67-69`, `:51`) | How long a learned developer root survives after the last project observation. `0` disables expiration (`config.toml:14-15`). Accepted range `0..=3650`, enforced in `load` (`:118-122`). |
-| `[cleanup]` | `allowed_output_roots` | `Vec<PathBuf>` | `[]` (`:24-25`) | Authorization for already-private output outside the `clean ROOT` sandbox. Must be absolute (`:136-138`). See below. |
+| `[cleanup]` | `allowed_output_roots` | `Vec<PathBuf>` | `[]` (`:24-25`) | Authorization for already-private output outside the `clean ROOT` sandbox. Must be absolute (`:159-161`). See below. |
 | `[cleanup.policy]` | `min_reclaimable_bytes` | `u64` | `0` (`:32-33`) | Minimum reclaimable size for a group. `--min-reclaimable-bytes` replaces it when supplied (`src/main.rs:352-357`). |
-| `[cleanup.policy]` | `min_inactive_seconds` | `Option<u64>` | `None` (`:34`) | Optional *extra* quiet age on top of the safety recency guard. `--older-than` wins (`src/main.rs:358`). Values above `u64::MAX / 1_000_000_000` are rejected (`config.rs:139-145`). |
-| `[cleanup.policy]` | `include` | `Vec<String>` | `[]` (`:35-36`) | Globs a cleanup unit's **workspace root** must match to be selected at all (`src/cleanup.rs:2657-2667`). |
-| `[cleanup.policy]` | `exclude` | `Vec<String>` | `[]` (`:37-38`) | Globs that prune a cleanup unit's workspace root (`src/cleanup.rs:2668-2678`). |
+| `[cleanup.policy]` | `min_inactive_seconds` | `Option<u64>` | `None` (`:34`) | Optional *extra* quiet age on top of the safety recency guard. `--older-than` wins (`src/main.rs:358`). Values above `u64::MAX / 1_000_000_000` are rejected (`config.rs:162-168`). |
+| `[cleanup.policy]` | `include` | `Vec<String>` | `[]` (`:35-36`) | Globs a cleanup unit's **workspace root** must match to be selected at all (`src/cleanup.rs:2670-2680`). |
+| `[cleanup.policy]` | `exclude` | `Vec<String>` | `[]` (`:37-38`) | Globs that prune a cleanup unit's workspace root (`src/cleanup.rs:2681-2691`). |
 
 **`include`/`exclude` select on the *workspace root*, not the output root.** Both
 globsets are matched against `unit.root` — the workspace root of the cleanup
-unit — at `src/cleanup.rs:2657-2678`, and the skip reasons say so
+unit — at `src/cleanup.rs:2670-2691`, and the skip reasons say so
 ("cleanup policy: workspace root is not included"). The physical output root is
 not what these two lists select on, and the `globset` is compiled per run from
-the merged list (`src/cleanup.rs:2388-2389`, `compile_policy_globs`,
-`src/cleanup.rs:3697-3707`).
+the merged list (`src/cleanup.rs:2401-2402`, `compile_policy_globs`,
+`src/cleanup.rs:3699-3709`).
 
 ### `scan.root` — an exclusive override, and Full outranks it
 
@@ -97,7 +97,7 @@ values. `ScanConfig` deliberately does **not** derive it: the hand-written
 `impl Default` at `src/config.rs:53-63` restores `recency_seconds = 300` and
 `learned_root_retention_days = 30`, which is what makes an absent `[scan]` table
 safe — otherwise a `[cleanup]`-only config would silently get
-`recency_seconds = 0`, which `load` then rejects at `:110-114`.
+`recency_seconds = 0`, which `load` then rejects at `:133-137`.
 
 `ScanConfig` is also the only struct with field-level serde defaults, because
 serde's `Default` is not consulted for a *present* table with a missing key:
@@ -109,22 +109,22 @@ relying on serde treating `Option<T>` as optional-on-missing.
 The *parse* of "a present `[cleanup.policy]` table with no
 `min_inactive_seconds`" **is** covered: the checked-in template is exactly that
 shape (`config.toml:43-48`, with the key commented out at `:49`), and
-`checked_in_template_parses_and_matches_defaults` (`:1058-1075`) parses it. What
+`checked_in_template_parses_and_matches_defaults` (`:1118-1135`) parses it. What
 no test covers is the *value*: no case asserts `min_inactive_seconds == None`
 for a config that does carry a `[cleanup.policy]` table. The nearest one that
-asserts it, `legacy_cleanup_config_loads_with_neutral_policy` (`:1086-1092`),
+asserts it, `legacy_cleanup_config_loads_with_neutral_policy` (`:1146-1152`),
 omits the whole table. Treat that value assertion as untested.
 
 ### `CONFIG_TEMPLATE`
 
 `pub const CONFIG_TEMPLATE: &str` (`src/config.rs:12`) is a `&'static str`
 compiled into the binary and written byte-for-byte on first use
-(`f.write_all(CONFIG_TEMPLATE.as_bytes())`, `:420-421`, and again in the `create_new`
-fallback at `:438`). Three tests hold it honest:
-`bootstrap_bytes_equal_checked_in_template` (`:1116-1125`) compares it against the
-file actually written, `config_template_matches_repository_file` (`:1077-1084`)
+(`f.write_all(CONFIG_TEMPLATE.as_bytes())`, `:478-479`, and again in the `create_new`
+fallback at `:496`). Three tests hold it honest:
+`bootstrap_bytes_equal_checked_in_template` (`:1176-1185`) compares it against the
+file actually written, `config_template_matches_repository_file` (`:1137-1144`)
 against the checked-in `config.toml`, and
-`checked_in_template_parses_and_matches_defaults` (`:1058-1075`) parses it and
+`checked_in_template_parses_and_matches_defaults` (`:1118-1135`) parses it and
 compares every field against `Config::default()`. The template writes
 `recency_seconds` (`config.toml:13`) and `learned_root_retention_days` (`:51`)
 explicitly and leaves `scan.root` (`:19`) and
@@ -137,13 +137,13 @@ values are exactly the defaults.
 field is *currently inert*. It authorizes a **location** for deletion of output
 already private but outside the `clean ROOT` sandbox; entries must be absolute
 directory roots, not globs, and symlink roots are invalid
-(`src/cleanup.rs:1040-1071`). An allowed root authorizes a private path that
+(`src/cleanup.rs:1040-1076`). An allowed root authorizes a private path that
 sits outside the cleanup root. It does not admit `Uncertain`, and it is not
 what makes an idle shared or external artifact directory cleanable: authorization "never
 manufactures ownership proof and cannot promote ExternalUnproven to private"
 (`config.toml:33-36`; ADR 001, C002), restated as a hard contract at
-`src/cleanup.rs:1000-1005`. An empty list "preserves M004-style containment"
-(`config.toml:36`, `src/cleanup.rs:1003`) and is the shipped default. The
+`src/cleanup.rs:1011-1016`. An empty list "preserves M004-style containment"
+(`config.toml:36`, `src/cleanup.rs:1014`) and is the shipped default. The
 subtlety: the field "is currently operationally redundant because PrivateBounded
 output is normally workspace-contained, but is preserved for schema
 compatibility" (`config.toml:37-38`) — a retained extension point, not dead
@@ -154,7 +154,7 @@ is [overview invariant 2](overview.md#8-cross-cutting-invariants).
 
 Every pattern in `include`, `exclude` and `scan.ignore` is compiled with
 `globset::Glob::new` (`src/config.rs:95`; recompiled per use at
-`src/discovery.rs:22`, `src/cleanup.rs:2276`), always with default `globset`
+`src/discovery.rs:22`, `src/cleanup.rs:2289`), always with default `globset`
 construction: no `literal_separator`, no `backslash_escape` override,
 case-sensitive. So `*` crosses path separators, `/` is not special on Windows,
 and matching is `globset`'s own: both sides are `/`-spelled, because
@@ -162,15 +162,20 @@ and matching is `globset`'s own: both sides are `/`-spelled, because
 defaults to `!is_separator('\\')` — with it off, a `\` in a pattern is compiled
 to a `/` too. `scan.unignore` is not a glob and is never compiled as one.
 
-Because matching is against canonicalized paths, `load` rewrites each pattern's
-glob-free prefix through `canonical_pattern_prefix` (`src/config.rs:282-326`,
-applied at `:160-178`). The rewrite is conservative: it stops at the first
-`* ? [ {` (`:283`) and leaves the pattern alone if the prefix ends in a
-**dangling escape** (`dangling_trailing_escape`, `:263-265`, refused at
-`:287-289` — splitting there would land inside an escape sequence), if the
-prefix is relative (`:289-292`), or if `fs::canonicalize` fails (a non-existent
+Because matching is against canonicalized paths, `load` rewrites each pattern
+through `canonical_pattern_prefix` (`src/config.rs:329-378`, applied at
+`:183-201`). A `PatternKind::Literal` value (`scan.unignore`) is first tried as
+a whole path by `canonical_literal_path` (`:311-327`), so a directory name that
+contains a glob metacharacter is still canonicalized in full and its trailing
+separators are preserved (`:322-326`); if the whole path does not resolve, the
+function returns `None` and the prefix cut below applies unchanged. For every
+other pattern the rewrite is conservative: it stops at the first `* ? [ {`
+(`:335`) and leaves the pattern alone if the prefix ends in a
+**dangling escape** (`dangling_trailing_escape`, `:286-288`, refused at
+`:339-341` — splitting there would land inside an escape sequence), if the
+prefix is relative (`:341-344`), or if `fs::canonicalize` fails (a non-existent
 path still means what it says — it matches nothing); trailing separators are
-structural and preserved around the canonicalized name (`:289`, `:298`). Without
+structural and preserved around the canonicalized name (`:341`, `:350`). Without
 it, a pattern spelled the way the user's own shell shows it (`/tmp/...` where
 `/tmp` is a symlink) would silently exclude nothing.
 
@@ -186,12 +191,12 @@ Windows-only refusals removed, and each was found by running the lane rather tha
 by reading the code.
 
 **The canonical spelling is escaped, because it is a path and not a pattern.**
-`escape_glob_literal` (`src/config.rs:238-257`) bracket-escapes `* ? [ ]`. A
+`escape_glob_literal` (`src/config.rs:261-280`) bracket-escapes `* ? [ ]`. A
 directory named `real[abc]`, reached through a symlink, used to splice in as a
 character class: the rule stopped excluding the tree the user named and started
 excluding two they never wrote down.
 
-The spelling is also `glob_spelling` (`src/config.rs:208-211`) — `/`-normalized
+The spelling is also `glob_spelling` (`src/config.rs:231-234`) — `/`-normalized
 — before it is escaped, and the order is load-bearing in both directions. A `\` in
 the canonical name is what made the whole rewrite a no-op on Windows: every
 canonical path there contains one, and `escape_glob_literal` used to reject it,
@@ -201,11 +206,11 @@ first would double the separator into a path component that does not exist.
 `cfg!`, so the Windows answer is asserted on a Unix lane (C024).
 
 **A Win32 verbatim prefix is stripped before that (`dereference`,
-`src/config.rs:226-234`), and the hosted Windows lane is why it is there.**
+`src/config.rs:249-257`), and the hosted Windows lane is why it is there.**
 `fs::canonicalize` answers `\\?\C:\…` whenever the path it was given was already
 verbatim, and can answer it for paths that were not. The prefix is an API
 artefact rather than part of the path, and it is actively harmful in a pattern
-twice over: the `?` is a glob metacharacter, so the split at `:280` would land
+twice over: the `?` is a glob metacharacter, so the split at `:303` would land
 *inside* the prefix and the rewrite would decline the whole pattern, and a
 prefix that did survive would demand a candidate spelling no walk produces. It
 is a property of the platform's spelling of a path, not of the user's pattern,
@@ -220,11 +225,23 @@ at. `\` is no longer in that set: after normalization it is a character of a
 escape character. That arm is unreachable on Windows because no file name there
 may contain a backslash, and it is tested individually on Unix
 (`a_backslash_in_a_canonical_directory_name_is_spliced_as_a_escape`).
-`PatternKind` (`src/config.rs:193-203`) keeps `scan.unignore` out of this: it is a
+`PatternKind` (`src/config.rs:216-226`) keeps `scan.unignore` out of this: it is a
 literal path by design, so escaping it would corrupt the path it names — and its
 separators are the filesystem's own, not `/`.
 
-**The rewritten patterns are re-validated** (`src/config.rs:179-189`). The
+**A literal path is canonicalized as a whole, not cut at its first metacharacter.**
+`canonical_literal_path` (`src/config.rs:311-327`) runs before the prefix cut
+for `PatternKind::Literal` (`:330-334`). A real component such as `proj[1]` is
+part of the name rather than the start of a character class; the old prefix cut
+at `[` canonicalized only `…/proj`, failed to resolve it, and left the raw
+spelling — which never matches a canonical walked path. The whole-path attempt
+preserves trailing separators (`:322-326`) and returns `None` for a relative or
+unresolved path so the prefix logic keeps its existing answer. Test:
+`a_literal_unignore_with_brackets_is_canonicalized_as_a_whole_path` (`:1465`,
+Unix-only), which builds `real/proj[1]` behind a symlink and asserts `load`
+writes the canonical path.
+
+**The rewritten patterns are re-validated** (`src/config.rs:202-212`). The
 rewrite manufactures text that appears nowhere in the file, so validating on the
 way in does not certify what is compiled on the way out. No authorization depends
 on this list — `ignore`/`include`/`exclude` filter discovery and policy, never
@@ -237,16 +254,28 @@ ownership. Tests: `a_canonical_spelling_cannot_inject_glob_characters` (Unix),
 
 ### `load` — read, parse, validate, normalize
 
-`load(path) -> Result<Config, AppError>` (`src/config.rs:101-191`): read to string
+`load(path) -> Result<Config, AppError>` (`src/config.rs:121-214`): read to string
 and `toml::from_str` when `path.exists()`, mapping failures to
-`AppError::Config("cannot read …")` / `("cannot parse …")` (`:102-106`); **return
-`Config::default()` when the file is absent** (`:107-109`); then check, in order
-(`:110-145`), that `recency_seconds` is non-zero and not absurdly large,
+`AppError::Config("cannot read …")` / `("cannot parse …")` (`:125-129`); **return
+`Config::default()` when the file is absent** (`:130-132`); then check, in order
+(`:133-168`), that `recency_seconds` is non-zero and not absurdly large,
 `learned_root_retention_days <= 3650`, `scan.root` absolute, every
 `scan.ignore` / `scan.unignore` / `cleanup.allowed_output_roots` entry absolute,
 and `min_inactive_seconds` not absurdly large; then compile every pattern the
-scanner and cleaner will compile (`:137-151`); then canonicalize pattern
-prefixes (`:160-188`); then re-validate the rewritten patterns (`:190-203`).
+scanner and cleaner will compile (`:160-174`); then canonicalize pattern
+prefixes (`:183-211`); then re-validate the rewritten patterns (`:213-226`).
+
+A **dangling symlink is an error, not absence.** `load` checks
+`is_dangling_symlink` (`src/config.rs:107-112`) before `path.exists()`, because
+`exists()` follows symlinks and reports a broken link as absent, and returns
+`dangling_symlink_error`'s `AppError::Config("config file <path> is a dangling
+symlink; fix or remove it")` (`:114-119`, checked at `:122-124`).
+`load_or_create` (`:381-383`) and `ensure_exists` (`:401-403`) apply the same
+check, and `create_initial`'s error path refuses any destination entry
+`fs::symlink_metadata` can see (`:524-533`), so a dangling link is not replaced.
+A symlink to an existing regular file still loads normally. Regression test:
+`a_dangling_config_symlink_is_reported_instead_of_treated_as_absent` (`:1499`,
+Unix-only).
 
 The absence rule and the range checks together are why deletion is dangerous: an
 absent file yields `recency_seconds = 300`, which validates clean. **Absence is
@@ -258,7 +287,7 @@ configuration error: …` with exit code 2 in the human format
 in `--format log` the same failure is the bounded
 `op=config status=error reason=config` line
 (`src/main.rs:29-32`, `src/output.rs:539-544`) and still exits 2. The rationale
-for compiling globs here, at `:135-136`, is the
+for compiling globs here, at `:158-159`, is the
 design rule: "`config edit` fails exactly as loudly as the next scan/clean would."
 
 **Unknown keys are rejected, not ignored.** All four structs carry
@@ -268,34 +297,37 @@ migration shim.
 
 ### `load_or_create` and `ensure_exists`
 
-`load_or_create` (`src/config.rs:328-342`) calls `create_initial` only when the
-file is missing, then `load`s it. It never overwrites: a malformed file stays
-malformed and stays on disk (`:326` — creation is attempted only when the
+`load_or_create` (`src/config.rs:380-397`) calls `create_initial` only when the
+file is missing, then `load`s it. It never overwrites (and rejects a dangling
+symlink before the absence check, `:381-383`): a malformed file stays
+malformed and stays on disk (`:378` — creation is attempted only when the
 file is absent; `malformed_config_is_not_replaced_automatically`,
-`:1127-1137`). Used by `scan` (`src/main.rs:1541-1544`), `clean` (`src/main.rs:330-338`)
+`:1187-1197`). Used by `scan` (`src/main.rs:1541-1544`), `clean` (`src/main.rs:330-338`)
 and `config show` (`src/main.rs:253-256`).
 
-`ensure_exists` (`:345-350`), documented at `:350` as "Ensure a config editor
-target exists without requiring its current contents to parse," creates the
-template when missing and returns without reading or validating. That is what
+`ensure_exists` (`:400-407`), documented at `:399` as "Ensure a config editor
+target exists without requiring its current contents to parse," rejects a
+dangling symlink (`:401-403`), creates the template when missing, and returns
+without reading or validating. That is what
 makes `config edit` repairable: a user with a broken config can still open it,
 where `load_or_create` would refuse to show them the file they need to fix.
 
 ### `create_initial` — atomic, verbatim, never overwriting
 
-`src/config.rs:378-482`: `create_dir_all` the parent (`:379-383`, re-checked at
-`:389-394`); write to `<file_name>.tmp.<pid>.<nonce>.<attempt>` in the **same
-directory** (`:399-405`, so publication stays on one volume) opened
-`create_new(true)` (`:406-409`); `write_all` the template verbatim and `sync_all`
-it (`:420-423`); publish with `fs::hard_link(&temp, path)` (`:427`) then
-`remove_file(&temp)` (`:453-455`, with a best-effort `output::stderr_line`
-warning at `:454`, formatted and escaped by `staging_cleanup_warning`
-(`:370-376`), if the staging file cannot be removed). Linking is atomic
+`src/config.rs:436-542`: `create_dir_all` the parent (`:437-441`, re-checked at
+`:447-452`); write to `<file_name>.tmp.<pid>.<nonce>.<attempt>` in the **same
+directory** (`:457-463`, so publication stays on one volume) opened
+`create_new(true)` (`:464-467`); `write_all` the template verbatim and `sync_all`
+it (`:478-481`); publish with `fs::hard_link(&temp, path)` (`:485`) then
+`remove_file(&temp)` (`:511-513`, with a best-effort `output::stderr_line`
+warning at `:512`, formatted and escaped by `staging_cleanup_warning`
+(`:428-434`), if the staging file cannot be removed). Linking is atomic
 and **cannot overwrite**. A regular file already at the destination means a
-racer published first, which is success (`:463-464`). After 100 attempts:
-`AppError::Config("could not create a temporary config beside …")` (`:478-481`);
-and if the destination exists and is not a regular file the error path refuses
-to replace it (`:468-473`).
+racer published first, which is success (`:521-522`). After 100 attempts:
+`AppError::Config("could not create a temporary config beside …")` (`:538-541`);
+and if the destination exists and is not a regular file — including a dangling
+symlink, which only `fs::symlink_metadata` can see — the error path refuses to
+replace it (`:524-533`).
 
 So writes are atomic at publication, the template is byte-for-byte verbatim, and
 an existing config is never replaced.
@@ -304,11 +336,11 @@ an existing config is never replaced.
 once, or "lost the race" becomes a routine event dressed as an error.** The pid
 separates *processes*, so threads inside one process were the only remaining
 collision — and they collided on every concurrent first use, because they all
-began at the same `attempt`. A process-wide `STAGING_NONCE` (`:363`) removes the
+began at the same `attempt`. A process-wide `STAGING_NONCE` (`:421`) removes the
 collision rather than teaching the code to recognise a lost one. The `attempt`
 suffix stays for the case the nonce cannot cover: a stale `.tmp.` file left by a
 crashed process whose pid the OS later reuses, where `AlreadyExists` is the
-authoritative answer (`:412-416`).
+authoritative answer (`:470-474`).
 
 **Where the filesystem is the discriminator and where it is not.** Both race
 steps once reported "somebody else got there" only as `AlreadyExists`, and only
@@ -326,21 +358,21 @@ steps once reported "somebody else got there" only as `AlreadyExists`, and only
   regressing Linux, macOS, and the 1.89 lane, and later leaking a Windows
   `PermissionDenied` through the same gap.
 - The **publish** step is the mirror image and is decided by the filesystem
-  (`:463-464`). The destination is never unlinked, so `path.is_file()` is a
+  (`:521-522`). The destination is never unlinked, so `path.is_file()` is a
   stable answer, not a race against a winner cleaning up. It is also the only
   file that can exist at that path, published solely by hard-linking a written
   and synced staging file, so a regular file there is always a complete
-  template. The adjacent refusal of a non-file destination (`:466-473`) is
+  template. The adjacent refusal of a non-file destination (`:524-533`) is
   unchanged: "exists" must not become "acceptable".
 
-`step_error` (`:365-367`) names the call that failed while preserving
+`step_error` (`:423-425`) names the call that failed while preserving
 `ErrorKind` **exactly** — everything below decides by inspecting the kind, so a
 wrapper that changed it would silently stop the race handling recognising its own
 outcome. It is also what made the above diagnosable: the pre-fix Windows failure
 was an unactionable `Io(Os { code: 5 })`, and became
 `creating a staging file failed: Access is denied. (os error 5)`.
 
-`concurrent_first_use_creates_one_complete_template` (`:1139-1171`) pins this: 16
+`concurrent_first_use_creates_one_complete_template` (`:1199-1231`) pins this: 16
 workers over 24 rounds, a fresh nested path each round, asserting every racer
 succeeds and the bytes are one complete template. One 8-thread round missed the
 Windows failure most of the time, so the premise is strengthened deliberately —
@@ -355,7 +387,7 @@ but a link count is briefly 2).
 exFAT, several CIFS mounts, and WSL's `/mnt/c` drvfs report `EOPNOTSUPP` — after
 `create_new`, `write_all` and `sync_all` have all succeeded — which used to make
 **every** command fail at startup, because `load_or_create` is on every path.
-The fallback (`src/config.rs:435-447`) is `OpenOptions::create_new` straight at
+The fallback (`src/config.rs:493-505`) is `OpenOptions::create_new` straight at
 the destination. It keeps the property the design cannot give up: `create_new` is
 exclusive, so a concurrent winner is never overwritten. What it gives up is
 crash-atomicity of the *contents* — a crash mid-write leaves a truncated file,
@@ -367,7 +399,7 @@ config.
 ### `show` — a projection, not a file dump
 
 `show(&Config) -> Result<String, AppError>` is `toml::to_string_pretty`
-(`src/config.rs:483-485`), serializing the **in-memory, validated, normalized**
+(`src/config.rs:543-545`), serializing the **in-memory, validated, normalized**
 config. Comments and original formatting are gone; `scan.ignore` and friends
 appear in canonicalized spelling rather than the spelling the user typed; absent
 optionals are omitted rather than written as null (TOML has no null, and the
@@ -463,7 +495,7 @@ absent file as 'all defaults', so a deleted config would silently reset every
 policy." This is the most dangerous failure in the surface — an editor that
 renames badly, or a user who `:bdelete`d the buffer and quit, would otherwise leave
 cargo-cleanme running on stock defaults while believing their policy is in force.
-Because `load` cannot distinguish the two states (`src/config.rs:102-109`), this is
+Because `load` cannot distinguish the two states (`src/config.rs:125-132`), this is
 the only place that can, after the editor has exited. Hence a hard error rather
 than a warning, and no silent re-creation from the template: that would replace
 the user's intended deletion with a default file and hide it.
@@ -472,9 +504,9 @@ the user's intended deletion with a default file and hide it.
 is run and its error wrapped as `"edited config <path> is invalid: <e>"`. It
 reuses `load` rather than a lighter parse because `load` is the same function
 every scan and clean will run — the edit-time instantiation of the rule at
-`src/config.rs:146-147`, so a bad glob, a relative `allowed_output_roots` or
+`src/config.rs:169-170`, so a bad glob, a relative `allowed_output_roots` or
 `recency_seconds = 0` is reported where it was typed rather than at the next
-scan. The loaded value is discarded by the `?` at `:314-319`; `:320-324` emits
+scan. The loaded value is discarded by the `?` at `:366-371`; `:372-376` emits
 either the log line or `edited <path>`, both using the unbounded `escaped_path`,
 so a long config path is not truncated in the success message either.
 
@@ -553,12 +585,12 @@ reported as a configuration problem, which is what it is.
 
 **Tokenizer** (`split_words`, `src/editor.rs:192-248`): a hand-rolled lexer. Single and double
 quotes open a run that only the *matching* quote closes, and backslash escapes
-are honoured only inside a double-quoted run (`:176-192`). Outside quotes a
+are honoured only inside a double-quoted run (`:199-215`). Outside quotes a
 backslash escapes only whitespace, another backslash, or a quote, and is otherwise
-kept literally with its successor (`:193-205`) — that is what lets
+kept literally with its successor (`:216-228`) — that is what lets
 `C:\Users\Jane\file.toml` survive. A trailing backslash is `Err("… unfinished
-escape")` (`:201-203`) and an unterminated quote `Err("… unfinished quote")`
-(`:218-220`); both fall through to the next candidate rather than aborting.
+escape")` (`:224-226`) and an unterminated quote `Err("… unfinished quote")`
+(`:241-243`); both fall through to the next candidate rather than aborting.
 
 ## 7. Invariants and edge cases
 
@@ -573,33 +605,33 @@ What must remain true for this surface to stay safe:
    resolves a config relative to the process CWD (`config.toml:5-7`;
    `ConfigPathResolver::path` has no CWD input, `:80-88`).
 3. **Editing must never silently reset policy to defaults.** `load` maps absence
-   to `Config::default()` (`:102-109`); the defences are the non-zero-exit warning
+   to `Config::default()` (`:125-132`); the defences are the non-zero-exit warning
    (`src/main.rs:274-282`), the deletion refusal (`src/main.rs:306-313`) and the post-edit
    `load` (`src/main.rs:314`). Removing any of them reopens a path to a silently
    degraded policy file.
 4. **Creation never overwrites.** `load_or_create` acts only when the file is
-   absent (`:329-330`) and `create_initial` publishes via a non-clobbering
-   `hard_link` (`:425-432`); a malformed config is never replaced (`config.rs:1127-1137`).
+   absent (`:384-385`) and `create_initial` publishes via a non-clobbering
+   `hard_link` (`:483-490`); a malformed config is never replaced (`config.rs:1187-1197`).
 5. **`allowed_output_roots` is authorization, not ownership proof.** It must
    never be read as a way to make an unproven class actionable (`config.toml:33-36`;
-   `src/cleanup.rs:1438-1447`; [overview invariant
+   `src/cleanup.rs:1451-1460`; [overview invariant
    2](overview.md#8-cross-cutting-invariants)). "Operationally redundant"
    (`config.toml:37-38`) does not mean unvalidated — it is still absoluteness-
-   checked at `:125-127`.
+   checked at `:148-150`.
 6. **Retention bounds.** `learned_root_retention_days` is `u32`, range-checked to
-   `0..=3650` at `:107-111`; `src/policy.rs:46` narrows it to `u16`, so that check
+   `0..=3650` at `:130-134`; `src/policy.rs:46` narrows it to `u16`, so that check
    is load-bearing for the cast, not just for policy sanity.
-7. **`recency_seconds = 0` is rejected** (`:99-103`), not accepted as "no guard";
+7. **`recency_seconds = 0` is rejected** (`:133-137`), not accepted as "no guard";
    there is no supported way to turn the inactivity guard off.
 8. **Glob spelling is normalized, or exclusions silently exclude nothing.** Any new
-   pattern list must pass through `canonical_pattern_prefix` (`:282-326`), because
+   pattern list must pass through `canonical_pattern_prefix` (`:329-378`), because
    the walk starts from a canonicalized root
    (`src/discovery.rs:515-516`) and only a canonicalized pattern matches it
    (`src/discovery.rs:37-42`).
 9. **Unknown keys are errors.** `deny_unknown_fields` on all four structs
    (`:14`, `:22`, `:30`, `:45`) means no field can ship without a struct change.
-10. **Globs are validated at load, not only at use** (`:141-155`, and again on
-    the rewritten text at `:190-203`), so `config edit` fails where the next run
+10. **Globs are validated at load, not only at use** (`:164-178`, and again on
+    the rewritten text at `:213-226`), so `config edit` fails where the next run
     would.
 
 **Adding a config field** — add it to the right table in `config.toml` with the
@@ -608,12 +640,12 @@ does not do; add the field, type and `#[serde(default = …)]` to the struct; ad
 `default_*` fn or extend `impl Default for ScanConfig` (`:57-67`) if the default
 is non-zero; add the validation in `load` in the existing order; confirm
 `config show` surfaces the default (an `Option` that is `None` is omitted);
-extend `checked_in_template_parses_and_matches_defaults` (`:1064`) so template ↔
+extend `checked_in_template_parses_and_matches_defaults` (`:1124`) so template ↔
 default drift is caught, and add a rejection test in the style of
-`recency_seconds_of_zero_is_rejected` (`:995`);
+`recency_seconds_of_zero_is_rejected` (`:1055`);
 `scripts/check-release-contract.py` needs no change for a field but must stay
 aware of `/config.toml` — a *new* compile-time input file would need a new
-allowlist entry and an assertion in the style of `:381-385`. If the field is
+allowlist entry and an assertion in the style of `:439-443`. If the field is
 consumed elsewhere, update that consumer (`src/policy.rs`, `src/discovery.rs`,
 `src/cleanup.rs`): this module enforces nothing about the field's effect.
 
@@ -621,50 +653,53 @@ consumed elsewhere, update that consumer (`src/policy.rs`, `src/discovery.rs`,
 
 | Case | Behaviour |
 |---|---|
-| `--config` points at a directory | `load` reads it and fails `cannot read …`; creation refuses to replace a non-file (`src/config.rs:466-473`) |
+| `--config` points at a directory | `load` reads it and fails `cannot read …`; creation refuses to replace a non-file (`src/config.rs:524-533`) |
 | `--config` with no file name | `file_name()` yields the last component; the fallback name is literally `config.toml` (`:395-398`) |
-| Config file is not valid UTF-8 | `fs::read_to_string` fails → `cannot read …` (`:102-104`) |
+| Config file is not valid UTF-8 | `fs::read_to_string` fails → `cannot read …` (`:125-127`) |
 | Non-UTF-8 directory name during glob matching | Matched through `to_string_lossy` in discovery, so a broad `*` cannot be escaped (`src/discovery.rs:42-47`) |
 | Symlinked config file | `path.exists()` follows symlinks, so creation is skipped and the target's contents load |
+| Dangling config symlink | `load`, `load_or_create`, and `ensure_exists` return `config file <path> is a dangling symlink; fix or remove it`; creation refuses it as a non-file (`src/config.rs:107-124`, `:524-533`) |
 
 ## 8. Testing
 
-`src/config.rs` has **20** `#[test]` functions. The module starts at
-`src/config.rs:484` (`#[cfg(test)]`) / `:485` (`mod tests`); production code ends
-at `:482`. Three are `#[cfg(unix)]`-gated (`:494`, `:573-574`, `:796`), one is
-`#[cfg(windows)]` (`:836-839`), and one is
-`#[cfg(all(target_os = "linux", target_arch = "x86_64"))]` (`:1284-1286`), so a
-Windows build compiles 17 and a macOS build 19.
+`src/config.rs` has **24** `#[test]` functions. The module starts at
+`src/config.rs:547` (`#[cfg(test)]`) / `:548` (`mod tests`); production code ends
+at `:545`. Six are `#[cfg(unix)]`-gated (`:557`, `:635`, `:714`, `:900`,
+`:1463`, `:1497`), one is `#[cfg(windows)]` (`:943-944`), and one is
+`#[cfg(all(target_os = "linux", target_arch = "x86_64"))]` (`:1389-1390`), so a
+Windows build compiles 17 and a macOS build 22.
 
 | Test | Line | What it pins |
 |---|---|---|
-| `patterns_are_canonicalized_so_exclusions_actually_apply` | `:499` | The symlink-spelling regression for `ignore` and `exclude`; that a metacharacter-free pattern and a non-resolving pattern keep their spelling; that a relative pattern is never resolved against the CWD. Unix-only. |
-| `a_canonical_spelling_cannot_inject_glob_characters` | `:577` | A bracketed canonical name is spliced escaped, so the named tree still matches and two siblings do not; `unignore` splices unescaped; a `{` spelling is left untouched. Unix-only, and its `#[cfg(unix)]` is the honest gate — see §2. |
-| `a_spliced_canonical_spelling_matches_the_directory_it_names` | `:701` | The spliced spelling itself: `/`-spelled, brackets escaped, named tree matched and siblings not. Asserts the *premise* in the same test — the unescaped reading misses the named tree and matches a sibling — so the assertions cannot be decoration. Then the same splice with the Windows answer, asserted on every lane. |
-| `a_backslash_in_a_canonical_directory_name_is_spliced_as_a_escape` | `:842` | The one remaining `escape_glob_literal` input on Unix: a `\` in a canonical file name is doubled, compiles to a literal `\`, and matches the directory it names. Unix-only — no Windows file name may contain one. |
-| `a_bracketed_canonical_spelling_is_matched_literally_on_windows` | `:885` | The whole C024 chain on the platform that motivated it: a real canonical spelling, a real bracket in a real file name, a junction alias, and a `config.toml` read through `load`. Windows-only, because a Windows symlink needs elevation a hosted runner does not grant. |
-| `windows_drive_roots_are_recognised_as_absolute_prefixes` | `:970-970` | A bare `C:` is drive-relative, so `Path::is_absolute` rejects it; the canonicalizer treats it as an already-canonical root and leaves the pattern's spelling alone. Portable: pure string logic. |
-| `recency_seconds_of_zero_is_rejected` | `:989` | `0` is an error naming the inactivity guard; `1` is accepted. |
-| `out_of_range_retention_reports_a_range_not_a_parse_error` | `:1003` | `99999` reports "must be between 0 and 3650" rather than a TOML type error; `7` is accepted. |
-| `invalid_scan_ignore_glob_is_reported_at_load` | `:1019-1019` | A malformed `scan.ignore` glob fails at load. The comment at `:1023-1026` is a premise guard: the pattern is made absolute so the test cannot pass for the wrong reason. |
-| `default_recency_and_absent_config` | `:1037` | An absent file loads as all defaults with `recency_seconds = 300`. |
-| `malformed_and_relative_paths_fail` | `:1043` | A non-numeric value, a relative `scan.root`, and a relative `allowed_output_roots` each fail. |
-| `checked_in_template_parses_and_matches_defaults` | `:1058` | The template parses and agrees with `Config::default()` on every field it spells out. |
-| `config_template_matches_repository_file` | `:1077` | `CONFIG_TEMPLATE` is byte-equal to the checked-in `config.toml`. |
-| `legacy_cleanup_config_loads_with_neutral_policy` | `:1086` | A `[cleanup]`-only file yields a neutral policy: `0`, `None`, empty lists. |
-| `cleanup_policy_globs_and_durations_are_validated` | `:1094` | `include = ["["]` and `min_inactive_seconds = u64::MAX` both fail. |
-| `operational_bootstrap_refuses_overwrite` | `:1107` | `load_or_create` creates once, then preserves an edited `recency_seconds = 61`. |
-| `bootstrap_bytes_equal_checked_in_template` | `:1116` | The created file is byte-equal to `CONFIG_TEMPLATE` and loads as defaults. |
-| `malformed_config_is_not_replaced_automatically` | `:1127` | A malformed file errors *and* is left byte-identical on disk. |
-| `concurrent_first_use_creates_one_complete_template` | `:1139-1139` | 16 workers over 24 rounds, a fresh nested path each round; every racer succeeds and the bytes are one complete template. Strengthened deliberately — a single 8-thread round missed the Windows race most of the time. |
-| `the_config_is_published_on_a_filesystem_without_hard_links` | `:1331` | The `create_new` fallback publishes a complete config where `link(2)` reports "unsupported". |
+| `patterns_are_canonicalized_so_exclusions_actually_apply` | `:559` | The symlink-spelling regression for `ignore` and `exclude`; that a metacharacter-free pattern and a non-resolving pattern keep their spelling; that a relative pattern is never resolved against the CWD. Unix-only. |
+| `a_canonical_spelling_cannot_inject_glob_characters` | `:637` | A bracketed canonical name is spliced escaped, so the named tree still matches and two siblings do not; `unignore` splices unescaped; a `{` spelling is left untouched. Unix-only, and its `#[cfg(unix)]` is the honest gate — see §2. |
+| `a_spliced_canonical_spelling_matches_the_directory_it_names` | `:761` | The spliced spelling itself: `/`-spelled, brackets escaped, named tree matched and siblings not. Asserts the *premise* in the same test — the unescaped reading misses the named tree and matches a sibling — so the assertions cannot be decoration. Then the same splice with the Windows answer, asserted on every lane. |
+| `a_backslash_in_a_canonical_directory_name_is_spliced_as_a_escape` | `:902` | The one remaining `escape_glob_literal` input on Unix: a `\` in a canonical file name is doubled, compiles to a literal `\`, and matches the directory it names. Unix-only — no Windows file name may contain one. |
+| `a_bracketed_canonical_spelling_is_matched_literally_on_windows` | `:945` | The whole C024 chain on the platform that motivated it: a real canonical spelling, a real bracket in a real file name, a junction alias, and a `config.toml` read through `load`. Windows-only, because a Windows symlink needs elevation a hosted runner does not grant. |
+| `windows_drive_roots_are_recognised_as_absolute_prefixes` | `:1030` | A bare `C:` is drive-relative, so `Path::is_absolute` rejects it; the canonicalizer treats it as an already-canonical root and leaves the pattern's spelling alone. Portable: pure string logic. |
+| `recency_seconds_of_zero_is_rejected` | `:1049` | `0` is an error naming the inactivity guard; `1` is accepted. |
+| `out_of_range_retention_reports_a_range_not_a_parse_error` | `:1063` | `99999` reports "must be between 0 and 3650" rather than a TOML type error; `7` is accepted. |
+| `invalid_scan_ignore_glob_is_reported_at_load` | `:1079` | A malformed `scan.ignore` glob fails at load. The comment at `:1083-1086` is a premise guard: the pattern is made absolute so the test cannot pass for the wrong reason. |
+| `default_recency_and_absent_config` | `:1097` | An absent file loads as all defaults with `recency_seconds = 300`. |
+| `malformed_and_relative_paths_fail` | `:1103` | A non-numeric value, a relative `scan.root`, and a relative `allowed_output_roots` each fail. |
+| `checked_in_template_parses_and_matches_defaults` | `:1118` | The template parses and agrees with `Config::default()` on every field it spells out. |
+| `config_template_matches_repository_file` | `:1137` | `CONFIG_TEMPLATE` is byte-equal to the checked-in `config.toml`. |
+| `legacy_cleanup_config_loads_with_neutral_policy` | `:1146` | A `[cleanup]`-only file yields a neutral policy: `0`, `None`, empty lists. |
+| `cleanup_policy_globs_and_durations_are_validated` | `:1154` | `include = ["["]` and `min_inactive_seconds = u64::MAX` both fail. |
+| `operational_bootstrap_refuses_overwrite` | `:1167` | `load_or_create` creates once, then preserves an edited `recency_seconds = 61`. |
+| `bootstrap_bytes_equal_checked_in_template` | `:1176` | The created file is byte-equal to `CONFIG_TEMPLATE` and loads as defaults. |
+| `malformed_config_is_not_replaced_automatically` | `:1187` | A malformed file errors *and* is left byte-identical on disk. |
+| `concurrent_first_use_creates_one_complete_template` | `:1199` | 16 workers over 24 rounds, a fresh nested path each round; every racer succeeds and the bytes are one complete template. Strengthened deliberately — a single 8-thread round missed the Windows race most of the time. |
+| `the_config_is_published_on_a_filesystem_without_hard_links` | `:1391` | The `create_new` fallback publishes a complete config where `link(2)` reports "unsupported". |
+| `a_literal_unignore_with_brackets_is_canonicalized_as_a_whole_path` | `:1465` | A literal `scan.unignore` path with a bracket in a real component (`real/proj[1]` behind a symlink) is canonicalized as a whole path by `load`, not cut at the `[`. Unix-only. |
+| `a_dangling_config_symlink_is_reported_instead_of_treated_as_absent` | `:1499` | A dangling `config.toml` symlink makes `load`, `load_or_create`, and `ensure_exists` fail with a message naming the path and "dangling symlink", and the link is left in place. Unix-only. |
 
 `config.toml:10` tells contributors to run `cargo test config_template` after
 editing the template. That substring is a *test-name filter*, and it matches
 exactly one of the three template guards —
-`config_template_matches_repository_file` (`:1081`). The other two are named
-`checked_in_template_parses_and_matches_defaults` (`:1062`) and
-`bootstrap_bytes_equal_checked_in_template` (`:1120`), neither of which contains
+`config_template_matches_repository_file` (`:1141`). The other two are named
+`checked_in_template_parses_and_matches_defaults` (`:1122`) and
+`bootstrap_bytes_equal_checked_in_template` (`:1180`), neither of which contains
 the substring `config_template`. So the instruction as written exercises the
 byte-equality check alone; the "template parses" and "the file we write is the
 template" guards need to be named explicitly (or the template's instruction
@@ -672,12 +707,12 @@ widened) to be run.
 
 `src/editor.rs` **does** have inline tests — 2 of them, module starting at
 `src/editor.rs:251`: `parser_preserves_arguments_and_windows_backslashes`
-(`:161`), which checks `split_words("code --wait 'path with spaces'")` →
+(`:184`), which checks `split_words("code --wait 'path with spaces'")` →
 `["code", "--wait", "path with spaces"]`, a quoted Windows path surviving
 backslashes, and an unfinished quote erroring; and
-`unresolvable_visual_falls_through_to_the_next_candidate` (`:177`), where an
+`unresolvable_visual_falls_through_to_the_next_candidate` (`:200`), where an
 unusable `VISUAL` falls through to a usable `EDITOR` with an empty argument list.
-The comment at `:174-176` is a premise guard: the fixture is never executed, and
+The comment at `:197-199` is a premise guard: the fixture is never executed, and
 the test asserts resolution only, never a spawn. Integration coverage lives
 outside these files, in `tests/cli_contract.rs:1526-1612` (fake editor process,
 three failure modes) and `tests/cli_contract.rs:165-185` (the
@@ -689,23 +724,23 @@ regression is `config_path_prints_a_long_path_without_truncation`
 
 1. Did any change make the repository `config.toml` loadable at runtime (a CWD
    lookup, a bare `config.toml` path)? The only legitimate readers are
-   `CONFIG_TEMPLATE` (`src/config.rs:12`) and its test comparison (`:1080-1088`).
+   `CONFIG_TEMPLATE` (`src/config.rs:12`) and its test comparison (`:1140-1148`).
 2. Does a new or moved field still match between the struct, its serde default,
    `impl Default for ScanConfig` (`:53-63`) and the template (`config.toml:12-48`)?
-   `checked_in_template_parses_and_matches_defaults` (`:1062`) is the guard.
+   `checked_in_template_parses_and_matches_defaults` (`:1122`) is the guard.
 3. Is `/config.toml` still in the `include` allowlist (`Cargo.toml:24`), given
    `check-release-contract.py:1626-1630`?
-4. Does any new validation live outside `load` (`:101-191`), where `config edit`
+4. Does any new validation live outside `load` (`:121-214`), where `config edit`
    would not see it and the failure would be deferred to the next scan (the rule
-   at `:146-147`)?
-5. Is `recency_seconds == 0` still rejected (`:110-114`) and
-   `learned_root_retention_days` still bounded at 3650 (`:118-122`) — the bound
+   at `:169-170`)?
+5. Is `recency_seconds == 0` still rejected (`:133-137`) and
+   `learned_root_retention_days` still bounded at 3650 (`:141-145`) — the bound
    `src/policy.rs:46`'s `as u16` depends on?
-6. Do new pattern lists pass through `canonical_pattern_prefix` (`:282-326`,
-   applied at `:155-183`)? A list that skips it excludes nothing.
+6. Do new pattern lists pass through `canonical_pattern_prefix` (`:329-378`,
+   applied at `:178-206`)? A list that skips it excludes nothing.
 7. Does anything still create, link over, or truncate an existing config?
-   Publication is `create_new` + `fs::hard_link` (`config.rs:406-409`, `:425-432`) and
-   `load_or_create` acts only when the file is absent (`:329-330`).
+   Publication is `create_new` + `fs::hard_link` (`config.rs:464-467`, `:425-432`) and
+   `load_or_create` acts only when the file is absent (`:384-385`).
 8. Are the three post-edit checks still present and still ordered non-zero-exit
    → deletion → validity (`src/main.rs:274-293`)? Reordering them changes which
    failure is reported for a broken editor.
@@ -713,7 +748,7 @@ regression is `config_path_prints_a_long_path_without_truncation`
    (`src/editor.rs:8-27`), and is the program still separated from its arguments
    in the return type (`:7`)? A single-string return regresses `code --wait`.
 10. Does `config show` still print the normalized projection rather than the file
-    bytes (`src/config.rs:480-482`)? That difference is the only visible way
+    bytes (`src/config.rs:540-542`)? That difference is the only visible way
     canonicalized patterns show up.
 11. Does a new scope rule still agree with the template's prose? The filters
     apply to global and Routine discovery and are bypassed by an explicit root

@@ -164,6 +164,17 @@ def glibc_floor(path: Path) -> str | None:
     result = subprocess.run(
         [readelf, "--version-info", str(path)], capture_output=True, text=True, check=False
     )
+    if result.returncode != 0:
+        # readelf exits 1 and says why when the file is not an ELF it can
+        # parse or the headers are unreadable. Without this check the failure
+        # was indistinguishable from "readelf found no version symbols", and
+        # an unreadable binary could be recorded as an unverified floor
+        # instead of a failed measurement.
+        detail = result.stderr.strip()[:200] or "no diagnostic"
+        raise LookupError(
+            f"readelf could not read {path.name} "
+            f"(exit {result.returncode}): {detail}"
+        )
     versions = set()
     for match in re.finditer(r"GLIBC_(\d+\.\d+(?:\.\d+)?)", result.stdout):
         parts = [int(p) for p in match.group(1).split(".")]
@@ -173,6 +184,29 @@ def glibc_floor(path: Path) -> str | None:
     if not versions:
         return None
     return ".".join(str(p) for p in max(versions))
+
+
+def check_glibc_evidence(triple: str, path: Path) -> None:
+    """Record the static ABI evidence for one Linux asset.
+
+    The release contract promises a GLIBC_2.17 floor. A floor that could not
+    be measured (missing readelf or a readelf failure) and a binary that
+    reports no version symbols at all are both *failed* claims, not notes:
+    recording them as notes let a release pass with the compatibility claim
+    unverified.
+    """
+    try:
+        floor = glibc_floor(path)
+    except LookupError as error:
+        fail(f"{triple}: {error}")
+        return
+    if floor is None:
+        fail(
+            f"{triple}: readelf reported no glibc version symbols; the 2.17 "
+            f"floor is UNVERIFIED for this binary (static read only)"
+        )
+        return
+    note(f"{triple}: requires at most GLIBC_{floor} (static ELF evidence)")
 
 
 def main() -> int:
@@ -329,23 +363,9 @@ def main() -> int:
             path = work / asset
             if not path.is_file():
                 continue
-            try:
-                floor = glibc_floor(path)
-            except LookupError as error:
-                # An unmeasurable floor is a failed claim, not an absent one.
-                # The M010B/M010D closure evidence depends on this number, so
-                # a silent "no version info found" would let a release proceed
-                # with the glibc claim unverified.
-                fail(f"{triple}: {error}")
-                continue
-            if floor is None:
-                note(
-                    f"{triple}: readelf reported no glibc version symbols; "
-                    f"the 2.17 floor is UNVERIFIED for this binary "
-                    f"(static read only)"
-                )
-            else:
-                note(f"{triple}: requires at most GLIBC_{floor} (static ELF evidence)")
+            # A measurable floor is required for every Linux asset; both an
+            # unmeasurable one and an empty version list fail validation.
+            check_glibc_evidence(triple, path)
 
         if not args.skip_installer:
             print("\n[6/6] real installer qualification on this host")

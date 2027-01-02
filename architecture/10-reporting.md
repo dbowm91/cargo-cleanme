@@ -360,8 +360,8 @@ for the empty and non-empty cases alike, and neither ever says "reclaimed" or
 
 | Shape | Renderer | Selected by |
 |---|---|---|
-| **Quiet — the default** | `render_quiet` (`cleanup.rs:1067`) | `HumanOptions::quiet(roots)` |
-| Verbose | `render_verbose` (`cleanup.rs:1242`) | `HumanOptions::verbose()` |
+| **Quiet — the default** | `render_quiet` (`cleanup.rs:1079`) | `HumanOptions::quiet(roots)` |
+| Verbose | `render_verbose` (`cleanup.rs:1255`) | `HumanOptions::verbose()` |
 
 #### The quiet surface
 
@@ -398,7 +398,7 @@ The tally also carries the mode note: Simulate adds
 `(N failed)` and `(N skipped)` follow (`cleanup.rs:745-750`). The word choice is
 the safety property: a simulation's bytes are *not* reclaimed bytes, and the
 execute tally is pinned never to borrow the simulation's wording
-(`cleanup.rs:14147`).
+(`cleanup.rs:14228`).
 
 **With a selector** (`--profile` / `--package`) in Simulate or CargoPreview mode,
 the byte figure is the **output union**, not the selector's share — the selector's
@@ -421,7 +421,7 @@ It is selected by `--verbose`, and its paths are **absolute**
 
 #### Both shapes keep the ADR 007 safety disclosures
 
-`append_disclosures` (`cleanup.rs:1029`) is called by both renderers, and it
+`append_disclosures` (`cleanup.rs:1040`) is called by both renderers, and it
 carries the scope-block message, the unresolved-participant listing, and the
 out-of-scope unprovable count. The source says why, and the reason is the right
 one: those disclosures say *what the report means*, not how long it is, and
@@ -442,6 +442,20 @@ degrade to U+FFFD via `to_string_lossy` and are not re-escaped, since U+FFFD is
 not unsafe. Tests cover ESC/BEL in a valid-UTF-8 name (`report.rs:199`), the
 format-and-bidi set (`report.rs:211`), and a raw `\xff` (`report.rs:281`).
 The invariant: a directory name cannot drive the terminal.
+
+C066 closed the last dynamic fields that bypassed it: the blocked report's
+`block.message` and the quiet surface's skipped-row `detail` were printed raw.
+Both now replace newlines with spaces and pass through `escape_path_text`
+(`cleanup.rs:1055-1056`, `:1154-1158`), matching the verbose surface
+(`:1362-1363`). The unresolved-ownership listing shared with the interactive
+blocked detail escapes through one bounded helper, `bounded_escaped_field`
+(`cleanup.rs:971-994`), which escapes first and truncates on source-character
+boundaries so an escape token is never split; both `append_unresolved_listing`
+(`:996-1021`) and `blocked_listing_detail` (`:3473-3504`) use it and escape the
+block-message prefix. Regression tests:
+`unresolved_listing_escapes_control_and_format_characters` (`:5974`),
+`unresolved_listing_truncation_never_splits_an_escape_token` (`:6007`), and
+`cleanup_block_message_and_quiet_skip_detail_are_escaped` (`:15615`).
 
 **Both surfaces go through it.** The cleanup report used to have its own private
 escaping helper, which quoted non-UTF-8 paths with Rust's `Debug` form and wrote
@@ -634,7 +648,7 @@ same information. That asymmetry is worth naming: the machine contract is the
 *less* machine-readable of the two surfaces here.
 
 `effective_policy: None` is reachable only if the policy were omitted from the
-`CleanReport` construction; live paths always set it (`cleanup.rs:1526`).
+`CleanReport` construction; live paths always set it (`cleanup.rs:1539`).
 
 **`out_of_scope_unresolved` has no field here.** `CleanReport` carries it
 (`cleanup.rs:480`) and the human renderer prints it (`cleanup.rs:601-606`), but
@@ -752,7 +766,7 @@ The source type is **`EligibleOutputGroup` (`domain.rs:290-299`)**, not
 `PhysicalOutputGroup`. `PhysicalOutputGroup` (`domain.rs:274-287`) is the
 *measurement-stage* type and never reaches either output module — it is confined
 to `workspace.rs` (1526, 1826, 1862-1863, 1945) plus one `cleanup.rs` test
-fixture (`cleanup.rs:9465`). `main.rs:2177-2186` and `tests/end_to_end.rs:174-192`
+fixture (`cleanup.rs:9546`). `main.rs:2177-2186` and `tests/end_to_end.rs:174-192`
 both perform the narrowing conversion, dropping `covering_roots`, `owners`, and
 `uncertain`, and lowering `owners: Vec<WorkspaceId>` to
 `workspace_roots: Vec<PathBuf>` by taking `.0` of each id. `report.rs` and
@@ -1254,7 +1268,7 @@ and the state-persistence decoupling is stated in the same paragraph.
 scan to refresh learned roots and then refuses to clean against them if that
 scan did not fully complete: `policy::full_cleanup_roots` turns a non-zero
 reconciliation exit into `AppError::Config` (`main.rs:913` →
-`policy.rs:569`) → **exit 2**. Under the old line 27's wording that is
+`policy.rs:570`) → **exit 2**. Under the old line 27's wording that is
 arguably "incomplete cleanup scope", which the document assigned to 1. The
 change is a deliberate fail-closed improvement — the old code returned the
 scan's exit code silently, which a caller could not distinguish from the
@@ -1295,9 +1309,9 @@ counters by matching `CleanOutcome`, including `failed`. It never reads
 `CleanReport.failed` (`cleanup.rs:464`). Meanwhile `main.rs:533-537` computes the
 exit code from `report.failed`. Two independent mechanisms that must agree.
 **They currently do, exactly**: `report.failed` is incremented at
-`cleanup.rs:1987` and `cleanup.rs:2002`, and those are the only two sites, each
-paired with a `CleanOutcome::Failed` push at `cleanup.rs:1993` and
-`cleanup.rs:2008`. But nothing enforces the coupling — a future `Failed` push
+`cleanup.rs:2000` and `cleanup.rs:2015`, and those are the only two sites, each
+paired with a `CleanOutcome::Failed` push at `cleanup.rs:2006` and
+`cleanup.rs:2021`. But nothing enforces the coupling — a future `Failed` push
 that forgets the increment would make `summary.failed: 0` in a document whose
 exit code is 1, with no test catching it.
 
@@ -1391,7 +1405,7 @@ across three invocations):
 - `config edit` maps an editor failure to exit `1` (`main.rs:274-282`); the
 editor's own status stays in the diagnostic prose, never in our exit code.
 - `clean --full` maps an incomplete Full reconciliation to exit `2`
-  (`main.rs:913` → `policy.rs:544-545`).
+  (`main.rs:913` → `policy.rs:545-546`).
 - `-i` with `--format json` or `--format log` is refused as a configuration
   error, exit `2` (`main.rs:672-678`) — the interactive TUI is human-only, and
   this is worth stating in the machine contract because it is the one machine
@@ -1482,9 +1496,9 @@ spread so a new field is a compile error rather than a silent default).
 (`output.rs:214-223` over an empty iteration). `mode` is `Some`, `scope` is the
 resolved scope. Valid, and asserted at `tests/cli_contract.rs:768`.
 - *Scope-blocked cleanup* — the two early returns leave `results` **empty** while
-`units_considered` is set from the live `units` vector at `cleanup.rs:1525`:
-the incomplete-discovery block at `cleanup.rs:1534-1545` and the
-ownership-unproven block at `cleanup.rs:1684-1695` both report the live
+`units_considered` is set from the live `units` vector at `cleanup.rs:1538`:
+the incomplete-discovery block at `cleanup.rs:1547-1558` and the
+ownership-unproven block at `cleanup.rs:1697-1708` both report the live
 counts. A consumer can therefore see `units_considered: N, units: []` with
 `scope_blocked: true` — structurally valid, semantically surprising, and not
 warned about in the document.
@@ -1564,7 +1578,7 @@ a path field to a terminal re-opens the hazard the human path closes. The
 document has no consumer guidance on this.
 - `detail` (`output.rs:104`) is cloned unfiltered; the human row replaces
 newlines and escapes control and format characters through
-`report::escape_path_text` (`cleanup.rs:1348-1351`), so the stored value can
+`report::escape_path_text` (`cleanup.rs:1361-1364`), so the stored value can
 contain `\n` and reaches JSON as an escaped `\n`. Not a hazard. The quiet surface prints no
 `detail` at all — the per-unit detail lives on the verbose shape only. Log mode
 never prints `detail` either.
@@ -1658,14 +1672,14 @@ assertions:
 
 | Test | Line | Covers |
 |---|---|---|
-| `execution_reports_observed_decrease_deduped` | 9330 | the Execute tally says `reclaimed` and never "would be reclaimed"; the **verbose** surface keeps the `observed decrease` phrase |
-| `final_report_lists_all_groups_and_deduped_total` | 9998 | the verbose surface lists every group and the deduplicated total |
-| `the_quiet_cleanup_report_lists_only_what_the_run_acted_on` | 14090 | the quiet surface lists the acted-on unit, omits the skipped ones, and keeps their count as `(3 skipped)` |
-| `the_quiet_tally_states_the_space_saved` | 14120 | the tally's byte figure and "2 directories", and the absence of the verbose surface's scope census |
-| `execute_and_simulation_words_their_tallies_differently` | 14147 | Execute says `reclaimed`, Simulate says `would be reclaimed` and says that no `cargo clean` was invoked |
-| `a_failed_unit_is_counted_on_the_quiet_surface_and_listed_when_verbose` | 14182 | a `Failed` unit is `(1 failed)` on the quiet surface and a row on the verbose one; its bytes are not counted as reclaimed |
-| `the_verbose_surface_restores_the_skipped_rows_and_the_census` | 14219 | `--verbose` brings back the skipped rows, the `combined scope:` line, and the `CleanupUnit(s)` census |
-| `the_safety_disclosures_survive_the_quiet_surface` | 14240 | the ADR 007 disclosures are present on the **quiet** shape as well as the verbose one |
+| `execution_reports_observed_decrease_deduped` | 9411 | the Execute tally says `reclaimed` and never "would be reclaimed"; the **verbose** surface keeps the `observed decrease` phrase |
+| `final_report_lists_all_groups_and_deduped_total` | 10079 | the verbose surface lists every group and the deduplicated total |
+| `the_quiet_cleanup_report_lists_only_what_the_run_acted_on` | 14171 | the quiet surface lists the acted-on unit, omits the skipped ones, and keeps their count as `(3 skipped)` |
+| `the_quiet_tally_states_the_space_saved` | 14201 | the tally's byte figure and "2 directories", and the absence of the verbose surface's scope census |
+| `execute_and_simulation_words_their_tallies_differently` | 14228 | Execute says `reclaimed`, Simulate says `would be reclaimed` and says that no `cargo clean` was invoked |
+| `a_failed_unit_is_counted_on_the_quiet_surface_and_listed_when_verbose` | 14263 | a `Failed` unit is `(1 failed)` on the quiet surface and a row on the verbose one; its bytes are not counted as reclaimed |
+| `the_verbose_surface_restores_the_skipped_rows_and_the_census` | 14300 | `--verbose` brings back the skipped rows, the `combined scope:` line, and the `CleanupUnit(s)` census |
+| `the_safety_disclosures_survive_the_quiet_surface` | 14321 | the ADR 007 disclosures are present on the **quiet** shape as well as the verbose one |
 
 Note the direction of the last one: it is the *quiet* surface that is the
 adversary here. A shorter report that dropped the disclosures would read as
@@ -1722,7 +1736,7 @@ moved it into `output.rs` specifically to give it a testable seam, and it now
 has four contract cases at `output.rs:1175-1198`, `1201-1212`, `1215-1252`,
 `1255-1265` (the last of which asserts the *whole* stream — newline included — parses as
 exactly one JSON document). `main.rs` calls it from one place (`main.rs:214`), and
-`UpdatePlan` is defined at `update.rs:241` and tested inside `update.rs`'s own
+`UpdatePlan` is defined at `update.rs:272` and tested inside `update.rs`'s own
 module.
 
 The document remains the only machine-readable surface that bypasses
@@ -1806,8 +1820,8 @@ twentieth value, `skipped_outside_selection` (§8.3, G2): it is pinned by
 `tests/cli_contract.rs:1531` while the document still omits it. The
 twenty-first, `skipped_incomplete_coverage` (M018), is pinned only by
 `cleanup.rs`'s own unit tests — `the_coverage_exclusion_removes_candidates_and_names_the_cause`
-(`cleanup.rs:7166`) and `a_unit_under_an_unproven_root_is_reported_as_incomplete_coverage`
-(`cleanup.rs:7042-7048`) — and by **no** integration test, so the JSON projection of
+(`cleanup.rs:7247`) and `a_unit_under_an_unproven_root_is_reported_as_incomplete_coverage`
+(`cleanup.rs:7123-7129`) — and by **no** integration test, so the JSON projection of
 that code is unverified end to end.
 
 **This is the fragile case**: a versioned schema contract checked only by tests
@@ -1843,8 +1857,8 @@ shapes each sort a local vec
 that `output::cleanup` never sees, so cleanup `units` order differs between the
 two surfaces.
 5. **`summary.failed` vs the exit code, `output.rs:214-223` vs `main.rs:1119** —
-two independent mechanisms that agree only because `cleanup.rs:1987/2026` and
-`cleanup.rs:2002/2045` are the sole paired sites. Re-verify that pairing on any
+two independent mechanisms that agree only because `cleanup.rs:2000/2026` and
+`cleanup.rs:2015/2045` are the sole paired sites. Re-verify that pairing on any
 diff touching failure paths.
 6. **Enum enumerations** — `cleanup.rs:360` (`skipped_ownership_unproven`) and
 `cleanup.rs:362` (`skipped_outside_selection`) are the two codes a consumer must
@@ -1852,7 +1866,7 @@ handle; the first is now in `plans/output-schema-v1.md:48`, the second is **not*
 (G2). `cleanup.rs:374` / `output.rs:279` (`selector_estimate_unavailable`) is
 in the document's six-value list (line 53).
 7. **Empty and blocked states** — `main.rs:453-468` gives
-`units_considered: 0, units: []`; `cleanup.rs:1547-1562` gives
+`units_considered: 0, units: []`; `cleanup.rs:1560-1575` gives
 `units_considered: N, units: []`. Confirm both are intended and that no
 consumer assumes `units.len() == units_considered`.
 8. **`mode` and `detail` are not optional, `output.rs:104` and `output.rs:104`** —
@@ -1882,7 +1896,7 @@ not, so the versioned contract is the less machine-readable of the two. Adding
 a `scope_reason_code: Option<&'static str>` is a schema-version decision, not a
 patch.
 13. **`clean --full` exit code moved from 1 to 2, `main.rs:913` →
-`policy.rs:544-545`** — an incomplete Full scan now raises `AppError::Config`
+`policy.rs:545-546`** — an incomplete Full scan now raises `AppError::Config`
 instead of returning the scan's code silently. Deliberate fail-closed, but it is
 not in the schema document's exit-code list (G6).
 14. **`pub mod log` is not a contract, `output.rs:414-418`** — its own doc comment

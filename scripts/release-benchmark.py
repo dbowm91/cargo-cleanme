@@ -32,6 +32,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -87,7 +88,32 @@ def build_fixture(root: Path) -> Path:
             target = project / "target" / "debug" / f"dep-{slot}.o"
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(bytes([(index + slot) % 256]) * size)
+    # The default recency window treats fresh mtimes as an active build and
+    # skips every project as idle, which makes every hard counter zero. A
+    # fixture with no measurements is not a benchmark; backdate the whole
+    # tree bottom-up so directory mtimes are not newer than their contents.
+    old = time.time() - 3600
+    for path in sorted(
+        [projects, *projects.rglob("*")], key=lambda p: len(p.parts), reverse=True
+    ):
+        os.utime(path, (old, old))
     return projects
+
+
+def fixture_summary(projects: Path) -> dict:
+    """Describe what build_fixture actually wrote, rather than assuming it."""
+    artifact_files = [
+        path
+        for path in projects.rglob("*")
+        if path.is_file() and "target" in path.relative_to(projects).parts
+    ]
+    return {
+        "projects": sum(
+            1 for path in projects.iterdir() if (path / "Cargo.toml").is_file()
+        ),
+        "artifacts": len(artifact_files),
+        "artifact_bytes": sum(path.stat().st_size for path in artifact_files),
+    }
 
 
 UNIT_SCALE = {"ms": 1e-3, "s": 1.0, "us": 1e-6, "ns": 1e-9}
@@ -194,13 +220,21 @@ def collect() -> dict:
         document = json.loads(stdout)
         if document.get("schema_version") != 1:
             raise SystemExit("scan JSON schema_version is not 1")
+        counters = {key: stats[f"counter_{key}"] for key in COUNTER_KEYS}
+        # Counter drift can only mean something if the fixture measured
+        # something. Guard the zero case here so a fixture that became active
+        # (or was skipped as idle) can never be recorded as a baseline and can
+        # never pass --check by comparing zero to zero.
+        for key in ("manifests", "groups_measured", "reportable", "bytes"):
+            if counters[key] <= 0:
+                raise SystemExit(
+                    f"benchmark fixture measured nothing: counter {key} is "
+                    f"{counters[key]}; check whether the fixture is treated as "
+                    f"an active build"
+                )
         return {
-            "fixture": {
-                "projects": 2,
-                "artifacts": 8,
-                "artifact_bytes": 4096 * 3 + 8192 * 5,
-            },
-            "counters": {key: stats[f"counter_{key}"] for key in COUNTER_KEYS},
+            "fixture": fixture_summary(fixture),
+            "counters": counters,
             "timings_observed_seconds": {key: stats[f"timing_{key}"] for key in TIMING_KEYS},
             "release_binary_bytes": binary_size(),
             "normal_dependency_count": dependency_count(),

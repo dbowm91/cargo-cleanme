@@ -98,7 +98,30 @@ fn validate_globs<'a>(
     Ok(())
 }
 
+/// True when `path` names a symlink whose target does not exist.
+///
+/// `Path::exists` follows symlinks, so a dangling symlink reads as absent.
+/// `load` would silently return defaults and `create_initial` would fail with
+/// an opaque "File exists" error; both hide the real problem, a broken
+/// config path the operator has to repair.
+fn is_dangling_symlink(path: &Path) -> bool {
+    !path.exists()
+        && fs::symlink_metadata(path)
+            .map(|metadata| metadata.file_type().is_symlink())
+            .unwrap_or(false)
+}
+
+fn dangling_symlink_error(path: &Path) -> AppError {
+    AppError::Config(format!(
+        "config file {} is a dangling symlink; fix or remove it",
+        path.display()
+    ))
+}
+
 pub fn load(path: &Path) -> Result<Config, AppError> {
+    if is_dangling_symlink(path) {
+        return Err(dangling_symlink_error(path));
+    }
     let mut c = if path.exists() {
         let s = fs::read_to_string(path)
             .map_err(|e| AppError::Config(format!("cannot read {}: {e}", path.display())))?;
@@ -279,7 +302,36 @@ pub fn canonical_policy_patterns(patterns: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Canonicalize a literal path as a whole, returning `None` when the whole
+/// spelling does not resolve so the caller can fall back to the prefix cut.
+///
+/// `scan.unignore` is a literal path, not a glob: a `[` in a directory name is
+/// part of the name. Cutting at the first metacharacter would canonicalize
+/// only the part before it and leave the directory unresolved.
+fn canonical_literal_path(pattern: &str) -> Option<String> {
+    if dangling_trailing_escape(pattern, !std::path::is_separator('\\')) {
+        return None;
+    }
+    let bare = pattern.trim_end_matches(['/', '\\']);
+    if bare.is_empty() || is_windows_drive_root(bare) || !Path::new(bare).is_absolute() {
+        return Some(pattern.to_owned());
+    }
+    let separators = &pattern[bare.len()..];
+    let canonical = fs::canonicalize(bare).ok()?;
+    let native = lossy_path_text(&canonical);
+    if native == bare {
+        Some(pattern.to_owned())
+    } else {
+        Some(format!("{native}{separators}"))
+    }
+}
+
 fn canonical_pattern_prefix(pattern: &str, kind: PatternKind) -> String {
+    if kind == PatternKind::Literal
+        && let Some(canonical) = canonical_literal_path(pattern)
+    {
+        return canonical;
+    }
     let cut = pattern.find(['*', '?', '[', '{']).unwrap_or(pattern.len());
     let (prefix, tail) = pattern.split_at(cut);
     // Splitting after a dangling escape would land inside the escape sequence,
@@ -326,6 +378,9 @@ fn canonical_pattern_prefix(pattern: &str, kind: PatternKind) -> String {
 }
 
 pub fn load_or_create(path: &Path) -> Result<Config, AppError> {
+    if is_dangling_symlink(path) {
+        return Err(dangling_symlink_error(path));
+    }
     if !path.exists() {
         create_initial(path)?;
         // The file was just published; if it is gone now it was deleted in
@@ -343,6 +398,9 @@ pub fn load_or_create(path: &Path) -> Result<Config, AppError> {
 
 /// Ensure a config editor target exists without requiring its current contents to parse.
 pub fn ensure_exists(path: &Path) -> Result<(), AppError> {
+    if is_dangling_symlink(path) {
+        return Err(dangling_symlink_error(path));
+    }
     if !path.exists() {
         create_initial(path)?;
     }
@@ -464,8 +522,10 @@ fn create_initial(path: &Path) -> Result<(), AppError> {
                 return Ok(());
             }
             // A destination that exists but is not a regular file is still
-            // refused: "exists" must not become "acceptable".
-            if path.exists() {
+            // refused: "exists" must not become "acceptable". `exists` follows
+            // symlinks, so a dangling symlink is present only to
+            // `symlink_metadata`.
+            if fs::symlink_metadata(path).is_ok() {
                 return Err(AppError::Config(format!(
                     "refusing to replace non-file config {}: {e}",
                     path.display()
@@ -1398,5 +1458,72 @@ mod tests {
         assert!(!warning.contains('\u{1b}'), "{warning:?}");
         assert!(!warning.contains('\u{202e}'), "{warning:?}");
         assert_eq!(warning.lines().count(), 1, "{warning:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_literal_unignore_with_brackets_is_canonicalized_as_a_whole_path() {
+        use std::os::unix::fs::symlink;
+        let d = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(d.path()).unwrap();
+        let real = base.join("real/proj[1]");
+        fs::create_dir_all(&real).unwrap();
+        let link = base.join("link");
+        symlink(base.join("real"), &link).unwrap();
+        assert_ne!(
+            link.display().to_string(),
+            base.join("real").display().to_string(),
+            "the fixture needs a spelling that is not the canonical one"
+        );
+
+        let config = base.join("config.toml");
+        let spelled = link.join("proj[1]");
+        fs::write(
+            &config,
+            format!(
+                "[scan]\nunignore = [{}]\n",
+                toml_string(&spelled.display().to_string())
+            ),
+        )
+        .unwrap();
+        let loaded = load(&config).unwrap();
+        assert_eq!(
+            loaded.scan.unignore,
+            vec![real],
+            "the whole literal path must be canonicalized, bracket included"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_config_symlink_is_reported_instead_of_treated_as_absent() {
+        use std::os::unix::fs::symlink;
+        let d = tempfile::tempdir().unwrap();
+        let config = d.path().join("config.toml");
+        symlink(d.path().join("missing.toml"), &config).unwrap();
+
+        match load(&config) {
+            Err(AppError::Config(message)) => {
+                assert!(message.contains("dangling symlink"), "{message}");
+                assert!(message.contains("config.toml"), "{message}");
+            }
+            other => panic!("load must reject a dangling config symlink, got {other:?}"),
+        }
+        for error in [
+            load_or_create(&config).unwrap_err(),
+            ensure_exists(&config).unwrap_err(),
+        ] {
+            assert!(
+                error.to_string().contains("dangling symlink"),
+                "the error must name the dangling symlink: {error}"
+            );
+        }
+        assert!(
+            fs::symlink_metadata(&config)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the dangling symlink must not be replaced"
+        );
     }
 }

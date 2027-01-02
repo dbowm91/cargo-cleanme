@@ -22,7 +22,10 @@ diagnostic span" below.
 smoke-comment isolation correction and the corpus drift corrected by C064;
 D105 remains **open**. **Extended 2027-01-01** with D113-D115, recording the
 seventh interrogation's smoke-script help/normalization/Cargo-premise corrections
-and the `launched_by_cargo` false premise; D105 remains **open**.
+and the `launched_by_cargo` false premise; D105 remains **open**. **Extended
+2027-01-01** with D116-D118, recording the eighth interrogation's Windows
+broad-root documentation, installer `--disable` header and staged-release glibc
+comment corrections; D105 remains **open**.
 Date: 2026-10-19. Promoted from `proposed` on 2026-12-08; implemented 2026-12-08.
 Repository baseline: `main` at 0.2.9 (unpublished; latest published tag `v0.2.8`).
 Source roadmap: `plans/subsystems/artifact-discovery-cleanup-roadmap.md`.
@@ -870,6 +873,9 @@ once and, with WP-14, builds the gate.
 | D113 | **The release-candidate smoke script's `--help` check was vacuous for the hidden `clean` alias.** It checked `"clean" in stdout`, which the product name `cargo-cleanme` satisfies even when the hidden command is absent, and it never ran `clean --help`. | **Fixed in this pass (C065 D7), 2027-01-01.** `check_help` matches command-list entries for `scan`/`config`/`update` and runs the hidden `clean --help`, requiring its own usage line (`scripts/smoke-release-candidate.py:136-156`). |
 | D114 | **The release-candidate smoke script's external-subcommand check did not set `CARGO` and passed unnormalized.** It ran `["cleanme", "--version"]` with the inherited environment and only checked stdout shape; `--version` is handled before positional validation, so the check passed even when `CARGO` was unset and the leading token was not stripped. | **Fixed in this pass (C065 D19), 2027-01-01.** `cargo_external_env` sets `CARGO` and removes the package-context variables (`scripts/smoke-release-candidate.py:159-171`), and `check_config_path_normalization` proves the token is actually stripped by comparing `cleanme --config <app> config path` with the direct invocation (`:174-210`). |
 | D115 | **`launched_by_cargo()` treated any `CARGO` environment as an external-subcommand launch.** `cargo run` and other Cargo-launched children also export `CARGO`, so a direct-equivalent `cargo-cleanme cleanme` under `cargo run` lost the operator's bounded ROOT and widened to Routine cleanup. | **Fixed in this pass (C065 D2), 2027-01-01.** `launched_by_cargo` requires `CARGO` set and `CARGO_MANIFEST_DIR`, `CARGO_MANIFEST_PATH` and `CARGO_PKG_NAME` all absent (`src/cli.rs:933-938`), preferring a false negative (bounded ROOT) over a false positive (machine scope); pinned at `src/cli.rs:2776`, `:2797` and `tests/cli_contract.rs:394`. |
+| D116 | **`architecture/06-discovery-state.md` described Windows broad-root names as matched by final component.** The prose said a profile path such as `C:\Users\Alice` would be caught as broad; the code matched the final name at any depth rather than requiring a direct child of a drive/share root. | **Fixed in this pass (C066 D12), 2027-01-01.** The code now requires a direct child of a drive or share root (`src/discovery_state.rs:541-590`, `:572-574`) and the deep dive records that rule; the `#[cfg(windows)]` test at `:1607` is unexecuted on the Linux host. |
+| D117 | **`packaging/install.sh` claimed `~/.curlrc` injection was disabled while `--disable` was not the first option.** A `.curlrc` could still inject transfer options despite the header. | **Fixed in this pass (C066 D5), 2027-01-01.** `--disable` is passed first (`packaging/install.sh:309-313`); the header (`:15-17`) and the installer guard now state and enforce the ordering, with `case_curlrc_is_ignored` (`packaging/tests/test_installers.py:1973`). |
+| D118 | **`scripts/validate-staged-release.py` check 5 claimed an unmeasurable glibc floor is a failed claim while the code only noted it.** The comment promised fail-closed behaviour the check did not implement. | **Fixed in this pass (C066 D9), 2027-01-01.** `glibc_floor` raises `LookupError` (`scripts/validate-staged-release.py:150`) and `check_glibc_evidence` fails on an absent or unmeasurable floor (`:189`, called at `:368`); self-tests at `scripts/check-staged-validation-contract.py:689-804`. |
 
 ### Claims checked and found correct
 

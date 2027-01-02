@@ -249,8 +249,20 @@ def self_test() -> int:
         check_identity(impossible),
         True,
     )
-    if check_identity(good_tag) and git("rev-parse", "--verify", f"refs/tags/{good_tag}^{{commit}}").returncode == 0:
-        print(f"  ok   the real tag {good_tag} is accepted for this revision")
+    resolved_tag = git("rev-parse", "--verify", f"refs/tags/{good_tag}^{{commit}}")
+    if resolved_tag.returncode == 0:
+        # `check_identity` returns a list of problems, so the old truthiness
+        # check printed "ok accepted" exactly when the tag was rejected and
+        # never recorded a failure. Pass the tag's own revision as the release
+        # revision: the claim is that a release staged from the tagged commit
+        # is accepted, which stays true while the working tree moves ahead.
+        expect(
+            f"the real tag {good_tag} is accepted for its own revision",
+            check_identity(good_tag, resolved_tag.stdout.strip()),
+            False,
+        )
+    else:
+        print(f"  skip real tag case: {good_tag} is not present in this repository")
 
     # The manifest binding is checked against a real staged manifest, because
     # its field names are the contract and asserting against a made-up document
