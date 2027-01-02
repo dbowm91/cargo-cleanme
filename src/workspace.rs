@@ -1657,41 +1657,59 @@ pub(crate) fn source_tree_dirs(workspaces: &[ResolvedWorkspace]) -> Vec<PathBuf>
     dirs
 }
 
+/// Every resolved workspace's package roots plus its own root.
+///
+/// A conventional `<package>/target` beside any of these directories is Cargo
+/// output and stays cleanable. The workspace root is included so a virtual
+/// workspace's `<ws>/target` and a root package's `<ws>/target` are exempt.
+pub(crate) fn conventional_target_roots(workspaces: &[ResolvedWorkspace]) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    for ws in workspaces {
+        roots.extend(owned_package_roots(ws));
+        roots.push(ws.root.clone());
+    }
+    roots.sort();
+    roots.dedup();
+    roots
+}
+
 /// This is the mirror of the structural `contains` check: that one refuses an output root that contains a member source tree; this refuses a root inside a package.
 /// Cargo clean removes its contents, including checked-in files. The package may be unresolved,
-/// so inspect on-disk ancestors too, stopping at the owner workspace root.
+/// so inspect on-disk ancestors too, and consult every resolved workspace so a root inside a
+/// non-owner's package tree is refused as well. The walk includes the workspace root itself, so
+/// a custom output root directly inside a root package (`<ws>/assets`) is not an artifact.
 pub(crate) fn nested_package_overlap(
     covering: &[PathBuf],
-    workspace_root: &Path,
-    package_roots: &[PathBuf],
+    workspaces: &[ResolvedWorkspace],
+    conventional_targets: &[PathBuf],
 ) -> bool {
     covering.iter().any(|root| {
-        // `<package>/target` of a member, or of a package Cargo refused and
-        // named this workspace, is that package's Cargo output. `cargo clean
-        // --target-dir` removes that directory only. An arbitrary path inside
-        // the package (`lib1/assets`, `lib1/src`) stays refused: that is the
-        // shape that deleted checked-in files.
-        if is_owned_conventional_target(root, package_roots) {
+        // `<package>/target` of a member, of a package Cargo refused and
+        // named a workspace, or of the workspace root itself, is that package's
+        // Cargo output. `cargo clean --target-dir` removes that directory only.
+        // An arbitrary path inside the package (`lib1/assets`, `assets`) stays
+        // refused: that is the shape that deleted checked-in files.
+        if is_owned_conventional_target(root, conventional_targets) {
             return false;
         }
-        if !strictly_below(workspace_root, root) {
-            return false;
-        }
-        let mut dir = root.parent();
-        while let Some(candidate) = dir {
-            if candidate == workspace_root {
-                break;
+        workspaces.iter().any(|workspace| {
+            if !strictly_below(&workspace.root, root) {
+                return false;
             }
-            // The walk never leaves the owning workspace's tree.
-            if !candidate.starts_with(workspace_root) {
-                break;
+            let mut dir = root.parent();
+            while let Some(candidate) = dir {
+                if is_package_directory(candidate) {
+                    return true;
+                }
+                // Check the workspace root before stopping: it can itself be
+                // the package directory holding the custom output root.
+                if candidate == workspace.root || !candidate.starts_with(&workspace.root) {
+                    break;
+                }
+                dir = candidate.parent();
             }
-            if is_package_directory(candidate) {
-                return true;
-            }
-            dir = candidate.parent();
-        }
-        false
+            false
+        })
     })
 }
 
@@ -1969,6 +1987,7 @@ fn classify_group(
     uncertain_ws: &HashSet<usize>,
     uncertain_aliases: &[PathBuf],
     source_dirs: &[PathBuf],
+    conventional_targets: &[PathBuf],
 ) -> RawGroup {
     let mut physicals: Vec<PathBuf> = idxs.iter().map(|i| nodes[*i].physical.clone()).collect();
     physicals.sort();
@@ -2008,14 +2027,12 @@ fn classify_group(
             || (!is_workspace_output_path(c, workspaces) && inside_source_tree_dirs(c, source_dirs))
             || inside_package_source_on_disk(c)
     });
-    // A covering root that lives *inside* a package directory. The
-    // resolved members cannot see this shape — Cargo refuses a nested
-    // package that is not a workspace member, so the victim is exactly
-    // the package the universe does not contain. Any owner is enough.
-    let nested_source_overlap = owners.iter().any(|owner| {
-        let ws = &workspaces[*owner];
-        nested_package_overlap(&covering, &ws.root, &owned_package_roots(ws))
-    });
+    // A covering root that lives *inside* a package directory. Every resolved
+    // workspace is consulted, not only the group's owners: a root inside a
+    // non-owner workspace's package tree is just as destructive to that
+    // package's checked-in files. The package may also be unresolved on disk,
+    // so the helper inspects ancestors as well.
+    let nested_source_overlap = nested_package_overlap(&covering, workspaces, conventional_targets);
     source_overlap |= nested_source_overlap;
     let ownership = if source_overlap {
         OutputOwnershipClass::Uncertain
@@ -2056,6 +2073,9 @@ pub fn build_groups(workspaces: &[ResolvedWorkspace]) -> Vec<RawGroup> {
     // same for every group, so they are computed once here rather than once
     // per group and covering root.
     let source_dirs = source_tree_dirs(workspaces);
+    // Conventional `<package>/target` roots are also independent of the group,
+    // so they are collected once per scan for the package-directory guard.
+    let conventional_targets = conventional_target_roots(workspaces);
     // A root that contributes no node (symlink, no physical identity) is
     // invisible to the union-find above, yet it can still point into a group.
     // Exclusivity is therefore per group: only a group overlapped by an
@@ -2068,6 +2088,7 @@ pub fn build_groups(workspaces: &[ResolvedWorkspace]) -> Vec<RawGroup> {
             &uncertain_ws,
             &uncertain_aliases,
             &source_dirs,
+            &conventional_targets,
         ));
     }
     // Deterministic order by display path.
@@ -5698,6 +5719,144 @@ mod tests {
     }
 
     #[test]
+    fn an_output_root_inside_its_own_root_package_is_never_private() {
+        // The workspace root itself can be a package directory. A
+        // custom target dir directly under it (`<root>/assets`) lies inside
+        // that package, so cleaning it would remove checked-in files there.
+        let d = tempfile::tempdir().unwrap();
+        let ws_root = std::fs::canonicalize(d.path()).unwrap().join("ws");
+        let output = ws_root.join("assets");
+        std::fs::create_dir_all(&output).unwrap();
+        std::fs::write(
+            ws_root.join("Cargo.toml"),
+            b"[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(output.join("keep.txt"), b"KEEP\n").unwrap();
+
+        let ws = workspace_with_output(&ws_root, vec![ws_root.clone()], Some(output), false);
+        let groups = build_groups(std::slice::from_ref(&ws));
+        assert_eq!(groups.len(), 1, "{groups:?}");
+        assert_eq!(
+            groups[0].ownership,
+            OutputOwnershipClass::Uncertain,
+            "an output root inside the root package's directory is not an artifact"
+        );
+        assert!(groups[0].source_overlap);
+        assert!(groups[0].nested_source_overlap);
+        assert!(
+            !crate::cleanup::covering_is_authorized(
+                groups[0].ownership,
+                &groups[0].covering,
+                &ws_root,
+                &[],
+            )
+            .unwrap()
+        );
+    }
+
+    #[test]
+    fn an_output_root_inside_another_workspaces_package_is_never_private() {
+        // A non-owner workspace's package tree is just as destructive.
+        // A's target-dir points into B's package root, and cleaning it would
+        // remove B's checked-in files.
+        let d = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(d.path()).unwrap();
+        let owner_root = base.join("owner");
+        let victim_root = base.join("victim");
+        let victim_target = victim_root.join("target");
+        let output = victim_root.join("assets");
+        std::fs::create_dir_all(&owner_root).unwrap();
+        std::fs::create_dir_all(&victim_target).unwrap();
+        std::fs::create_dir_all(&output).unwrap();
+        std::fs::write(
+            victim_root.join("Cargo.toml"),
+            b"[package]\nname = \"victim\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(output.join("keep.txt"), b"KEEP\n").unwrap();
+        let canonical_output = std::fs::canonicalize(&output).unwrap();
+
+        let owner =
+            workspace_with_output(&owner_root, vec![owner_root.clone()], Some(output), false);
+        let victim = workspace_with_output(
+            &victim_root,
+            vec![victim_root.clone()],
+            Some(victim_target),
+            false,
+        );
+        let groups = build_groups(&[owner, victim]);
+        let group = groups
+            .iter()
+            .find(|g| g.covering.contains(&canonical_output))
+            .unwrap_or_else(|| panic!("the output group must exist: {groups:?}"));
+        assert_eq!(
+            group.ownership,
+            OutputOwnershipClass::Uncertain,
+            "an output root inside a non-owner workspace's package is not an artifact"
+        );
+        assert!(group.source_overlap);
+        assert!(group.nested_source_overlap);
+        assert!(
+            !crate::cleanup::covering_is_authorized(group.ownership, &group.covering, &base, &[],)
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn nested_package_overlap_checks_root_packages_and_non_owners() {
+        // Direct contract of the helper: the walk includes the workspace root
+        // and consults every resolved workspace, while an owned conventional
+        // `<package>/target` remains exempt.
+        let d = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(d.path()).unwrap();
+        let ws_root = base.join("ws");
+        let victim = base.join("victim");
+        std::fs::create_dir_all(ws_root.join("assets")).unwrap();
+        std::fs::create_dir_all(victim.join("assets")).unwrap();
+        std::fs::create_dir_all(victim.join("target")).unwrap();
+        std::fs::write(
+            ws_root.join("Cargo.toml"),
+            b"[package]\nname = \"ws\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            victim.join("Cargo.toml"),
+            b"[package]\nname = \"victim\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        let owner = workspace_with_output(&ws_root, vec![ws_root.clone()], None, false);
+        let other = workspace_with_output(&victim, vec![victim.clone()], None, false);
+        let workspaces = [owner, other];
+        let targets = conventional_target_roots(&workspaces);
+
+        assert!(
+            nested_package_overlap(
+                std::slice::from_ref(&ws_root.join("assets")),
+                &workspaces,
+                &targets,
+            ),
+            "a custom output inside the workspace root package is nested"
+        );
+        assert!(
+            nested_package_overlap(
+                std::slice::from_ref(&victim.join("assets")),
+                &workspaces,
+                &targets,
+            ),
+            "a custom output inside a non-owner workspace's package is nested"
+        );
+        assert!(
+            !nested_package_overlap(
+                std::slice::from_ref(&ws_root.join("target")),
+                &workspaces,
+                &targets,
+            ),
+            "the owned conventional target stays exempt"
+        );
+    }
+
+    #[test]
     fn the_ordinary_target_directory_is_not_a_nested_package_overlap() {
         // The guard must not fire on the ordinary shape: `<ws>/target` is
         // inside the owning workspace's own package directory, and that is
@@ -7435,7 +7594,8 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let ws_root = d.path().join("ws");
         std::fs::create_dir_all(&ws_root).unwrap();
-        std::fs::write(ws_root.join("Cargo.toml"), "").unwrap();
+        // No root manifest: this test isolates unit aggregation, and a
+        // manifest would make <ws>/build a nested-package output.
         std::fs::write(ws_root.join("lib.rs"), "old").unwrap();
         let target = output_dir(&ws_root.join("target"), 4096);
         let build = output_dir(&ws_root.join("build"), 8192);
@@ -7489,7 +7649,8 @@ mod tests {
             let d = tempfile::tempdir().unwrap();
             let ws_root = d.path().join("ws");
             std::fs::create_dir_all(&ws_root).unwrap();
-            std::fs::write(ws_root.join("Cargo.toml"), "").unwrap();
+            // No root manifest so the custom build root is not nested in a
+            // package directory; this test isolates group collapse.
             std::fs::write(ws_root.join("lib.rs"), "old").unwrap();
             let (target, build) = match shape {
                 "equal" => {

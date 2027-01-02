@@ -240,10 +240,18 @@ fn collapse_resolved_protecting(
     mut resolved: Vec<ResolvedRoot>,
     protected: &[PathBuf],
 ) -> Vec<ResolvedRoot> {
-    // Sort and dedup by the reported spelling, so the surviving root of a
+    // Dedup by the reported spelling first, so the surviving root of a
     // duplicated pair is the one the per-surface implementations kept.
     resolved.sort_by(|a, b| a.spelling.cmp(&b.spelling));
     resolved.dedup_by(|a, b| a.spelling == b.spelling);
+    // Order by identity before the containment scan: a resolved ancestor must
+    // precede its descendants, or an unresolved descendant spelled through a
+    // symlinked prefix can sort before the ancestor and survive beside it.
+    resolved.sort_by(|a, b| {
+        a.identity
+            .cmp(&b.identity)
+            .then_with(|| a.spelling.cmp(&b.spelling))
+    });
     let mut collapsed: Vec<ResolvedRoot> = Vec::new();
     for root in resolved {
         if protected.contains(&root.identity)
@@ -254,6 +262,8 @@ fn collapse_resolved_protecting(
             collapsed.push(root);
         }
     }
+    // Keep the reported order stable and spelling-sorted for callers.
+    collapsed.sort_by(|a, b| a.spelling.cmp(&b.spelling));
     collapsed
 }
 
@@ -1075,6 +1085,36 @@ mod tests {
     fn worker_pool_is_bounded() {
         let threads = worker_threads();
         assert!((1..=8).contains(&threads));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn collapse_drops_an_unresolved_descendant_below_its_resolved_ancestor() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(dir.path()).unwrap();
+        let real = base.join("real");
+        fs::create_dir_all(&real).unwrap();
+        let link = base.join("link");
+        symlink(&real, &link).unwrap();
+        let sibling = base.join("sibling");
+        fs::create_dir_all(&sibling).unwrap();
+        let missing = link.join("missing");
+
+        let collapsed = collapse_outermost(vec![missing.clone(), real.clone(), sibling.clone()]);
+        let spellings: Vec<_> = collapsed.iter().map(|r| r.spelling.clone()).collect();
+        assert!(
+            spellings.contains(&real),
+            "the resolved ancestor must survive: {collapsed:?}"
+        );
+        assert!(
+            spellings.contains(&sibling),
+            "a disjoint root must survive: {collapsed:?}"
+        );
+        assert!(
+            !spellings.contains(&missing),
+            "the unresolved descendant must be dropped: {collapsed:?}"
+        );
     }
 
     #[test]

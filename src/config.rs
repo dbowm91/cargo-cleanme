@@ -282,7 +282,8 @@ fn escape_glob_literal(path: &str) -> Option<String> {
 /// Canonicalize only the leading literal prefix; preserve the glob suffix.
 /// Leave relative, unresolved, dangling-escape, or unescapable prefixes
 /// unchanged. Normalize and escape glob prefixes; keep filesystem spelling
-/// for literal paths. A trailing `\` is an escape only off Windows.
+/// for literal paths. In a glob prefix a trailing backslash is an escape only
+/// off Windows; literal paths trim platform separators only.
 fn dangling_trailing_escape(prefix: &str, backslash_escapes: bool) -> bool {
     backslash_escapes && prefix.ends_with('\\')
 }
@@ -309,10 +310,10 @@ pub fn canonical_policy_patterns(patterns: &[String]) -> Vec<String> {
 /// part of the name. Cutting at the first metacharacter would canonicalize
 /// only the part before it and leave the directory unresolved.
 fn canonical_literal_path(pattern: &str) -> Option<String> {
-    if dangling_trailing_escape(pattern, !std::path::is_separator('\\')) {
-        return None;
-    }
-    let bare = pattern.trim_end_matches(['/', '\\']);
+    // A literal path is never a glob: a trailing backslash on Unix is an
+    // ordinary filename character, not an escape. Only platform separators
+    // are trimmed.
+    let bare = pattern.trim_end_matches(std::path::is_separator);
     if bare.is_empty() || is_windows_drive_root(bare) || !Path::new(bare).is_absolute() {
         return Some(pattern.to_owned());
     }
@@ -1491,6 +1492,41 @@ mod tests {
             loaded.scan.unignore,
             vec![real],
             "the whole literal path must be canonicalized, bracket included"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_literal_unignore_ending_in_backslash_is_canonicalized() {
+        use std::os::unix::fs::symlink;
+        let d = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(d.path()).unwrap();
+        let name = format!("proj{}", '\\');
+        let real = base.join("real").join(&name);
+        fs::create_dir_all(&real).unwrap();
+        let link = base.join("link");
+        symlink(base.join("real"), &link).unwrap();
+        assert_ne!(
+            link.display().to_string(),
+            base.join("real").display().to_string(),
+            "the fixture needs a spelling that is not the canonical one"
+        );
+
+        let config = base.join("config.toml");
+        let spelled = link.join(&name);
+        fs::write(
+            &config,
+            format!(
+                "[scan]\nunignore = [{}]\n",
+                toml_string(&spelled.display().to_string())
+            ),
+        )
+        .unwrap();
+        let loaded = load(&config).unwrap();
+        assert_eq!(
+            loaded.scan.unignore,
+            vec![real],
+            "a literal path ending in a backslash must be canonicalized as a whole"
         );
     }
 

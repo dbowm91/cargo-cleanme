@@ -148,10 +148,15 @@ fn linked_worktrees_with_custom_outputs_are_proven_separately() {
     assert!(linked.join(".git").is_file());
     let settings = base.path().join("config.toml");
     fs::write(&settings, "").unwrap();
-    config(&primary, Path::new("local-build"));
-    config(&linked, Path::new("local-build"));
-    let first = artifact(&primary.join("local-build"));
-    let second = artifact(&linked.join("local-build"));
+    // A custom output directory inside a root package is withheld as
+    // nested in the package. Keep each worktree's independent output outside
+    // its package tree so the test exercises the separate-worktree proof.
+    let primary_output = projects.join("primary-build");
+    let linked_output = projects.join("linked-build");
+    config(&primary, &primary_output);
+    config(&linked, &linked_output);
+    let first = artifact(&primary_output);
+    let second = artifact(&linked_output);
     quiet(&primary, first.parent().unwrap());
     quiet(&linked, second.parent().unwrap());
     let independent = dry_run(&projects, &settings);

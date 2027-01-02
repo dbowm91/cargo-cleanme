@@ -197,10 +197,7 @@ impl ClassifiedRoots {
                         // text: a path of control characters must not be able
                         // to push the visible text past the bound by rendering
                         // shorter than it is.
-                        crate::report::escape_path_text(&path.display().to_string())
-                            .chars()
-                            .take(200)
-                            .collect::<String>()
+                        crate::report::bounded_escaped_text(&path.display().to_string(), 200)
                     })
                     .collect::<Vec<_>>();
                 let sample = if examples.is_empty() {
@@ -1469,6 +1466,29 @@ mod tests {
         assert!(diagnostics[1].contains("/home/user/.codex/worktrees/10"));
         assert!(!diagnostics[1].contains("/home/user/.codex/worktrees/11"));
         assert!(diagnostics.iter().all(|line| line.len() < 700));
+    }
+
+    /// An escape token straddling the 200-character bound must be
+    /// dropped whole, not cut into a dangling half-sequence.
+    #[test]
+    fn omission_examples_never_split_an_escape_token() {
+        let mut classified = ClassifiedRoots::default();
+        let path = format!("/{}\u{202e}tail", "a".repeat(195));
+        classified
+            .omitted
+            .push(AutomaticOmission::NotFound(PathBuf::from(path)));
+        let diagnostics = classified.omission_diagnostics();
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert!(
+            diagnostics[0].ends_with(&format!("/{}", "a".repeat(195))),
+            "the token must not fit past the bound and the prefix must be kept: {:?}",
+            diagnostics[0]
+        );
+        assert!(
+            !diagnostics[0].contains("\\u"),
+            "no partial escape token may survive: {:?}",
+            diagnostics[0]
+        );
     }
 
     /// A root omitted because it sits at a known-transient origin is omitted

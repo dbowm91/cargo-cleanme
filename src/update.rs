@@ -160,6 +160,22 @@ pub enum Provenance {
     UnprovableOwnership { detail: String },
 }
 
+/// Quote a Windows path argument for copy/paste when it contains shell
+/// metacharacters or whitespace. A trailing run of backslashes is doubled
+/// before the closing quote: Windows argv parsing treats a backslash before a
+/// quote as an escape, so an unescaped trailing backslash would swallow the
+/// closing quote.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn windows_quoted_path(text: &str) -> String {
+    let trailing = text.len() - text.trim_end_matches('\\').len();
+    let mut quoted = String::with_capacity(text.len() + trailing + 2);
+    quoted.push('"');
+    quoted.push_str(text);
+    quoted.push_str(&"\\".repeat(trailing));
+    quoted.push('"');
+    quoted
+}
+
 impl Provenance {
     /// A short, stable, machine-readable code for JSON output.
     pub fn code(&self) -> &'static str {
@@ -179,11 +195,11 @@ impl Provenance {
         #[cfg(windows)]
         {
             // A Windows file name cannot contain a double quote, so quoting the
-            // whole path is sufficient.
+            // whole path is sufficient once trailing backslashes are doubled.
             if text.chars().any(|c| {
                 c.is_whitespace() || matches!(c, '&' | '|' | '<' | '>' | '^' | '%' | '(' | ')')
             }) {
-                format!("\"{text}\"")
+                windows_quoted_path(&text)
             } else {
                 text
             }
@@ -2173,6 +2189,17 @@ mod tests {
                 .as_str()
             )
         );
+    }
+
+    #[test]
+    fn windows_quoted_path_doubles_trailing_backslashes() {
+        assert_eq!(windows_quoted_path("my tools"), "\"my tools\"");
+        assert_eq!(
+            windows_quoted_path(r"\\server\My Share\"),
+            r#""\\server\My Share\\""#
+        );
+        assert_eq!(windows_quoted_path(r"C:\dir\\"), r#""C:\dir\\\\""#);
+        assert_eq!(windows_quoted_path(r"C:\plain"), r#""C:\plain""#);
     }
 
     #[test]

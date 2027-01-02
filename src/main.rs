@@ -1496,30 +1496,10 @@ const SANITIZED_PATH_CHARS: usize = 200;
 ///
 /// Control characters are escaped and the text is bounded, so a path the
 /// operator did not choose cannot rewrite the report's own layout. The
-/// escaping is the shared one — the same routine the library's report and
-/// selection surfaces use.
+/// escaping and the source-character bound are the shared helper the
+/// library's report and policy surfaces use too.
 fn sanitize_path_text(path: &str) -> String {
-    let escaped = cargo_cleanme::report::escape_path_text(path);
-    if escaped.chars().count() <= SANITIZED_PATH_CHARS {
-        return escaped.into_owned();
-    }
-    // Cut between source characters, never inside an escaped control token:
-    // taking 200 escaped characters can split a token and leave the report
-    // with a dangling half-sequence. The escaped form of one character is at
-    // most eight characters, and the bound is fixed, so this loop is short.
-    let mut out = String::new();
-    let mut used = 0usize;
-    for c in path.chars() {
-        let source = c.to_string();
-        let piece = cargo_cleanme::report::escape_path_text(&source);
-        let width = piece.chars().count();
-        if used + width > SANITIZED_PATH_CHARS {
-            break;
-        }
-        out.push_str(&piece);
-        used += width;
-    }
-    out
+    cargo_cleanme::report::bounded_escaped_text(path, SANITIZED_PATH_CHARS)
 }
 
 /// Escape a path without the report bound, for commands whose output is the
@@ -1748,12 +1728,14 @@ fn absolutize_for_display(root: &std::path::Path) -> std::path::PathBuf {
 ///
 /// Every term is a thing the operator would otherwise need to read: rows
 /// (cleaned, previewed, simulated, skipped, failed), ownership the run could
-/// not prove, participants it reported out of scope, a scope block, a
-/// discovery diagnostic, and a failure. A report with none of them describes
-/// a run that found nothing and did nothing, which has one true sentence.
+/// not prove (unresolved participants and unproven roots), participants it
+/// reported out of scope, a scope block, a discovery diagnostic, and a
+/// failure. A report with none of them describes a run that found nothing and
+/// did nothing, which has one true sentence.
 fn report_has_nothing_to_report(report: &cargo_cleanme::cleanup::CleanReport) -> bool {
     report.results.is_empty()
         && report.unresolved_ownership.is_empty()
+        && report.unproven_roots.is_empty()
         && report.out_of_scope_unresolved == 0
         && report.scope_blocked.is_none()
         && report.failed == 0
@@ -2838,6 +2820,18 @@ mod tests {
         assert!(
             !report_has_nothing_to_report(&with_out_of_scope),
             "an out-of-scope unprovable is not the empty case"
+        );
+
+        let mut with_unproven_root = empty_report();
+        with_unproven_root
+            .unproven_roots
+            .push(cargo_cleanme::domain::UnprovenRoot {
+                root: std::path::PathBuf::from("/tmp/project"),
+                detail: "root coverage could not be proven".to_string(),
+            });
+        assert!(
+            !report_has_nothing_to_report(&with_unproven_root),
+            "an unproven root is not the empty case"
         );
 
         let mut with_failure = empty_report();

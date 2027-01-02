@@ -2,8 +2,8 @@
 
 > Component deep dive · part of the [architecture overview](overview.md)
 
-`src/workspace.rs` — 7908 lines: 2835 production, 5053 inline `#[cfg(test)]`,
-99 `#[test]` functions. The test module begins at `workspace.rs:2856`.
+`src/workspace.rs` — 8069 lines: 2856 production, 5193 inline `#[cfg(test)]`,
+102 `#[test]` functions. The test module begins at `workspace.rs:2877`.
 
 It is the bridge between "we found some `Cargo.toml` files" and "we know which
 physical bytes we are allowed to touch". Everything downstream of it — grouping,
@@ -23,18 +23,18 @@ The production half imports exactly three things from the crate
 `progress::{ProgressObserver, ScanPhase}` to report gate transitions without
 knowing the renderer, and `traverse` — path helpers (`traverse::absolute_or_raw` at `workspace.rs:38`,
 `traverse::canonical_or_raw` at `workspace.rs:483`, `traverse::path_is_symlink`
-at `workspace.rs:418`, `:1890`), target measurement
-(`traverse::measure_many_targets` at `workspace.rs:2384`, with
-`traverse::TargetStats` at `:2389`), and source activity
-(`traverse::inventory_member_roots_activity` at `workspace.rs:2833-2835`).
+at `workspace.rs:418`, `:1908`), target measurement
+(`traverse::measure_many_targets` at `workspace.rs:2405`, with
+`traverse::TargetStats` at `:2410`), and source activity
+(`traverse::inventory_member_roots_activity` at `workspace.rs:2854-2856`).
 Plus four fully-qualified `crate::domain::elapsed_nanos` uses
-(`workspace.rs:701`, `:801`, `:2260`, `:2386`).
+(`workspace.rs:701`, `:803`, `:2283`, `:2409`).
 
 **Does not own:**
 
 - **Activity / inactivity.** Source recency comes from `traverse::workspace_member_activity`
-  (`workspace.rs:2211-2212`); byte sizing and output recency come from
-  `traverse::measure_many_targets` (`workspace.rs:2031`). This module decides
+  (`workspace.rs:2280`); byte sizing and output recency come from
+  `traverse::measure_many_targets` (`workspace.rs:2405`). This module decides
   *whether to ask* and *what the answer means for a group*, never the answer.
 - **Deletion.** Nothing here removes a byte. `cleanup.rs` invokes `cargo clean`.
 - **Cargo configuration semantics.** The module doc states it outright
@@ -42,24 +42,24 @@ Plus four fully-qualified `crate::domain::elapsed_nanos` uses
   Cargo. The only parsing of Cargo output is JSON — with exactly one narrow
   parse of a Cargo *message* (§4, `believed_workspace_manifest`).
 - **Reporting.** This module produces `PhysicalOutputGroup`; the report-facing
-  `EligibleOutputGroup` is built in `main.rs:2177-2186`.
+  `EligibleOutputGroup` is built in `main.rs:2159-2168`.
 
 **The workspace → cleanup edge is one-way, and in this file it is test-only.**
 The production half of `workspace.rs` contains *zero* references to
-`crate::cleanup`. The two calls are at `workspace.rs:4983` and `:5918`
+`crate::cleanup`. The two calls are at `workspace.rs:5004` and `:6077`
 (`crate::cleanup::covering_is_authorized`), both inside the test module,
 asserting that source-overlapping groups are refused even by the most
 permissive caller.
 So the dependency direction that [the overview](overview.md) calls out is
-`cleanup → workspace` in production (`src/cleanup.rs:3991` resolves,
-`src/cleanup.rs:4042` groups, `src/cleanup.rs:4047` analyses, `cleanup.rs:4057` builds
-units, `src/cleanup.rs:4327` refreshes a root manifest, `src/cleanup.rs:4865` re-maps
-groups, `src/cleanup.rs:4898` reduces the covering union, `src/cleanup.rs:5246` reads
+`cleanup → workspace` in production (`src/cleanup.rs:3976` resolves,
+`src/cleanup.rs:4027` groups, `src/cleanup.rs:4032` analyses, `cleanup.rs:4042` builds
+units, `src/cleanup.rs:4312` refreshes a root manifest, `src/cleanup.rs:4850` re-maps
+groups, `src/cleanup.rs:4883` reduces the covering union, `src/cleanup.rs:5232` reads
 member roots) plus a test-only back-reference. There is no cycle and no
 production import from `workspace` into `cleanup`.
 
-Call sites in the read-only scan: `main.rs:1956` (runner), `main.rs:1957`
-(`resolve_workspaces`), `main.rs:2145` (`build_groups`), `main.rs:2161`
+Call sites in the read-only scan: `main.rs:1938` (runner), `main.rs:1939`
+(`resolve_workspaces`), `main.rs:2127` (`build_groups`), `main.rs:2143`
 (`analyze_groups`).
 
 ---
@@ -76,7 +76,7 @@ methods. Nothing else in the file is reachable from outside.
 | `ProcessOutput` | `struct { success: bool, code: Option<i32>, stdout: Vec<u8>, stderr: Vec<u8> }` (`:22-27`) | A cargo subprocess result. Raw `Vec<u8>` on both streams, so a non-UTF-8 filename in cargo's output cannot break the decoder. Failed locate/metadata stderr is converted to a bounded causal excerpt (`workspace.rs:336-346`). |
 | `CargoRunner` | `trait { fn run(&self, cwd: &Path, args: &[OsString]) -> io::Result<ProcessOutput> }` (`:29-31`) | The project's only external-process boundary. No supertraits, no associated types. |
 | `SystemCargoRunner` | `struct SystemCargoRunner;` (`:63`) | The real implementation. Zero-sized. |
-| `refresh_workspace_from_root_manifest` | `(root_manifest: &Path, runner: &dyn CargoRunner, counters, diagnostics, observer) -> Option<ResolvedWorkspace>` (`:44-61`) | Re-resolve one *known* root directly through `cargo metadata`: one process, no `locate-project`. Never discovers anything. Used by the cleanup final proof (`src/cleanup.rs:4327`). |
+| `refresh_workspace_from_root_manifest` | `(root_manifest: &Path, runner: &dyn CargoRunner, counters, diagnostics, observer) -> Option<ResolvedWorkspace>` (`:44-61`) | Re-resolve one *known* root directly through `cargo metadata`: one process, no `locate-project`. Never discovers anything. Used by the cleanup final proof (`src/cleanup.rs:4312`). |
 
 ### Resolution
 
@@ -95,27 +95,27 @@ methods. Nothing else in the file is reachable from outside.
 
 | Item | Signature | Contract |
 |---|---|---|
-| `outermost` | `(roots: &[PathBuf]) -> Vec<PathBuf>` (`:1770-1788`) | Collapse a root set to its minimal non-nested antichain, sorted. The primitive that makes "counted once" possible. |
-| `build_groups` | `(workspaces: &[ResolvedWorkspace]) -> Vec<RawGroup>` (`:2051-2076`) | Union-find over canonical physical roots; assigns an `OutputOwnershipClass` to each connected component. |
-| `RawGroup` | `struct { physicals, covering, display, owners: Vec<usize>, ownership, source_overlap }` (`:2079-2096`) | Pre-measurement group. `owners` are indices into the caller's `workspaces` slice, not IDs. |
-| `has_artifact_entries` | `(path: &Path) -> Option<bool>` (`:2100-2103`) | `Some(true)` if the directory has ≥1 entry, `Some(false)` if empty, `None` if unreadable. One `read_dir` + one `next()`. |
-| `GroupAnalysisInput` | `struct { group: RawGroup, owner_workspaces: Vec<ResolvedWorkspace> }` (`:2105-2108`) | **Dead.** Declared, never constructed, never referenced anywhere in `src/` or `tests/`. `analyze_groups_detailed` does not take it — see §7. |
-| `workspace_member_roots` | `(ws: &ResolvedWorkspace) -> Vec<PathBuf>` (`:2110-2115`) | Member `source_root`s, deduped, passed through `outermost`. Also used by `src/cleanup.rs:5246`. |
-| `GroupSkipReason` | 7-variant enum (`:2119-2127`) + `detail(self) -> &'static str` (`workspace.rs:2130-2140`) | Why a group produced no candidate. Full table in §7. |
-| `GroupOutcome` | `struct { group: RawGroup, measured: Option<PhysicalOutputGroup>, skip: Option<GroupSkipReason> }` (`:2149-2153`) | One per input group, in input order. Exactly one of `measured`/`skip` is `Some`. |
-| `analyze_groups_detailed` | 8 params `-> Vec<GroupOutcome>` (`:2554-2586`) | **The real implementation.** Fail-fast gate pipeline. |
-| `analyze_groups` | identical params `-> Vec<PhysicalOutputGroup>` (`:2592-2622`) | **Delegates** to `analyze_groups_detailed`, drops outcomes with no `measured`, sorts by bytes descending then `display_path`. Used by the read-only scan. |
-| `map_workspace_groups` | `(ws: &ResolvedWorkspace, groups: &[RawGroup]) -> Vec<usize>` (`:2637-2639`) | The inverse direction: which group indices this workspace's `OutputSet` can touch. |
+| `outermost` | `(roots: &[PathBuf]) -> Vec<PathBuf>` (`:1788-1806`) | Collapse a root set to its minimal non-nested antichain, sorted. The primitive that makes "counted once" possible. |
+| `build_groups` | `(workspaces: &[ResolvedWorkspace]) -> Vec<RawGroup>` (`:2068-2097`) | Union-find over canonical physical roots; assigns an `OutputOwnershipClass` to each connected component. |
+| `RawGroup` | `struct { physicals, covering, display, owners: Vec<usize>, ownership, source_overlap, nested_source_overlap }` (`:2100-2117`) | Pre-measurement group. `owners` are indices into the caller's `workspaces` slice, not IDs. |
+| `has_artifact_entries` | `(path: &Path) -> Option<bool>` (`:2121-2124`) | `Some(true)` if the directory has ≥1 entry, `Some(false)` if empty, `None` if unreadable. One `read_dir` + one `next()`. |
+| `GroupAnalysisInput` | `struct { group: RawGroup, owner_workspaces: Vec<ResolvedWorkspace> }` (`:2126-2129`) | **Dead.** Declared, never constructed, never referenced anywhere in `src/` or `tests/`. `analyze_groups_detailed` does not take it — see §7. |
+| `workspace_member_roots` | `(ws: &ResolvedWorkspace) -> Vec<PathBuf>` (`:2131-2136`) | Member `source_root`s, deduped, passed through `outermost`. Also used by `src/cleanup.rs:5232`. |
+| `GroupSkipReason` | 7-variant enum (`:2140-2148`) + `detail(self) -> &'static str` (`workspace.rs:2151-2161`) | Why a group produced no candidate. Full table in §7. |
+| `GroupOutcome` | `struct { group: RawGroup, measured: Option<PhysicalOutputGroup>, skip: Option<GroupSkipReason> }` (`:2170-2174`) | One per input group, in input order. Exactly one of `measured`/`skip` is `Some`. |
+| `analyze_groups_detailed` | 8 params `-> Vec<GroupOutcome>` (`:2575-2607`) | **The real implementation.** Fail-fast gate pipeline. |
+| `analyze_groups` | identical params `-> Vec<PhysicalOutputGroup>` (`:2613-2643`) | **Delegates** to `analyze_groups_detailed`, drops outcomes with no `measured`, sorts by bytes descending then `display_path`. Used by the read-only scan. |
+| `map_workspace_groups` | `(ws: &ResolvedWorkspace, groups: &[RawGroup]) -> Vec<usize>` (`:2658-2660`) | The inverse direction: which group indices this workspace's `OutputSet` can touch. |
 
 ### Units
 
 | Item | Signature | Contract |
 |---|---|---|
-| `AffectedGroup` | `struct { display, covering, ownership, kinds: Vec<OutputRootKind>, measured, skip }` (`:2682-2691`) | One physical group as seen *through one workspace's* output set. |
-| `AffectedGroup::kind_label` | `(&self) -> String` (`:2695-2709`) | `"target"`, `"build"`, `"target+build"`, or `"output"` when there are no kinds. **Not compile-checked** — the final `_` arm at `:2646` catches any future kind instead of failing the build. |
-| `CleanupUnit` | `struct { workspace_idx, id, root, root_manifest, output, capability, groups, unmapped, covering, bytes }` (`:2719-2732`) | One `cargo clean` invocation's full footprint. |
-| `CleanupUnit::fully_measured` | `(&self) -> bool` (`:2736-2738`) | `unmapped.is_empty() && groups.iter().all(\|g\| g.measured.is_some())`. |
-| `build_cleanup_units` | `(workspaces, outcomes: &[GroupOutcome]) -> Vec<CleanupUnit>` (`:2746-2817`) | One unit per workspace that has ≥1 measured affected group. |
+| `AffectedGroup` | `struct { display, covering, ownership, kinds: Vec<OutputRootKind>, measured, skip }` (`:2703-2712`) | One physical group as seen *through one workspace's* output set. |
+| `AffectedGroup::kind_label` | `(&self) -> String` (`:2716-2730`) | `"target"`, `"build"`, `"target+build"`, or `"output"` when there are no kinds. **Not compile-checked** — the final `_` arm at `:2667` catches any future kind instead of failing the build. |
+| `CleanupUnit` | `struct { workspace_idx, id, root, root_manifest, output, capability, groups, unmapped, covering, bytes }` (`:2740-2753`) | One `cargo clean` invocation's full footprint. |
+| `CleanupUnit::fully_measured` | `(&self) -> bool` (`:2757-2759`) | `unmapped.is_empty() && groups.iter().all(\|g\| g.measured.is_some())`. |
+| `build_cleanup_units` | `(workspaces, outcomes: &[GroupOutcome]) -> Vec<CleanupUnit>` (`:2767-2838`) | One unit per workspace that has ≥1 measured affected group. |
 
 ---
 
@@ -131,17 +131,17 @@ One method. No associated types. The `: Sync` bound is what makes
 `std::thread::scope` legal in the bulk resolution phases below: one
 `&dyn CargoRunner` is shared across worker threads, exactly as
 `CleanupRunner: Sync` (`cleanup.rs:936`) already allows for the parallel proof
-refresh (`cleanup.rs:2967`). All six production `&dyn CargoRunner` sites
+refresh (`cleanup.rs:2952`). All six production `&dyn CargoRunner` sites
 (`:46`, `:513-520`, `:590`, `:703`, `:756`, `:1078`) share through the bound; the
-pre-existing `WorkspaceCleanupAdapter` (`cleanup.rs:4080-4094`) stays valid
+pre-existing `WorkspaceCleanupAdapter` (`cleanup.rs:4065-4079`) stays valid
 because the trait it adapts from is already `Sync`.
-`WorkspaceCleanupAdapter` (`cleanup.rs:4080-4094`) implements `CargoRunner` over
+`WorkspaceCleanupAdapter` (`cleanup.rs:4065-4079`) implements `CargoRunner` over
 a `&dyn CleanupRunner` so `cleanup.rs` can reuse this module's resolver without
 inheriting its unbounded trait. Identical method signatures, matching bounds.
 
 Because `run` takes `&self`, stateful fakes need interior mutability: this file's
-own doubles use `AtomicU64` (`CountingRunner`, `:3650`) and `Mutex`
-(`RecordingRunner`, `workspace.rs:7130`). Every test double is field-read-only or
+own doubles use `AtomicU64` (`CountingRunner`, `:3671`) and `Mutex`
+(`RecordingRunner`, `workspace.rs:7289`). Every test double is field-read-only or
 synchronized, so all of them satisfy the bound with no changes.
 
 ### What `SystemCargoRunner` actually runs
@@ -160,7 +160,7 @@ denied on the binary) is the only transport-level failure.
 
 Test fixtures isolate ambient redirects through the test-only
 `run_cargo_probe_isolated` (`:120-137`), which removes `CARGO_TARGET_DIR` and
-`CARGO_BUILD_BUILD_DIR` before spawning. `IsolatedCargoRunner` (`:2918`) uses it
+`CARGO_BUILD_BUILD_DIR` before spawning. `IsolatedCargoRunner` (`:2939`) uses it
 so a CI sandbox's global override cannot redirect a fixture out of its
 temporary tree; production deliberately inherits both variables so the probe
 and cleanup agree.
@@ -189,22 +189,22 @@ directory — the `fixture/Cargo.toml` + cwd `fixture/` defect documented at
 lexically absolutizes against the process cwd without resolving symlinks.
 `cleanup.rs` adds `--profile` / `--package` and a frozen environment via
 `run_with_env` on its own trait; `cargo clean` builds its command through
-`workspace::cargo_command` (`cleanup.rs:1429`), not through the resolver.
+`workspace::cargo_command` (`cleanup.rs:1414`), not through the resolver.
 
 ### Why this trait costs 5053 lines of tests
 
 Every external process crosses this one method, so a fake can substitute for all
-of Cargo. The test doubles in this file — `IsolatedCargoRunner` (`:2918`),
-`FailingCargo` (`:3079`), `RelativeMemberRunner` (`:3310`), `FakeCargo` (`:3371`),
-`JsonRunner` (`:3456`), `RootTargetRunner` (`:3533`), `CountingRunner`
-(`:3650`), `MemberFirstFails` (`:3968`), the scenario-local `RecordingRunner`
-(`:4288`, `:7130`, `:7763`), `SplitRunner` (`:4369`), `FailMetadata` (`:4487`),
-`CountingFailRunner` (`:4567`), `SleepRunner` (`:4636`), `OrderRunner`
-(`:4712`), `TwoWsRunner` (`:4797`), `FailFirstRunner` (`:4866`),
-`BelievesRunner` (`:4986`), `BelievesOrphanRunner` (`:5087`),
-`RefusedRunner` (`:5321`), `MetadataFailRunner` (`:5366`), `RefusingRunner`
-(`:7818`), `BrokenRunner` (`:7836`), `GarbageRunner` (`:7848`), and
-`FixedRunner` (`:7869`) — plus `ForwardFixture` (`:7091`), the recording fixture
+of Cargo. The test doubles in this file — `IsolatedCargoRunner` (`:2939`),
+`FailingCargo` (`:3100`), `RelativeMemberRunner` (`:3331`), `FakeCargo` (`:3392`),
+`JsonRunner` (`:3477`), `RootTargetRunner` (`:3554`), `CountingRunner`
+(`:3671`), `MemberFirstFails` (`:3989`), the scenario-local `RecordingRunner`
+(`:4309`, `:7289`, `:7924`), `SplitRunner` (`:4390`), `FailMetadata` (`:4508`),
+`CountingFailRunner` (`:4588`), `SleepRunner` (`:4657`), `OrderRunner`
+(`:4733`), `TwoWsRunner` (`:4818`), `FailFirstRunner` (`:4887`),
+`BelievesRunner` (`:5007`), `BelievesOrphanRunner` (`:5108`),
+`RefusedRunner` (`:5342`), `MetadataFailRunner` (`:5387`), `RefusingRunner`
+(`:7979`), `BrokenRunner` (`:7997`), `GarbageRunner` (`:8009`), and
+`FixedRunner` (`:8030`) — plus `ForwardFixture` (`:7250`), the recording fixture
 for the real-argument-shape case, and a large number of hand-built
 `ResolvedWorkspace` values exercise resolution, grouping, and units with no
 subprocess at all. That is the seam paying for itself, and it is the same seam
@@ -222,11 +222,11 @@ hold*.
 
 That risk is not hypothetical in this file, and the module has already been
 corrected for it. `a_relative_root_resolves_the_same_workspaces_as_its_absolute_spelling`
-(`:7192`) uses `IsolatedCargoRunner` and the *real* Cargo, with the reason stated
-in its own doc comment (`:6285-6290`): a stub that ignores the manifest path
+(`:7351`) uses `IsolatedCargoRunner` and the *real* Cargo, with the reason stated
+in its own doc comment (`:6444-6449`): a stub that ignores the manifest path
 would not have detected the C015 defect. The test module's most recent
 deliberate design choice is therefore to add a *real*-Cargo case and a premise
-assertion (`RecordingRunner` asserts `!seen.is_empty()` at `workspace.rs:7171-7174` with the
+assertion (`RecordingRunner` asserts `!seen.is_empty()` at `workspace.rs:7330-7333` with the
 message "the locate path was never exercised, so nothing was proven") rather
 than to trust the fake.
 
@@ -331,18 +331,18 @@ the unresolved set stay those of sequential evaluation.
 Locate does not. A workspace whose root manifest was discovered pays one
 `locate-project` for that root. Members metadata names are not located, in
 either input order (`n_member_workspace_requires_one_metadata_regardless_of_order`,
-`:4101-4102`). Sibling members whose root manifest is absent from the input are
+`:4122-4123`). Sibling members whose root manifest is absent from the input are
 still both located, because ancestry is not membership
-(`repeated_members_invoke_metadata_once`, `:3474`): two locates, one
+(`repeated_members_invoke_metadata_once`, `:3495`): two locates, one
 metadata. A nested manifest metadata does not name is located
 (`nested_non_member_is_located_when_metadata_does_not_name_it`). A failed
 metadata result covers nothing, so the members are still located
 (`metadata_failure_does_not_cover_member_manifests`).
 `shared_failing_root_reaccounts_metadata_per_manifest_from_one_spawn`
-(`:4389`) still pins one actual metadata spawn and two accounted calls.
-`resolution_overlaps_locate_spawns` (`:4467`) proves wave-1 spawns overlap
+(`:4410`) still pins one actual metadata spawn and two accounted calls.
+`resolution_overlaps_locate_spawns` (`:4488`) proves wave-1 spawns overlap
 (peak concurrency ≥ 2 on multi-core hosts), and
-`mixed_locate_and_metadata_failures_keep_manifest_order` (`:4535`) pins
+`mixed_locate_and_metadata_failures_keep_manifest_order` (`:4556`) pins
 diagnostic order. `cargo_locate_calls` counts spawned locates. It is a
 stderr `--stats` counter, not a machine-contract field.
 
@@ -354,7 +354,7 @@ forms, and one metadata runs against the **root** manifest. If a member's
 locate *fails*, nothing is seeded for it and the later root manifest's success
 still repairs the coverage for the members it lists:
 `failed_member_first_is_cleared_by_later_authoritative_workspace_metadata`
-(`:3791`) asserts `coverage.unresolved.is_empty()` **and**
+(`:3812`) asserts `coverage.unresolved.is_empty()` **and**
 `cargo_failures == 1` — the failed attempt's diagnostic is deliberately *not*
 retracted.
 
@@ -419,11 +419,11 @@ transport, unparseable output, and a lost worker record `("locate", Unproven)`
 (`:873`, `:895-900`, `:913`); a Cargo-reported locate failure records
 `("locate", RefusedByCargo)` (`:885-888`); the unreachable "no resolution group"
 branch records `("identity", Unproven)` (`:951`); metadata failures record
-`("metadata", Unproven)` (`:1900`, `:1004-1012`). The ledger reads that map back with
+`("metadata", Unproven)` (`:1918`, `:1004-1012`). The ledger reads that map back with
 `("identity", Unproven)` as the fallback (`:1032-1044`). The rationale is in the
 comment at `:1032-1034`: a copy-edit to a diagnostic must not silently
 reclassify the stage or the merge behavior. Pinned by
-`unresolved_stage_is_recorded_not_parsed_from_message` (`:3212-3214`), whose premise
+`unresolved_stage_is_recorded_not_parsed_from_message` (`:3233-3235`), whose premise
 is a diagnostic containing neither "locate-project" nor "metadata" — a message
 substring match would have labelled it "identity".
 
@@ -444,7 +444,7 @@ clean`, not even `--dry-run`.
 > miss that claim proceed, and units that intersect it are
 > `skipped_output_claim`. An unbounded claim still blocks the current
 > boundary. On `--full` that boundary is the proven learned root (C047).
-> `split_unresolved_for_boundary` is `src/cleanup.rs:3859-3889`, and
+> `split_unresolved_for_boundary` is `src/cleanup.rs:3844-3874`, and
 > `out_of_anchor_poison_does_not_block_anchor` fails by construction against
 > the old whole-scope rule.
 
@@ -457,25 +457,25 @@ stays tolerant.
 Cargo refusal stays in `unresolved` for reporting. Outside the selected boundary
 it becomes an `out_of_scope` diagnostic; inside, it is a passenger when Cargo
 names a resolved workspace or a scope note otherwise. Both dispositions are
-report-only (`src/cleanup.rs:3877-3886`).
+report-only (`src/cleanup.rs:3862-3871`).
 
 `attribute_unknown` (`src/workspace.rs:562-588`) returns `PassengerOf` when a
 refused manifest names a workspace resolved in this run, otherwise `ScopeNote`
 (`believed_workspace_manifest`, `src/workspace.rs:486-499`). Other failure
 classes return `MergeAll`; cleanup blocks them only while the manifest may
-still be active (`src/cleanup.rs:3877-3882`). The capability is recorded at
+still be active (`src/cleanup.rs:3862-3867`). The capability is recorded at
 failure time, never inferred from message text. Missing or truncated workspace
 names fail closed to `ScopeNote` (`src/workspace.rs:558-587`).
 
 Pinned by `misconfigured_member_with_resolved_parent_still_blocks_but_attributes_as_passenger`
-(`src/workspace.rs:4984-5084`),
-`attribute_unknown_merges_every_unproven_class` (`src/workspace.rs:5074`),
+(`src/workspace.rs:5005-5105`),
+`attribute_unknown_merges_every_unproven_class` (`src/workspace.rs:5095`),
 `attribute_unknown_reports_refused_manifest_as_scope_note_without_naming_evidence`
-(`src/workspace.rs:5207-5230`),
+(`src/workspace.rs:5228-5251`),
 `attribute_unknown_assigns_refused_believed_manifest_to_resolved_island`
-(`src/workspace.rs:5231-5282`), and
+(`src/workspace.rs:5252-5303`), and
 `attribute_unknown_with_unresolved_named_parent_is_scope_note_not_passenger`
-(`src/workspace.rs:5283-5299`).
+(`src/workspace.rs:5304-5320`).
 
 ### Progress
 
@@ -523,8 +523,8 @@ treated as proof that a configured nightly build directory does not exist."*
 The env probe (`cargo_env_build_dir_set`, `:215-217`) is the only evidence that
 can contradict absence, and it reads **our** process environment, not the child
 cargo's. If the two differ the answer is wrong in the `Unknown` direction, which
-is the safe direction. Four tests cover the table: `:2851`, `:2857`, `:2865`,
-`:2870-2876`.
+is the safe direction. Four tests cover the table: `:2872`, `:2878`, `:2886`,
+`:2891-2897`.
 
 ### `clean_capabilities_from_version` (`:245-264`) — "may I pass selectors to `cargo clean`?"
 
@@ -571,7 +571,7 @@ matrix names its toolchains **literally** rather than reading the policy at run
 time — reading it would make a missing version impossible to detect, which is the
 defect the gate exists to catch. And `exploratory` is structurally incapable of
 becoming a claim: a leaked entry is rejected by both the checker and
-`exploratory_toolchains_are_never_promoted_by_accident` (`:2952`), and the hosted
+`exploratory_toolchains_are_never_promoted_by_accident` (`:2973`), and the hosted
 exploratory job is `continue-on-error` so a stable-Cargo regression is reported
 without reading as a product regression.
 
@@ -584,9 +584,9 @@ The asymmetry between the two selectors is the substantive part.
 bounds it to "exact tested releases where configured and explicit target
 dry-runs agree". `profile_selector` covers a wider, older set.
 
-Consequences, all verified in `cleanup.rs:4626-4641`: `1.96.0` → both false;
+Consequences, all verified in `cleanup.rs:4611-4626`: `1.96.0` → both false;
 `1.99.1` → both false; `1.99.0-nightly` → both false; `"unknown"` → both false.
-`runtime_cargo_release` (`cleanup.rs:5619-5647`) shells `cargo --version`,
+`runtime_cargo_release` (`cleanup.rs:5605-5633`) shells `cargo --version`,
 takes whitespace token 1, and **returns `CargoCleanCapabilities::default()` —
 all false — on any failure whatsoever**. So a user on an old, new, nightly, or
 absent Cargo gets the reduced behaviour: the clean still runs, just without
@@ -611,42 +611,44 @@ The central idea: many *logical* output roots (one per workspace, up to two
 kinds each) collapse into few *physical* groups, and each physical group is
 measured once.
 
-### `outermost` (`:1710-1727`)
+### `outermost` (`:1788-1806`)
 
 Sort, dedup, then sweep: skip a candidate already contained in a kept root;
 otherwise evict any kept root the candidate contains; push; final sort. Result
 is the minimal antichain under path-prefix containment — a deterministic,
-idempotent reduction used in four places: per-group `covering` (`:1919`),
-`workspace_member_roots` (`:2054`), and the cleanup unit's deduplicated union
-(`:2732-2737`), plus `src/cleanup.rs:4898`.
+idempotent reduction used in four places: per-group `covering` (`:1998`),
+`workspace_member_roots` (`:2135`), and the cleanup unit's deduplicated union
+(`:2813`), plus `src/cleanup.rs:4883`.
 
-### `build_groups` (`:1991-2015`)
+### `build_groups` (`:2068-2097`)
 
-1. **Node collection (`:1782-1848`).** Per workspace, for each of `output.target` and
-   `output.build`: `is_symlink` -> mark the workspace uncertain and record known
-   aliases, with no node (`:1805-1809`); `!exists` -> nothing, and *not* marked
-   (`:1810-1812`), because a missing directory has no bytes to share; an existing
-   root without `physical_path` -> mark uncertain and record known aliases
-   (`:1818-1821`); otherwise push `Node { ws, physical }`. The collector also adds
-   each owned package's canonical non-symlink `target/` directory, unless that
-   physical root is already present (`:1823-1845`).
+1. **Node collection (`collect_nodes`, `:1860-1927`).** Per workspace, for each of
+   `output.target` and `output.build` (an identical target/build physical pair is
+   pushed once, `:1874-1879`): `is_symlink` -> mark the workspace uncertain and
+   record known aliases, with no node (`:1883-1887`); `!exists` -> nothing, and
+   *not* marked (`:1888-1890`), because a missing directory has no bytes to share;
+   an existing root without `physical_path` -> mark uncertain and record known
+   aliases (`:1896-1899`); otherwise push `Node { ws, physical }`. The collector
+   also adds each owned package's canonical non-symlink `target/` directory,
+   unless that physical root is already present (`:1905-1924`).
 
-2. **Union-find (`:1851-1902`).** For each node, union it with its nearest already
-   marked ancestor path; identical physical paths are unioned too. This connects
-   every comparable pair through the chain of marked ancestors, without an
-   all-pairs comparison. `contains` (`:1494-1496`) is equality or a path-component
-   `starts_with` test; equality counts, as its doc says (`workspace.rs:1554`).
+2. **Union-find (`union_groups`, `:1929-1980`).** For each node, union it with its
+   nearest already marked ancestor path; identical physical paths are unioned too.
+   This connects every comparable pair through the chain of marked ancestors,
+   without an all-pairs comparison. `contains` (`:1555-1557`) is equality or a
+   path-component `starts_with` test; equality counts, as its doc says
+   (`workspace.rs:1554`).
 
-3. **Components → groups (`:1897-1902`, `:1880-1958`).** `physicals` sorted+deduped
-   (`:1913-1915`), `owners` sorted+deduped (`:1916-1918`),
-   `covering = outermost(physicals)` (`:1919`),
-   `display = covering[0]` (`:1921-1924`).
+3. **Components → groups (`classify_group`, `:1983-2066`).** `physicals`
+   sorted+deduped (`:1992-1994`), `owners` sorted+deduped (`:1995-1997`),
+   `covering = outermost(physicals)` (`:1998`), `display = covering[0]`
+   (`:2000-2003`).
 
-4. **Classification (`:1909-1948`),** in this exact order:
+4. **Classification (`:2004-2056`),** in this exact order:
 
 | Condition | Class |
 |---|---|
-| `source_overlap`: a covering root contains a resolved member source root, lies inside a resolved or on-disk source tree, or lies in a nested package other than its own conventional `target/`; a conventional source-directory name also overlaps — **except** a covering root that is exactly a resolved workspace's own output directory (`workspace.rs:1602-1615`) | `Uncertain` |
+| `source_overlap`: a covering root contains a resolved member source root, lies inside a resolved or on-disk source tree, or lies in a nested package other than an owned conventional `target/`; a conventional source-directory name also overlaps — **except** a covering root that is exactly a resolved workspace's own output directory (`workspace.rs:1607-1615`) | `Uncertain` |
 | `owners.len() > 1` | `Shared` |
 | single owner is in `uncertain_ws` | `Uncertain` |
 | single owner, every covering root `strictly_below(ws.root)`, and the group overlaps **none** of the unrepresentable roots' known aliases | `PrivateBounded` |
@@ -660,11 +662,24 @@ runs in two directions, and only one of them was ever a defect.
 
 | Direction | Shape | Verdict |
 |---|---|---|
-| the output root lies **inside** a package directory | `other/target`, where `other` is a package the universe does not contain | Refused. `cargo clean --target-dir <root>` removes everything under the root, so the victim package's checked-in sources go with it. This is C044's D1, and the rule stays. |
+| the output root lies **inside** a package directory | `other/target`, where `other` is a package the universe does not contain, or `other/assets` for any resolved or unresolved package | Refused — **unless** the root is exactly an owned conventional `<package>/target` (`workspace.rs:1681-1714`). `cargo clean --target-dir <root>` removes everything under the root, so the victim package's checked-in sources go with it. This is C044's D1, and the rule stays. |
 | a package directory lies **inside** the output root | `root/nested/Cargo.toml` | Refused — **unless** the directory is Cargo's own `cargo package` staging area. |
 
+**The inverse direction consults every resolved workspace and includes its root.**
+`nested_package_overlap` (`workspace.rs:1681-1714`) refuses a covering root
+inside any resolved workspace's package tree, not only the group's owner's, and
+walks up to and including that workspace's root, so a custom `build.target-dir`
+directly inside a root package (`<ws>/assets`) is refused too. The one exemption
+is an owned conventional `<package>/target` of any resolved workspace — a
+member, a refused nested package, or the workspace root itself
+(`conventional_target_roots`, `:1665-1674`; `owned_package_roots`, `:1722-1728`;
+`is_owned_conventional_target`, `:1731-1736`). Ordinary `target/` directories
+stay cleanable while an arbitrary path inside a package is not. `classify_group`
+calls the check at `:2035-2036`, and the preflight proof mirrors it against the
+fresh universe (`src/cleanup.rs:5157-5169`).
+
 The second direction is the one this module *measures* rather than infers
-(`workspace.rs:2451-2477`): the discovery does not descend into an output
+(`workspace.rs:2472-2498`): the discovery does not descend into an output
 root, so a nested package is never resolved and never enters the universe,
 and the classification cannot see it either — it works from the resolved
 universe. The measurement is where the shape has to be caught.
@@ -676,17 +691,17 @@ measurement tells the two apart — a manifest beside a sibling regular file
 named for that exact manifest name plus `.orig` (case-sensitive, so a
 case-variant sibling does not prove staging) is Cargo's signature for a
 directory it made — so a target directory that holds build output and a staging
-area stays eligible (`traverse.rs:342-365`, `workspace.rs:2448-2450`). A
+area stays eligible (`traverse.rs:352-375`, `workspace.rs:2469-2471`). A
 directory that cannot be read, or one that has not finished being written, is
 **not** provably staging, and is refused.
 
 #### A workspace's own output directory is exempt from the source-tree clause
 
 `classify_group` decides source overlap in one place
-(`workspace.rs:1994-2010`), and the source-tree clause is one of its four
+(`workspace.rs:2013-2029`), and the source-tree clause is one of its four
 alternatives. A covering root that is **exactly** a resolved workspace's own
 output directory — its `target` or its `build`, physical or logical
-(`is_workspace_output_path`, `workspace.rs:1602-1615`) — is exempt from
+(`is_workspace_output_path`, `workspace.rs:1607-1615`) — is exempt from
 that clause: Cargo's metadata named it, so it is build output by
 construction rather than by inference.
 
@@ -695,7 +710,7 @@ untouched, and two of them name the *victim* package rather than the
 covering root: the conventional-source-directory name and the on-disk
 containment check still refuse a root that lives inside another package's
 source tree, so a `target-dir` pointed into a source tree stays refused
-(`workspace.rs:1998`, `:1947`).
+(`workspace.rs:2017`, `:2028`).
 
 The exemption exists because a nested **independent** workspace's own target
 directory can sit inside an enclosing workspace's source tree — under a
@@ -707,10 +722,10 @@ through the enclosing scope, and the operator's answer would depend on
 which spelling they used.
 
 The same exemption is applied at the spawn-time re-proof
-(`src/cleanup.rs:5203-5204`), so a directory judged eligible at sizing time
+(`src/cleanup.rs:5189-5190`), so a directory judged eligible at sizing time
 is judged the same way at the moment of the spawn.
 
-5. **Sort by `display` (`:2013`).**
+5. **Sort by `display` (`:2095`).**
 
 **The load-bearing detail: exclusivity is decided per group (M-1).** A root that
 contributes no node — a symlink, or one with no physical identity — is invisible
@@ -720,15 +735,15 @@ claim `PrivateBounded`.
 
 The mechanism is two small functions plus one comparison:
 
-- `uncertain_root_aliases` (`:1739-1758`) enumerates the *known aliases* of a
+- `uncertain_root_aliases` (`:1817-1837`) enumerates the *known aliases* of a
   root with no provable identity: always the declared logical spelling, plus
   the symlink's resolved target when the link can be read and the target
   canonicalized. A link *into* a group's covering must block that group, and a
   purely logical check would miss it.
-- `group_overlaps_uncertain` (`:1765-1768`) returns true when any known alias
+- `group_overlaps_uncertain` (`:1843-1847`) returns true when any known alias
   contains, or sits inside, a covering root — either direction means
   `cargo clean` on the covering could destroy the other workspace's bytes.
-- The classification consumes it at `:1750`:
+- The classification consumes it at `:2046`:
   `inside_root && !group_overlaps_uncertain(&covering, &uncertain_aliases)`.
 
 **This used to be a global flag.** An earlier shape computed
@@ -737,50 +752,50 @@ root anywhere demote *every* disjoint group to `Shared`. M-1 made the check
 per group: a group disjoint from every known alias of every unrepresentable
 root keeps its claim, and only an *overlapping* group loses it. Both shapes
 are pinned: `another_workspaces_unrepresentable_root_blocks_a_private_claim`
-(`:5932`, unix-only) is the overlapping case, and
+(`:6091`, unix-only) is the overlapping case, and
 `disjoint_groups_stay_private_despite_a_far_away_unrepresentable_root`
-(`:5960`) is the disjoint case — the latter fails on the old global flag and
+(`:6119`) is the disjoint case — the latter fails on the old global flag and
 passes on per-group overlap.
 
 Note the residual asymmetry: a single-owner group whose covering root lies
 *outside* the workspace root still gets `ExternalUnproven` even when an
 unrepresentable root overlaps it, because that arm is guarded by `inside_root`
-(`:1745-1758`). An idle external artifact directory is cleanable when the
+(`:2042-2056`). An idle external artifact directory is cleanable when the
 cache marker holds; an allow-list entry is not what admits it. `Uncertain`
 stays uncleaned.
 
-`strictly_below` (`:1705-1706`) exists because `contains` is inclusive: grouping
+`strictly_below` (`:1723-1724`) exists because `contains` is inclusive: grouping
 *needs* equality, but an artifact must sit strictly inside its workspace, so the
 workspace root itself can never be an output root. `is_conventional_source_dir`
 (`:1505-1509`) is a name-based backstop for `target-dir = "src"`; its doc comment
 states the design rule: it "can only ever *withhold* a cleanup, never authorize
 one."
 
-### `has_artifact_entries` (`:2040-2042`)
+### `has_artifact_entries` (`:2121-2124`)
 
 `fs::read_dir(path).ok()?` then `entries.next().is_some()`. One syscall pair. It
 exists because `analyze_groups_detailed` must reject empty and missing output
-*before* any source walk or deep sizing (`:1734-1758`) — sizing a tree is the
+*before* any source walk or deep sizing (`:2200-2230`) — sizing a tree is the
 expensive step, and a `read_dir` returning no entries is a complete negative
 answer for the price of one directory read. The trade-off is in the signature:
 `Option<bool>` cannot distinguish "empty" from "unreadable", and the caller folds
-the `None` case into `missing_all` (`workspace.rs:2196`), so an **unreadable** covering root is
+the `None` case into `missing_all` (`workspace.rs:2217`), so an **unreadable** covering root is
 reported as `MissingOutput` rather than as a diagnostic. That is a real, if
 narrow, regression against `output_root`'s own care ("Unreadable is not absent",
 `:377-404`); the window is small, since `read_dir` needs only read permission on
 the directory itself, but it is the one place where fail-closed reporting is
 weaker than the rest of the module.
 
-### `workspace_member_roots` (`:2050-2054`)
+### `workspace_member_roots` (`:2131-2136`)
 
 Member `source_root`s, sorted, deduped, `outermost`-reduced. Two reasons members
 participate, not just the workspace root:
 
 1. **Source-activity coverage.** ADR §9 (`plans/adr/001-workspace-output-ownership-and-cleanup-authorization.md:117-123`): "A
    workspace is protected by recent source activity in any workspace member."
-   `workspace_source_activity` (`:2759-2777`) walks every member root and returns
+   `workspace_source_activity` (`:2780-2798`) walks every member root and returns
    `Ok(true)` on the first `Recent`, `Err(())` on the first uncertainty.
-   `out_of_tree_member_is_included_and_protects` (`:6788`) is the test — a member
+   `out_of_tree_member_is_included_and_protects` (`:6947`) is the test — a member
    outside the workspace directory still protects.
 2. **Source/output disjointness.** `build_groups:1424-1429` tests every member's
    `source_root` against every covering root. A target dir that contains a
@@ -796,43 +811,43 @@ own entries are already covered by the `ws/` walk.
 
 ### `GroupAnalysisInput` is not an input
 
-`analyze_groups_detailed` (`:2494-2525`) takes `workspaces: &[ResolvedWorkspace]`
-and `groups: Vec<RawGroup>` as separate parameters. `GroupAnalysisInput` (`:2044-2047`)
+`analyze_groups_detailed` (`:2575-2607`) takes `workspaces: &[ResolvedWorkspace]`
+and `groups: Vec<RawGroup>` as separate parameters. `GroupAnalysisInput` (`:2126-2129`)
 is never constructed and never referenced in `src/` or `tests/`. The real inputs
 are the two slice parameters plus `clock_start`, `clock_cutoff`, `recency`,
 `counters`, `diagnostics`, `observer` — six more, which is why the function
-carries `#[allow(clippy::too_many_arguments)]` (`:1716`) and threads cross-phase
+carries `#[allow(clippy::too_many_arguments)]` (`:1734`) and threads cross-phase
 state explicitly.
 
-`analyze_groups` (`:2532`) is the delegating wrapper: same eight parameters,
+`analyze_groups` (`:2613`) is the delegating wrapper: same eight parameters,
 calls the detailed form, keeps only `measured`, and sorts by
 `(bytes desc, display_path)`.
 
 ### Gate order
 
-Documented at `:1710-1711` as existence/type → artifact presence → source
+Documented at `:2176-2179` as existence/type → artifact presence → source
 activity → deep sizing. The implementation, in order:
 
-**Stage 0** — announce the total (`:1729-1737`):
+**Stage 0** — announce the total (`:2588`):
 `observer.units_total(ScanPhase::Analysis, groups.len())`.
 
-**Stage 1 — cheap presence (`:1734-1758`).** Probe every `covering` root per group,
+**Stage 1 — cheap presence (`:2210-2228`).** Probe every `covering` root per group,
 building `group_has_entries` and `group_missing_all`. All-empty groups bump
 `empty_no_output_skipped` + `observer.empty_skipped()`; all-missing groups bump
 `missing_output_skipped`. Nothing expensive runs for either.
 
-**Stage 2 — source activity, once per workspace (`:1765-1817`).** Two fail-fast
-skips before any walk: a workspace with no existing output (`:1775-1782`), and one
-whose every group is already empty (`:2192-2197`). Otherwise
-`workspace_source_activity(ws, &all_outputs, clock_start, clock_cutoff)`:
-`Ok(true)` → `active_skipped += 1` + `observer.active_skipped()`; `Err(())` →
-mark `ws_source_uncertain` and push an `Error` / `CandidateUncertain`
-diagnostic (`:1806-1815`) — note the severity, unlike almost everything else in
-the module. `all_outputs` (`:2155-2164`) is every workspace's `physical_path` (or
+**Stage 2 — source activity, once per workspace (`:2257-2308`).** Two fail-fast
+skips before any walk: a workspace with no existing output (`:2265-2273`), and one
+whose every group is already empty (`:2310-2315`). Otherwise
+`workspace_source_activity(ws, &all_outputs, clock_start, clock_cutoff)` at
+`:2280`: `Ok(true)` → `active_skipped += 1` + `observer.active_skipped()`;
+`Err(())` → mark `ws_source_uncertain` and push an `Error` /
+`CandidateUncertain` diagnostic (`:2296-2305`) — note the severity, unlike
+almost everything else in the module. `all_outputs` (`:2237-2248`) is every workspace's `physical_path` (or
 `logical_path` when there is none), so a source walk never counts the project's
 own artifacts as source activity.
 
-**Stage 3 — pre-skip survivors (`:1823-1880`),** first match wins:
+**Stage 3 — pre-skip survivors (`:2317-2377`),** first match wins:
 
 | Order | Condition | `GroupSkipReason` | Counter |
 |---|---|---|---|
@@ -843,7 +858,7 @@ own artifacts as source activity.
 | 5 | `ownership == Uncertain` | `UncertainOwnership` | `uncertain_skipped += 1` |
 
 Arm 5 additionally emits the source-overlap diagnostic when `g.source_overlap`
-(`:1852-1873`): *"output root … contains a workspace source tree, not a build
+(`:2340-2362`): *"output root … contains a workspace source tree, not a build
 artifact; it is not sized and not eligible for cleanup"*. The comment above it
 gives the reason — the user configured `target-dir` that way and must be told,
 rather than being met with silence.
@@ -855,40 +870,42 @@ surely as the owner's own; consulting only the owner's `members` ratified exactl
 the shape the check exists to refuse — an outer workspace whose output directory
 was not literally named `target`, containing a real nested project, lost four
 files with exit 0 and no diagnostic. The preflight proof closes the same gap
-independently at `src/cleanup.rs:4955-4964`.
+independently at `src/cleanup.rs:4940-4949`.
 
-**Stage 4 — deep sizing (`:1770-1787`).** One bounded pool, one call:
-`traverse::measure_many_targets` over `(survivor_position, covering_path)` pairs.
+**Stage 4 — deep sizing (`:2395-2413`).** One bounded pool, one call:
+`traverse::measure_many_targets` at `:2405` over `(survivor_position, covering_path)` pairs.
 Wall time → `output_sizing_nanos`. Results are re-indexed into a
-`HashMap<usize, TargetStats>` (`:2051-2054`), so parallel completion order is
+`HashMap<usize, TargetStats>` (`:2410-2413`), so parallel completion order is
 irrelevant.
 
-**Stage 5 — aggregate per group (`:1882-2031`).** Sum `bytes` and `entries` with
-`saturating_add`, take the max `newest` mtime, and — critically — **break and
-mark uncertain if any contributing root is uncertain or missing from the result
-map** (`:2079-2092`). A partial measurement is never promoted. Then, in order:
+**Stage 5 — aggregate per group (`:2380-2572`).** Sum `bytes` and `entries` with
+`saturating_add` (`:2443-2444`), take the max `newest` mtime, and — critically —
+**break and mark uncertain if any contributing root is uncertain or missing from
+the result map** (`:2436-2452`). A partial measurement is never promoted. Then,
+in order:
 
 | Condition | Outcome |
 |---|---|
-| any contributor uncertain | `UncertainMeasurement` + `Error` diagnostic (`:2371-2386`) |
-| `entries == 0` | `EmptyOutput` (`:2419-2428`) |
-| `newest.is_some_and(\|t\| t >= clock_cutoff \|\| t > clock_start)` | `ActiveOutput` (`:2437-2448`) |
-| otherwise | **survivor** → `PhysicalOutputGroup` (`:2469-2480`) |
+| any contributor uncertain | `UncertainMeasurement` + `Error` diagnostic (`:2453-2468`) |
+| a covering root reports a nested package directory | `UncertainOwnership` + diagnostic (`:2472-2500`) |
+| `entries == 0` | `EmptyOutput` (`:2501-2511`) |
+| `newest.is_some_and(\|t\| t >= clock_cutoff)` | `ActiveOutput` (`:2519-2530`) |
+| otherwise | **survivor** → `PhysicalOutputGroup` (`:2531-2570`) |
 
-Every branch, including the early-skipped ones at `:2063-2072`, calls
+Every branch, including the early-skipped ones at `:2421-2432`, calls
 `observer.unit_completed(ScanPhase::Analysis)` exactly once, which is what makes
 the analysis progress bar determinate. The survivor branch also fires
-`observer.group_measured(bytes)` (`:2178-2183`) and
-`observer.reportable_group(&g.display, bytes)` (`:2212`).
+`observer.group_measured(bytes)` (`:2534`) and
+`observer.reportable_group(&g.display, bytes)` (`:2563`).
 
 ### Clock handling
 
-`clock_start` and `clock_cutoff` come from the caller; `main.rs:1778-1788` computes
+`clock_start` and `clock_cutoff` come from the caller; `main.rs:2131-2140` computes
 `clock_cutoff = scan_start - recency` and turns an overflow into
 `AppError::Config`.
 
 **The `recency: Duration` parameter is accepted and deliberately ignored**
-(`:2117-2120`):
+(`:2547-2550`):
 
 ```rust
 // `recency` is deliberately not consulted here: the inactivity window is
@@ -897,14 +914,15 @@ the analysis progress bar determinate. The survivor branch also fires
 let _ = recency;
 ```
 
-`analyze_groups` forwards it unchanged (`:2546`). A deliberate API wart, and the
+`analyze_groups` forwards it unchanged (`:2628`). A deliberate API wart, and the
 comment explains why it was kept.
 
-The output-recency predicate is `t >= clock_cutoff || t > clock_start` (`:2089`).
-The second disjunct protects against future-dated timestamps — a skewed clock or
-a restored backup must not be silently treated as ancient. The identical
-predicate lives in `traverse.rs:325`, so source and output agree on what
-"recent" means. ADR §9 (`plans/adr/001-workspace-output-ownership-and-cleanup-authorization.md:121-123`): "A physical output group
+The output-recency predicate is `t >= clock_cutoff` (`:2519`). Because
+`clock_cutoff = clock_start - recency` with an unsigned recency, the cutoff is
+never later than `clock_start`; a future-dated timestamp is therefore at or
+after the cutoff and still counts as active. The second disjunct this predicate
+once carried was subsumed and removed (`:2513-2518`). The identical predicate
+lives in `traverse.rs:335`, so source and output agree on what "recent" means. ADR §9 (`plans/adr/001-workspace-output-ownership-and-cleanup-authorization.md:121-123`): "A physical output group
 is protected by recent activity anywhere in that group. When a shared physical
 group is recent, all owners are protected" — which is what arm 3 and this stage
 jointly implement for multi-owner groups.
@@ -913,53 +931,53 @@ jointly implement for multi-owner groups.
 
 **This module produces only `PhysicalOutputGroup`** (`src/domain.rs:286-300`), with
 `covering_roots`, `owners: Vec<WorkspaceId>`, and `uncertain`. It never
-constructs `EligibleOutputGroup`; that flattening happens in `main.rs:2177-2186`,
+constructs `EligibleOutputGroup`; that flattening happens in `main.rs:2159-2168`,
 which drops `covering_roots` and `uncertain` and maps `owners` to
 `workspace_roots`. The distinction is the scan's report-facing projection versus
 the internal working type.
 
-`SizeMetric` is chosen at compile time, not runtime (`:2455-2464`):
+`SizeMetric` is chosen at compile time, not runtime (`:2537-2546`):
 `Allocated` on `unix`/`windows`, `Apparent` everywhere else.
 
 ### `GroupSkipReason` — the "why is my project not in the report" table
 
-`detail()` (`:2069-2079`) is the user-facing text.
+`detail()` (`:2151-2161`) is the user-facing text.
 
 | Variant | `detail()` | Produced when |
 |---|---|---|
-| `MissingOutput` | `output directory is missing` | No covering root yielded a dir entry, and every root was missing or unreadable (`:2234-2235`). |
-| `EmptyOutput` | `output directory contains no artifacts` | Every covering root was readable and empty (`:2236-2237`), **or** a measured group aggregated to `entries == 0` (`:2419-2428`). |
-| `ActiveSource` | `workspace source activity is recent` | Any owner's member source was touched at/after the cutoff (`:2244-2250`). |
-| `UncertainSource` | `workspace source activity could not be established` | Any owner's member walk returned `Err(())` (`:2252-2256`). |
-| `UncertainOwnership` | `output ownership could not be established` | `g.ownership == Uncertain` — symlinked root, unresolvable identity, or source overlap (`:2257-2283`). |
-| `UncertainMeasurement` | `output activity or size could not be established` | A covering root's stats were uncertain or absent from the result map (`:2023-2076`). |
-| `ActiveOutput` | `output activity is recent` | Newest mtime in the group is at/after the cutoff, or in the future (`workspace.rs:2498-2499`). |
+| `MissingOutput` | `output directory is missing` | No covering root yielded a dir entry, and every root was missing or unreadable (`:2255-2256`). |
+| `EmptyOutput` | `output directory contains no artifacts` | Every covering root was readable and empty (`:2257-2258`), **or** a measured group aggregated to `entries == 0` (`:2501-2511`). |
+| `ActiveSource` | `workspace source activity is recent` | Any owner's member source was touched at/after the cutoff (`:2265-2271`). |
+| `UncertainSource` | `workspace source activity could not be established` | Any owner's member walk returned `Err(())` (`:2273-2277`). |
+| `UncertainOwnership` | `output ownership could not be established` | `g.ownership == Uncertain` — symlinked root, unresolvable identity, or source overlap (`:2278-2304`). |
+| `UncertainMeasurement` | `output activity or size could not be established` | A covering root's stats were uncertain or absent from the result map (`:2436-2468`). |
+| `ActiveOutput` | `output activity is recent` | Newest mtime in the group is at/after the cutoff, or in the future (`workspace.rs:2519-2520`). |
 
 ### `GroupOutcome` and `map_workspace_groups`
 
-`GroupOutcome` (`:2088-2092`) is one entry per input group, in input order, with
+`GroupOutcome` (`:2170-2174`) is one entry per input group, in input order, with
 exactly one of `measured` / `skip` set. Its reason for existing is in the comment
-at `:1916-1920` and ADR C003 (`plans/adr/001-workspace-output-ownership-and-cleanup-authorization.md:207-212`): a workspace-level
+at `:2181-2183` and ADR C003 (`plans/adr/001-workspace-output-ownership-and-cleanup-authorization.md:207-212`): a workspace-level
 cleanup decision must be able to *name* the sibling physical group that blocks
 the whole unit, rather than silently dropping one group from a multi-group
 `OutputSet`.
 
-`map_workspace_groups` (`:2577-2578`, with `map_workspace_groups_indexed` at
-`:2208-2229`) is the many-to-many inverse. Why
+`map_workspace_groups` (`:2658-2659`, with `map_workspace_groups_indexed` at
+`:2662-2699`) is the many-to-many inverse. Why
 many-to-many:
 
 - **one group → many workspaces.** A `Shared` group's single `cargo clean` from
   workspace A's perspective affects bytes workspace B also claims.
 - **many groups → one workspace.** A workspace with a distinct `target/` and
-  `build/` yields two groups (`:5303`, `distinct_sibling_target_build_measured_once_per_root`).
+  `build/` yields two groups (`:5324`, `distinct_sibling_target_build_measured_once_per_root`).
 - **nested/equal roots collapse.** Both kinds pointing at the same physical path
   resolve to one group index, deduplicated by `!idxs.contains(&gi)` (`:8`).
 
-It skips roots that are symlinks, missing, or have no `physical_path` (`:2587-2592`)
+It skips roots that are symlinks, missing, or have no `physical_path` (`:2608-2613`)
 — precisely the roots `build_groups` never made a node for, so the mapping is
-total over the graph. Output is sorted by group display path (`:2227-2228`).
-`src/cleanup.rs:4865` uses it during final revalidation to compute the
-`fresh_covering` union that `outermost` then reduces (`src/cleanup.rs:4898`).
+total over the graph. Output is sorted by group display path (`:2248-2249`).
+`src/cleanup.rs:4850` uses it during final revalidation to compute the
+`fresh_covering` union that `outermost` then reduces (`src/cleanup.rs:4883`).
 
 ---
 
@@ -975,37 +993,37 @@ boundary before Cargo clean may run. A PrivateBounded target group cannot
 authorize a sibling build group that is ExternalUnproven, Shared, Uncertain, or
 unauthorized."
 
-### `AffectedGroup` (`:2621-2630`)
+### `AffectedGroup` (`:2642-2651`)
 
 A `RawGroup` re-expressed through *one* workspace's lens: the same
 `RawGroup.display` / `covering` / `ownership`, plus `kinds` — the
 `OutputRootKind`s of this workspace whose `physical_path` appears in
-`o.group.physicals` (`:2330-2337`). Both kinds appear when target and build
+`o.group.physicals` (`:2351-2358`). Both kinds appear when target and build
 collapse into one physical group; the test asserts
 `kinds == [Target, Build]` and `kind_label() == "target+build"`.
-`kind_label()` (`:2634-2648`) sorts Target before Build, dedups, and falls back to
+`kind_label()` (`:2655-2669`) sorts Target before Build, dedups, and falls back to
 `"output"` for the empty case.
 
-**The label builder is not compile-checked.** The sort key at `:2335-2338`
+**The label builder is not compile-checked.** The sort key at `:2356-2359`
 *is* exhaustive over `OutputRootKind` — a new variant breaks the build there.
 The `match kinds.as_slice()` that produces the label ends in a `_` arm
-(`:2258`), so a *third* kind would silently render as `"output"` rather than
+(`:2279`), so a *third* kind would silently render as `"output"` rather than
 failing to compile. This is recorded as an open finding in
 [the overview](overview.md) § 10 (finding 18); it is not a safety issue, only a
 label-accuracy one.
 
-### `CleanupUnit` (`:2658-2671`)
+### `CleanupUnit` (`:2679-2692`)
 
 | Field | Meaning |
 |---|---|
-| `workspace_idx`, `id`, `root`, `root_manifest` | identity, copied from `ResolvedWorkspace` (`workspace.rs:2720-2723`) |
+| `workspace_idx`, `id`, `root`, `root_manifest` | identity, copied from `ResolvedWorkspace` (`workspace.rs:2741-2744`) |
 | `output`, `capability` | the full `OutputSet` and Cargo capability evidence, needed to rebuild the command and the proof |
 | `groups: Vec<AffectedGroup>` | every physical group this workspace's output set can touch, each with its own `measured`/`skip` |
-| `unmapped: Vec<OutputRoot>` | existing, non-symlink roots with `physical_path == None` (`:2315-2323`) — an unbounded cleanup footprint |
-| `covering: Vec<PathBuf>` | `outermost` of the union of all affected `covering` roots (`:2731-2736`) — the deduplicated footprint |
-| `bytes: u64` | sum of the affected groups' measured bytes (`:2430-2436`) |
+| `unmapped: Vec<OutputRoot>` | existing, non-symlink roots with `physical_path == None` (`:2336-2344`) — an unbounded cleanup footprint |
+| `covering: Vec<PathBuf>` | `outermost` of the union of all affected `covering` roots (`:2752-2757`) — the deduplicated footprint |
+| `bytes: u64` | sum of the affected groups' measured bytes (`:2451-2457`) |
 
-### `fully_measured()` (`:2675-2677`)
+### `fully_measured()` (`:2696-2698`)
 
 ```rust
 self.unmapped.is_empty() && self.groups.iter().all(|g| g.measured.is_some())
@@ -1019,23 +1037,23 @@ bar independently, so one bad sibling withholds the whole. A non-empty `unmapped
 means there is existing output whose physical identity could not be proven, so
 the deletion footprint cannot even be enumerated.
 
-`unit_with_unmeasured_sibling_is_not_fully_measured` (`:7382`) is the exact
+`unit_with_unmeasured_sibling_is_not_fully_measured` (`:7541`) is the exact
 case: a measured 4 KiB `target/` beside an existing-but-never-populated `build/`
 directory. The unit exists (so the user sees it and learns why it is blocked) but
 `fully_measured()` is false, and the unmeasured sibling carries
 `skip == Some(EmptyOutput)` and `kinds == [Build]`.
 
-### `build_cleanup_units` (`:2686-2756`)
+### `build_cleanup_units` (`:2707-2777`)
 
-Per workspace: map to groups (`:2387-2389`), collect `unmapped` (`:2694-2702`), skip
-entirely if both are empty (`:2397-2399`), build `AffectedGroup`s, then **skip
-again if no affected group is measured** (`:2420-2424`) — "a workspace with no
+Per workspace: map to groups (`:2408-2410`), collect `unmapped` (`:2715-2723`), skip
+entirely if both are empty (`:2418-2420`), build `AffectedGroup`s, then **skip
+again if no affected group is measured** (`:2441-2445`) — "a workspace with no
 reportable affected output is not a cleanup unit at all." Then the deduplicated
 union and byte sum, and finally a deterministic sort by
-`(bytes desc, root)` (`:2448`).
+`(bytes desc, root)` (`:2469`).
 
 Note the consequence, verified by `unprovable_output_identity_makes_the_group_uncertain`
-(`:7463`): one unprovable output root makes the workspace `Uncertain`
+(`:7623`): one unprovable output root makes the workspace `Uncertain`
 through `build_groups:1355-1358`, every one of its groups is skipped, and
 `build_cleanup_units` produces **no unit at all** — so the unprovable root never
 even reaches `unmapped`, because `affected` is empty first.
@@ -1046,7 +1064,7 @@ even reaches `unmapped`, because `affected` is empty first.
 (`domain.rs:254-259`), so a unit can carry any of the four classes across
 different groups. The safety property is not that a unit is uniformly
 `PrivateBounded`; it is that `cleanup.rs` re-checks each group independently
-through `covering_is_authorized_roots` (`cleanup.rs:1487-1495`), which returns
+through `covering_is_authorized_roots` (`cleanup.rs:1472-1480`), which returns
 `Ok(true)` for an idle `Shared` or `ExternalUnproven` artifact directory and
 `Ok(false)` for `Uncertain`. ADR 001 §7's inventory-only rule was amended on
 2026-11-10 (`plans/adr/001-workspace-output-ownership-and-cleanup-authorization.md`). And even a `PrivateBounded` group is
@@ -1060,15 +1078,15 @@ proof.
 **Is physical grouping a true partition?** **Yes over output-root nodes and
 canonical directory trees; no over inodes or mount points.** The union-find is a
 connected-components computation over a symmetric relation, so the components
-partition `nodes` by construction (`:1897-1901`) and no path is emitted in two
+partition `nodes` by construction (`:1915-1919`) and no path is emitted in two
 groups. The stronger property holds too: if two *different* components held
 overlapping bytes, one path would have to be an ancestor of the other — and
-`contains` is checked in both directions (`:1764-1768`) — so they would have been
+`contains` is checked in both directions (`:1782-1786`) — so they would have been
 unioned. Equal and ancestor–descendant roots therefore cannot straddle a group
 boundary, which is what makes "counted and acted on exactly once" true, and what
 ADR §5 (`plans/adr/001-workspace-output-ownership-and-cleanup-authorization.md:76-86`) requires. Three ways a byte can still count
 twice: **hard links** between two target directories (the walker sums
-`file_real_size_fast` per path, `traverse.rs:562-572`, so each name counts);
+`file_real_size_fast` per path, `traverse.rs:572-582`, so each name counts);
 **mount points** inside a target tree (`dua_core` descends into them; nothing here
 or in `traverse.rs` checks for a mount boundary); and **case-insensitive
 aliasing**, defended only by the single `fs::canonicalize` per root at `:418`,
@@ -1081,7 +1099,7 @@ first-class supported case, not an error. Two independent workspaces with the
 same redirected `target-dir` produce two nodes at the same path, the union-find
 merges them, and `owners.len() > 1` makes the group `Shared`
 (`:1585-1586`) — measurable, reportable, never cleanable
-(ADR §7). Asserted by `output_grouping_equal_nested_shared` (`:5294`).
+(ADR §7). Asserted by `output_grouping_equal_nested_shared` (`:5315`).
 Within one workspace, the same physics gives a `PrivateBounded` group with
 `kinds == [Target, Build]`. Note the *deliberate* asymmetry: a missing root is
 invisible to the graph (`:1511-1519`) and does not block exclusivity, because no
@@ -1098,13 +1116,13 @@ nondeterminism is erased before return:
 | Site | Non-determinism | How it is removed |
 |---|---|---|
 | `:931-936` | `cache` / `locate_cache` / `member_to_root` / `authoritative_coverage` HashMaps | Lookup only; never iterated |
-| `:1556-1564` | `groups_map` **is** a `HashMap` **and is iterated** (`workspace.rs:2063`) | Every group's `physicals` (`:1912-1914`), `owners` (`:1915-1917`) and `covering` (`outermost` → sorted, `:1918`) are individually sorted, and the group list is sorted by `display` (`:2013`) |
+| `:2070-2095` | `groups_map` **is** a `HashMap` **and is iterated** (`workspace.rs:2083`) | Every group's `physicals` (`:1992-1994`), `owners` (`:1995-1997`) and `covering` (`outermost` → sorted, `:1998`) are individually sorted, and the group list is sorted by `display` (`:2095`) |
 | `:1017-1058` | `unresolved` | Sorted by manifest (`:1246`, `:1246`), deduped on the canonical key (`:1255-1257`) |
-| `:1971-1979` | `traverse::measure_many_targets` is parallel | Results are re-indexed into a `HashMap<usize, _>` keyed by input position (`workspace.rs:2390-2392`); completion order is discarded |
+| `:2395-2413` | `traverse::measure_many_targets` is parallel | Results are re-indexed into a `HashMap<usize, _>` keyed by input position (`workspace.rs:2410-2413`); completion order is discarded |
 | `:941-943`, `:809-820` | locate/metadata spawns run on worker threads | Outcomes join in input order and every decision replays sequentially (`:841-1012`); completion order is discarded |
-| `:2094-2101` | `analyze_groups` output | Sorted `(bytes desc, display_path)` |
-| `:2205-2208` | `map_workspace_groups` | Sorted by group display |
-| `:2300` | `build_cleanup_units` | Sorted `(bytes desc, root)` |
+| `:2115-2122` | `analyze_groups` output | Sorted `(bytes desc, display_path)` |
+| `:2226-2229` | `map_workspace_groups` | Sorted by group display |
+| `:2321` | `build_cleanup_units` | Sorted `(bytes desc, root)` |
 
 One residual worth stating precisely: `resolve_workspaces` returns workspaces in
 **first-seen discovery order** (`:988`, collected at `:1013-1016`), not sorted. The doc comment's "in
@@ -1112,9 +1130,9 @@ deterministic order" (`:655-656`) means "deterministic given a fixed input list"
 it holds because `ordered_keys` is a `Vec` appended in iteration order. No
 consumer depends on it. The *other* parallel resolution in the
 project lives in
-`cleanup.rs` (`refresh_proof_universe_with_limit`, `src/cleanup.rs:4569`); it
-threads `batch` with `std::thread::scope` (`cleanup.rs:4590`), zips outcomes back
-against the input batch in order, and `cleanup.rs:10782` asserts sequential ==
+`cleanup.rs` (`refresh_proof_universe_with_limit`, `src/cleanup.rs:4554`); it
+threads `batch` with `std::thread::scope` (`cleanup.rs:4575`), zips outcomes back
+against the input batch in order, and `cleanup.rs:10776` asserts sequential ==
 parallel. So the determinism claim survives the parallel path too.
 
 **`cargo` not on `PATH`?** A **diagnostic, not a hard error.** `Command::new("cargo")
@@ -1129,9 +1147,9 @@ then surfaced as `Warning` / `CandidateUncertain` diagnostics at `:1046-1058` an
 manifest lands in `unresolved`, failing the destructive scope closed. Note the
 trade-off this creates: "cargo is not installed" and "nothing to clean" are
 indistinguishable in a bare scan, which is precisely the C015-class silent-zero
-shape the module's own comments at `:33-36` and `:5984-5988` guard against.
+shape the module's own comments at `:33-36` and `:6143-6147` guard against.
 (`cleanup.rs`'s `runtime_cargo_release` returns all-false on the same
-condition, `cleanup.rs:5640-5647`.)
+condition, `cleanup.rs:5626-5633`.)
 
 **Warnings on stderr with a successful exit?** Ignored. `ProcessOutput.stderr`
 is inspected only after a non-zero locate/metadata exit; successful stdout remains
@@ -1158,14 +1176,14 @@ separators and dot components stripped (`path_is_symlink`, `src/traverse.rs:69-8
 records `is_symlink: true` with `physical_path: None` **without canonicalizing**
 (`:366-374`) — deliberately, because canonicalizing is what would resolve the
 link. From there: `build_groups` contributes no node and marks the workspace
-uncertain (`:1646-1649`); `map_workspace_groups` skips it (`:2576-2578`);
+uncertain (`:1646-1649`); `map_workspace_groups` skips it (`:2597-2599`);
 `build_cleanup_units` skips it for both the mapped *and* the `unmapped` list
-(`:2390-2392`); and `traverse` never follows links either
-(`traverse.rs:20`, `symlink_metadata` guards at `traverse.rs:398`, `136`,
-`202`, `244`, plus `Options::default()` with no follow flag at `traverse.rs:310` — I
+(`:2411-2413`); and `traverse` never follows links either
+(`traverse.rs:20`, `symlink_metadata` guards at `traverse.rs:408`, `136`,
+`202`, `244`, plus `Options::default()` with no follow flag at `traverse.rs:320` — I
 read this module's usage, not dua-core's default). Consequences worth naming: a
 workspace whose *only* output is a symlink produces **no groups and no
-diagnostic** — `symlink_output_is_uncertain` (`:6189`) asserts exactly
+diagnostic** — `symlink_output_is_uncertain` (`:6348`) asserts exactly
 `groups.is_empty()`. ADR §5 says symlink roots "are inventory diagnostics"
 (`plans/adr/001-workspace-output-ownership-and-cleanup-authorization.md:86`); the code makes them *inert*, not *reported*.
 The safety property still holds — the symlinked workspace is in `uncertain_ws`,
@@ -1174,7 +1192,7 @@ only the groups whose covering overlaps its known aliases (`:1605`), never a
 disjoint group — but the user gets no message. **This is a real gap between ADR
 wording and implementation**, and it is the one I would file. What the *spawned* `cargo
 clean` does with such a root is outside this module; `cleanup.rs`'s final proof
-(`cleanup.rs:3588`) is the only thing that could catch a change between scan
+(`cleanup.rs:3573`) is the only thing that could catch a change between scan
 and clean, and I did not audit that path in full.
 
 **Can a member's manifest produce a disagreeing nested resolution?** Only by
@@ -1183,7 +1201,7 @@ workspace, a member never gets its own metadata call (step 4 above). The
 untested case is a *conflicting* mapping: `member_to_root.entry(..).or_insert(..)`
 (`:1028-1040`) is first-writer-wins in group first-seen order and a conflict is neither detected nor
 diagnosed. Combined with the fast path at `:893`, a manifest mapped to the
-wrong root is never re-located within that pass. `TwoWsRunner` (`:4628`) proves
+wrong root is never re-located within that pass. `TwoWsRunner` (`:4649`) proves
 the *legitimate* two-workspace case; no test constructs a genuine conflict.
 
 **Bounded, or O(manifests)?** **Bounded by unique workspaces for spawns that
@@ -1200,7 +1218,7 @@ matter, and asymptotically O(manifests) overall — with bounded parallelism.**
   single-crate projects still costs N locate + N metadata, because those
   manifests are siblings.
 - `refresh_workspace_from_root_manifest` (`:44-61`) costs one metadata and zero
-  locate per call; `src/cleanup.rs:4327` calls it per candidate at the destructive
+  locate per call; `src/cleanup.rs:4312` calls it per candidate at the destructive
   boundary, tracked in the separate `proof_*` counters so `--stats` cannot hide
   it (`domain.rs:355-362`, `merge_proof` at `domain.rs:435-454`).
 
@@ -1215,58 +1233,58 @@ outright. The `cargo_locate_nanos` / `cargo_metadata_nanos` split
 ## 10. Testing
 
 **99 `#[test]` functions** — confirmed by count. The inline module starts at
-`workspace.rs:2855` (`#[cfg(test)] mod tests {`).
+`workspace.rs:2876` (`#[cfg(test)] mod tests {`).
 
 | Area | Count | Tests (line) |
 |---|---|---|
-| Probe, diagnostics & qualification | 16 | `:2858`, `:2867`, `:2894`, `:2973`, `:3046`, `:3063`, `:3128`, `:3146`, `:3172`, `:3203`, `:3233`, `:3269`, `:3306`, `:3455`, `:3532`, `:3608` |
-| Capability probing | 4 | `:3616`, `:3622`, `:3630`, `:3636` |
-| Metadata resolution, coverage & unknown attribution | 31 | `:3642`, `:3705`, `:3759`, `:3814`, `:3959`, `:4039`, `:4069`, `:4106`, `:4142`, `:4211`, `:4269`, `:4351`, `:4472`, `:4557`, `:4635`, `:4703`, `:4795`, `:4865`, `:4933`, `:4953`, `:4984`, `:5085`, `:5155`, `:5207`, `:5231`, `:5283`, `:5300`, `:5320`, `:5365`, `:5421`, `:5435` |
-| Grouping & ownership classification | 16 | `:5462`, `:5604`, `:5641`, `:5663`, `:5701`, `:5730`, `:5758`, `:5783`, `:5813`, `:5852`, `:5922`, `:5994`, `:6049`, `:6102`, `:6130`, `:6191` |
-| Analysis, measurement & progress | 16 | `:6227`, `:6315`, `:6359`, `:6400`, `:6413`, `:6512`, `:6628`, `:6677`, `:6699`, `:6727`, `:6783`, `:6821`, `:6906`, `:6958`, `:7004`, `:7049` |
-| Real-Cargo & premise qualification | 5 | `:7129`, `:7192`, `:7283`, `:7325`, `:7374` |
-| Cleanup units & working-directory scope | 11 | `:7434`, `:7486`, `:7552`, `:7585`, `:7607`, `:7633`, `:7675`, `:7714`, `:7762`, `:7817`, `:7868` |
+| Probe, diagnostics & qualification | 16 | `:2879`, `:2888`, `:2915`, `:2994`, `:3067`, `:3084`, `:3149`, `:3167`, `:3193`, `:3224`, `:3254`, `:3290`, `:3327`, `:3476`, `:3553`, `:3629` |
+| Capability probing | 4 | `:3637`, `:3643`, `:3651`, `:3657` |
+| Metadata resolution, coverage & unknown attribution | 31 | `:3663`, `:3726`, `:3780`, `:3835`, `:3980`, `:4060`, `:4090`, `:4127`, `:4163`, `:4232`, `:4290`, `:4372`, `:4493`, `:4578`, `:4656`, `:4724`, `:4816`, `:4886`, `:4954`, `:4974`, `:5005`, `:5106`, `:5176`, `:5228`, `:5252`, `:5304`, `:5321`, `:5341`, `:5386`, `:5442`, `:5456` |
+| Grouping & ownership classification | 16 | `:5483`, `:5625`, `:5662`, `:5684`, `:5860`, `:5889`, `:5917`, `:5942`, `:5972`, `:6011`, `:6081`, `:6153`, `:6208`, `:6261`, `:6289`, `:6350` |
+| Analysis, measurement & progress | 16 | `:6386`, `:6474`, `:6518`, `:6559`, `:6572`, `:6671`, `:6787`, `:6836`, `:6858`, `:6886`, `:6942`, `:6980`, `:7065`, `:7117`, `:7163`, `:7208` |
+| Real-Cargo & premise qualification | 5 | `:7288`, `:7351`, `:7442`, `:7484`, `:7533` |
+| Cleanup units & working-directory scope | 11 | `:7593`, `:7646`, `:7713`, `:7746`, `:7768`, `:7794`, `:7836`, `:7875`, `:7923`, `:7978`, `:8029` |
 
 Most significant: `n_member_workspace_requires_one_metadata_regardless_of_order`
-(`:4269`) — one metadata per workspace in both discovery orders, with one
+(`:4290`) — one metadata per workspace in both discovery orders, with one
 locate per manifest under bulk resolution;
-`another_workspaces_unrepresentable_root_blocks_a_private_claim` (`:6102`) and
-`disjoint_groups_stay_private_despite_a_far_away_unrepresentable_root` (`:6130`) —
+`another_workspaces_unrepresentable_root_blocks_a_private_claim` (`:6261`) and
+`disjoint_groups_stay_private_despite_a_far_away_unrepresentable_root` (`:6289`) —
 the two halves of the per-group exclusivity rule;
 `failed_member_first_is_cleared_by_later_authoritative_workspace_metadata`
-(`:3959`) — coverage completeness under partial failure;
-`unit_with_unmeasured_sibling_is_not_fully_measured` (`:7552`) — the atomicity
+(`:3980`) — coverage completeness under partial failure;
+`unit_with_unmeasured_sibling_is_not_fully_measured` (`:7713`) — the atomicity
 gate; `the_composed_locate_arguments_resolve_against_the_supplied_working_directory`
-(`:7129`) — the C015 regression.
+(`:7288`) — the C015 regression.
 
 ### Test doubles and what each uniquely proves
 
 | Double | Line | Uniquely proves |
 |---|---|---|
-| `FakeCargo` | `:3371` | The general scripted shape: one locate root, N synthetic members, optional `build_directory`, three failure switches (`fail_locate`, `fail_metadata`, `malformed`). It **records nothing**, so it structurally cannot prove call counts. |
-| `CountingRunner` | `:3650` | *Call counts.* Wraps `FakeCargo` with an `AtomicU64` on `argv[0] == "metadata"`, supplying the one observation `FakeCargo` cannot make — that one metadata per workspace holds. Locate counts are asserted on `ScanCounters`, not on this double. |
-| `MemberFirstFails` | `:3968` | A member listed before its root is covered by the root's metadata and is not located. The runner would fail that member's locate, and the test asserts the failure is not spawned (`cargo_locate_calls == 1`, `cargo_failures == 0`) while `unresolved` stays empty. |
-| `TwoWsRunner` | `:4797` | The *opposite* failure — over-eager member caching. Routes locate by substring on the manifest path to two independent roots and requires 2 locate + 2 metadata. If `member_to_root` were seeded wrongly, workspace B would be silently folded into A. |
-| `FailFirstRunner` | `:4866` | A poisoned cache: one workspace's locate failure must not suppress an unrelated workspace's resolution. |
-| `RecordingRunner` | `:7130` | *Argument composition*, with no Cargo at all. Records `(cwd, argv)` and returns failure; asserts `cwd.join(args.last()).exists()`. Carries an explicit anti-false-green assertion at `workspace.rs:7171-7174`: "the locate path was never exercised, so nothing was proven." |
-| `BelievesRunner` / `BelievesOrphanRunner` | `workspace.rs:4986` / `:5085` | The M015 *believed workspace* message shapes: one whose named parent workspace resolved here (passenger) and one whose named parent did not (scope note). |
-| `RefusedRunner` / `MetadataFailRunner` | `workspace.rs:5321` / `:5364` | The two capability classes at the resolution boundary: a Cargo-refused locate records `RefusedByCargo`; a metadata failure records `Unproven`. |
+| `FakeCargo` | `:3392` | The general scripted shape: one locate root, N synthetic members, optional `build_directory`, three failure switches (`fail_locate`, `fail_metadata`, `malformed`). It **records nothing**, so it structurally cannot prove call counts. |
+| `CountingRunner` | `:3671` | *Call counts.* Wraps `FakeCargo` with an `AtomicU64` on `argv[0] == "metadata"`, supplying the one observation `FakeCargo` cannot make — that one metadata per workspace holds. Locate counts are asserted on `ScanCounters`, not on this double. |
+| `MemberFirstFails` | `:3989` | A member listed before its root is covered by the root's metadata and is not located. The runner would fail that member's locate, and the test asserts the failure is not spawned (`cargo_locate_calls == 1`, `cargo_failures == 0`) while `unresolved` stays empty. |
+| `TwoWsRunner` | `:4818` | The *opposite* failure — over-eager member caching. Routes locate by substring on the manifest path to two independent roots and requires 2 locate + 2 metadata. If `member_to_root` were seeded wrongly, workspace B would be silently folded into A. |
+| `FailFirstRunner` | `:4887` | A poisoned cache: one workspace's locate failure must not suppress an unrelated workspace's resolution. |
+| `RecordingRunner` | `:7289` | *Argument composition*, with no Cargo at all. Records `(cwd, argv)` and returns failure; asserts `cwd.join(args.last()).exists()`. Carries an explicit anti-false-green assertion at `workspace.rs:7330-7333`: "the locate path was never exercised, so nothing was proven." |
+| `BelievesRunner` / `BelievesOrphanRunner` | `workspace.rs:5007` / `:5106` | The M015 *believed workspace* message shapes: one whose named parent workspace resolved here (passenger) and one whose named parent did not (scope note). |
+| `RefusedRunner` / `MetadataFailRunner` | `workspace.rs:5342` / `:5385` | The two capability classes at the resolution boundary: a Cargo-refused locate records `RefusedByCargo`; a metadata failure records `Unproven`. |
 
 ### Platform risk — and it is real in this file
 
 The brief's premise that "the CI never needs a real `cargo`" is **not true for
 `workspace.rs`**. Four tests drive `IsolatedCargoRunner` against real fixtures
-(`:7192`, `:7283`, `:7325`, `:7374`), one drives a recording runner against the
-real argument shape (`:7129`), and one calls `Command::new("cargo")`
-directly (`:7195`).
+(`:7351`, `:7442`, `:7484`, `:7533`), one drives a recording runner against the
+real argument shape (`:7288`), and one calls `Command::new("cargo")`
+directly (`:7354`).
 
-That is defensible and deliberate — `:7190` states the reason: a stub that
+That is defensible and deliberate — `:7349` states the reason: a stub that
 ignores the manifest path would not have caught C015. But it puts this file in
 the same class as the project's documented false-green incidents. `plans/registry.md:275-277`
 records C012: "a Windows case that had
 never executed and was green only because an unrelated real `cargo install`
 failed". The exact shape of that hazard is reproduced in this file's
-own history: the version gate at `:7192-7218` once compared the **patch**
+own history: the version gate at `:7351-7377` once compared the **patch**
 component, so `1.99.0` read as patch 0, fell under the threshold, and the case
 "silently skipped -- passing without proving anything, **twice**". The gate now
 compares the **minor** component against 77, which is below the 1.89 MSRV, so on
@@ -1274,11 +1292,11 @@ any supported toolchain it cannot fire. That is a real, verifiable mitigation.
 
 Residual risks, honestly stated:
 
-1. The skip is a bare `return` inside a passing test (`:7049`). It is
+1. The skip is a bare `return` inside a passing test (`:7208`). It is
 self-documenting via `eprintln!`, but nothing makes it *fail*. A toolchain
 older than 1.77 would quietly convert the real-Cargo tests into skips.
-2. `:6689` writes a `.cargo/config.toml` with a forward-slashed path and a
-   `Cargo.lock`, with the Windows rationale in a comment (`:6342-6344`) — the lane
+2. `:6848` writes a `.cargo/config.toml` with a forward-slashed path and a
+   `Cargo.lock`, with the Windows rationale in a comment (`:6501-6503`) — the lane
    risk is at least partly handled by hand, and `--offline --locked` makes a
    network-dependent false green impossible.
 3. `scripts/check-fixture-portability.py` **does** cover this file:
@@ -1293,11 +1311,11 @@ older than 1.77 would quietly convert the real-Cargo tests into skips.
 **Honest gaps:** no test for a *conflicting* member→root mapping (`:1044-1056`);
 no test asserting a diagnostic for a
 symlink-only output root, because none is emitted; and
-`observer_counts_progress_without_allocation_per_entry` (`:6243`) asserts one
+`observer_counts_progress_without_allocation_per_entry` (`:6402`) asserts one
 atomic on a `TestObserver` without exercising this module at all.
 The unreadable-covering-root → `MissingOutput` path through the `None` branch of
-`has_artifact_entries` (`:2041`) is now *partly* covered from the other side —
-`unreadable_output_root_is_uncertain_never_absent` (`:7544`) proves the probe
+`has_artifact_entries` (`:2058`) is now *partly* covered from the other side —
+`unreadable_output_root_is_uncertain_never_absent` (`:7705`) proves the probe
 reports `exists: true` with no physical identity — but the `read_dir` failure
 inside `has_artifact_entries` itself is still unpinned.
 
@@ -1310,47 +1328,47 @@ inside `has_artifact_entries` itself is still unpinned.
    (`:814-1126`) would silently shrink the ownership universe. Compare `:922`
    and `:1172-1189`.
 2. **Any new output root must be added to all four consuming sites** or it will
-   be invisible to some: `build_groups` node collection (`:1990-2015`),
-   `all_outputs` exclusion (`:2155-2167`), `map_workspace_groups` (`:2577-2578`),
-   `build_cleanup_units` `unmapped` (`:2694-2702`).
+   be invisible to some: `collect_nodes` (`:1860-1927`),
+   `all_outputs` exclusion (`:2237-2248`), `map_workspace_groups` (`:2658-2659`),
+   `build_cleanup_units` `unmapped` (`:2776-2786`).
 3. **Exclusivity is per group, and it is the only thing standing between an
    incomplete graph and a `PrivateBounded` claim.** A root that contributes no
    node must contribute its known aliases to `uncertain_aliases`
-   (`:1588`, `:1599-1601`), and the classification must consult
-   `group_overlaps_uncertain` (`:1968`) before granting `PrivateBounded`.
-   Widening the alias set is safe; narrowing it is not. Tests: `:5117` and
-   `:5145`.
+   (`:1885`, `:1898`), and the classification must consult
+   `group_overlaps_uncertain` (`:2046`) before granting `PrivateBounded`.
+   Widening the alias set is safe; narrowing it is not. Tests: `:5138` and
+   `:5166`.
 4. **Never canonicalize a symlink.** `output_root` (`:344-435`) checks
    `symlink_metadata` *before* `canonicalize`; reordering those two lines would
    turn a refused root into a followed one. Also keep `traverse`'s
-   `symlink_metadata` guards (`traverse.rs:398`, `136`, `202`, `244`).
+   `symlink_metadata` guards (`traverse.rs:408`, `136`, `202`, `244`).
 5. **Record the stage and capability where the diagnostic is pushed**, not by
    parsing the message back. Every new failure branch needs its own
    `unresolved_stage.insert(..)` entry (`:873`, `:885-888`, `:895-900`, `:913`,
-   `:951`, `:1900`, `:1004-1012`); a copy-edit to a diagnostic string must never
+   `:951`, `:1918`, `:1004-1012`); a copy-edit to a diagnostic string must never
    reclassify a participant.
-6. **Do not start consulting the `recency: Duration` parameter** (`:1960-1963`).
+6. **Do not start consulting the `recency: Duration` parameter** (`:2547-2550`).
    The window is the caller's `clock_cutoff`; the `let _ = recency;` is a
    deliberate scar.
 7. **Preserve determinism at every `HashMap` iteration point.** `groups_map` is
-   iterated at `:1569` and neutralized by the sort at `:1627`; the
-   `bytes_by_survivor` map (`:2328-2331`) is what makes the parallel
+   iterated at `:2083` and neutralized by the sort at `:2095`; the
+   `bytes_by_survivor` map (`:2410-2413`) is what makes the parallel
    `measure_many_targets` order-independent. Removing either sort reintroduces
    nondeterminism into the report.
-8. **Any new `GroupSkipReason` variant needs a `detail()` arm (`:2069-2079`) and a
+8. **Any new `GroupSkipReason` variant needs a `detail()` arm (`:2151-2161`) and a
    route through `analyze_groups_detailed`** — and the detail string is the user
    answer to "why isn't my project listed".
 9. **Keep `bytes` a deduplicated union, never a sum of overlapping groups**
-   (`:2266-2275`, and the aggregation at `:1919-1938` which must keep breaking on
-   the first uncertain contributor). Test: `:6227`.
-10. **Keep `fully_measured()` the sole atomicity gate** (`:2675-2677`). Adding a
+   (`:2287-2296`, and the aggregation at `:2433-2452` which must keep breaking on
+   the first uncertain contributor). Test: `:6386`.
+10. **Keep `fully_measured()` the sole atomicity gate** (`:2696-2698`). Adding a
     per-group cleanable flag would let a `PrivateBounded` target authorize a
     sibling `Shared` build root, which ADR C003 forbids.
 11. **Version-gated capability changes are empirical, not documented.** The
     allowlist at `:388-404` may only gain a release after real `cargo clean`
     qualification with a *configured* `build.target`; unknown versions stay
-    `false` (tests `cleanup.rs:4626-4641`).
+    `false` (tests `cleanup.rs:4611-4626`).
 12. **New real-Cargo tests need a premise assertion, not a stub.** Follow
-    `:7377-7380` (the case ran) and `:6061-6069` (cargo is present and
+    `:7536-7539` (the case ran) and `:6220-6228` (cargo is present and
     responded) — and check the new file against
     `scripts/check-fixture-portability.py`.

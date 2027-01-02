@@ -142,6 +142,9 @@ function Get-RemoteFile {
     # config from silently changing behavior between runs.
     $previous = $null
     try { $previous = [System.Net.ServicePointManager]::SecurityProtocol } catch { $previous = $null }
+    $status = 0
+    $redirectedTo = $null
+    $transportFailed = $false
     try {
         [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
         $client = New-Object System.Net.Http.HttpClient
@@ -157,26 +160,35 @@ function Get-RemoteFile {
         }
         if ($finalUri -notmatch '^https://') {
             if ($finalUri -notmatch '^http://' -or $env:CARGO_CLEANME_INSTALL_ALLOW_INSECURE -ne '1') {
-                Stop-Install "release download redirected to a non-HTTPS URL: $finalUri"
+                # Record the refusal instead of throwing here: Stop-Install's
+                # Write-Error is terminating under $ErrorActionPreference and
+                # would be swallowed by this function's transport catch.
+                $redirectedTo = $finalUri
             }
         }
-        $status = [int] $response.StatusCode
-        if ($response.IsSuccessStatusCode) {
-            $bytes = $response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
-            [System.IO.File]::WriteAllBytes($OutFile, $bytes)
+        if ($null -eq $redirectedTo) {
+            $status = [int] $response.StatusCode
+            if ($response.IsSuccessStatusCode) {
+                $bytes = $response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
+                [System.IO.File]::WriteAllBytes($OutFile, $bytes)
+            }
+            else {
+                $status = if ($status -ge 100 -and $status -lt 600) { $status } else { 599 }
+            }
         }
-        else {
-            $status = if ($status -ge 100 -and $status -lt 600) { $status } else { 599 }
-        }
-        return $status
     }
     catch {
         # A connection, TLS, or timeout failure is not absence.
-        return 0
+        $transportFailed = $true
     }
     finally {
         if ($previous) { [System.Net.ServicePointManager]::SecurityProtocol = $previous }
     }
+    if ($transportFailed) { return 0 }
+    if ($null -ne $redirectedTo) {
+        Stop-Install "release download redirected to a non-HTTPS URL: $redirectedTo"
+    }
+    return $status
 }
 
 function Get-CandidateVersion {

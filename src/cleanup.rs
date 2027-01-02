@@ -965,27 +965,12 @@ const NESTED_WORKSPACE_HINT: &str = "a nested crate that believes it is in a wor
      empty `[workspace]` table or a parent `workspace.exclude` entry; otherwise clean a healthy \
      workspace explicitly, e.g. `cargo cleanme ROOT`";
 
-/// Escape and bound one human listing field: escape first so no raw control
-/// or format character reaches the surface, then truncate on source-character
-/// boundaries so an escape token is never split.
+/// Escape and bound one human listing field through the shared helper, which
+/// escapes first so no raw control or format character reaches the surface,
+/// then truncates on source-character boundaries so an escape token is never
+/// split.
 fn bounded_escaped_field(text: &str, max_chars: usize) -> String {
-    let escaped = crate::report::escape_path_text(text);
-    if escaped.chars().count() <= max_chars {
-        return escaped.into_owned();
-    }
-    let mut out = String::new();
-    let mut used = 0usize;
-    for c in text.chars() {
-        let source = c.to_string();
-        let piece = crate::report::escape_path_text(&source);
-        let width = piece.chars().count();
-        if used + width > max_chars {
-            break;
-        }
-        out.push_str(&piece);
-        used += width;
-    }
-    out
+    crate::report::bounded_escaped_text(text, max_chars)
 }
 
 /// Bounded human listing of retained ownership participants, shared by the
@@ -5169,10 +5154,11 @@ fn final_cleanup_proof_roots(
     // package's tree destroys that package's checked-in files. This re-proves
     // it against the filesystem at the moment of the spawn, so a
     // classification regression cannot delete a source tree.
+    let fresh_conventional_targets = workspace::conventional_target_roots(&fresh_universe);
     if workspace::nested_package_overlap(
         &unit.covering,
-        &unit.root,
-        &workspace::owned_package_roots(fresh_ws),
+        &fresh_universe,
+        &fresh_conventional_targets,
     ) {
         return Err(ProofFailure::new(
             CleanupReasonCode::SkippedSafety,
@@ -10136,15 +10122,23 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let root = d.path().join("root");
         let proj = root.join("proj");
+        let member = proj.join("lib");
         std::fs::create_dir_all(proj.join("src")).unwrap();
+        std::fs::create_dir_all(member.join("src")).unwrap();
         std::fs::write(
             proj.join("Cargo.toml"),
-            "[package]\nname='proj'\nversion='0.1.0'\nedition='2021'\n",
+            "[workspace]\nmembers = [\"lib\"]\n\n[package]\nname='proj'\nversion='0.1.0'\nedition='2021'\n",
         )
         .unwrap();
+        std::fs::write(
+            member.join("Cargo.toml"),
+            "[package]\nname='helper'\nversion='0.1.0'\nedition='2021'\n",
+        )
+        .unwrap();
+        std::fs::write(member.join("src/lib.rs"), "pub fn helper() {}\n").unwrap();
         std::fs::write(proj.join("src/main.rs"), "fn main() {}\n").unwrap();
         std::fs::write(proj.join("Cargo.lock"), "version = 4\n").unwrap();
-        let external = proj.join("ext-target");
+        let external = member.join("target");
         std::fs::create_dir_all(&external).unwrap();
         std::fs::write(
             external.join("CACHEDIR.TAG"),
@@ -10793,6 +10787,37 @@ mod tests {
         }
     }
 
+    fn race_metadata(root: &Path, target: &Path, build: Option<&PathBuf>) -> serde_json::Value {
+        let mut packages = vec![serde_json::json!({
+            "id": "m0",
+            "name": "m0",
+            "manifest_path": root.join("Cargo.toml"),
+        })];
+        let mut members = vec![serde_json::json!("m0")];
+        if let Some(build) = build
+            && let Some(member) = build.parent()
+            && member != root
+            && member.join("Cargo.toml").is_file()
+        {
+            packages.push(serde_json::json!({
+                "id": "m1",
+                "name": "m1",
+                "manifest_path": member.join("Cargo.toml"),
+            }));
+            members.push(serde_json::json!("m1"));
+        }
+        let mut json = serde_json::json!({
+            "packages": packages,
+            "workspace_members": members,
+            "workspace_root": root,
+            "target_directory": target,
+        });
+        if let Some(build) = build {
+            json["build_directory"] = serde_json::json!(build);
+        }
+        json
+    }
+
     impl CargoRunner for RaceRunner {
         fn run(&self, _cwd: &Path, args: &[OsString]) -> io::Result<ProcessOutput> {
             if args.first().is_some_and(|a| a == "clean") {
@@ -10815,12 +10840,7 @@ mod tests {
                 if n >= 1 {
                     (self.mutate)();
                     if let Some(second) = &self.second_target {
-                        let json = serde_json::json!({
-                            "packages": [{"id": "m0", "name": "m0", "manifest_path": self.base_root.join("Cargo.toml")}],
-                            "workspace_members": ["m0"],
-                            "workspace_root": self.base_root,
-                            "target_directory": second,
-                        });
+                        let json = race_metadata(&self.base_root, second, None);
                         return Ok(ProcessOutput {
                             success: true,
                             code: Some(0),
@@ -10829,20 +10849,12 @@ mod tests {
                         });
                     }
                 }
-                let mut json = serde_json::json!({
-                    "packages": [{"id": "m0", "name": "m0", "manifest_path": self.base_root.join("Cargo.toml")}],
-                    "workspace_members": ["m0"],
-                    "workspace_root": self.base_root,
-                    "target_directory": self.base_target,
-                });
-                if let Some(b) = &self.base_build {
-                    json["build_directory"] = serde_json::json!(b);
-                }
-                if let Some(b) = &self.second_build
-                    && n >= 1
-                {
-                    json["build_directory"] = serde_json::json!(b);
-                }
+                let build = if n >= 1 {
+                    self.second_build.as_ref().or(self.base_build.as_ref())
+                } else {
+                    self.base_build.as_ref()
+                };
+                let json = race_metadata(&self.base_root, &self.base_target, build);
                 return Ok(ProcessOutput {
                     success: true,
                     code: Some(0),
@@ -12031,11 +12043,16 @@ mod tests {
     }
 
     /// Distinct private target + private build inside one workspace.
+    ///
+    /// A custom build root directly inside the root package is
+    /// withheld as nested in the package, so the distinct build output lives
+    /// at a member package's conventional target directory.
     fn sibling_ws_fixture(tag: &str) -> (TempDir, PathBuf, PathBuf, PathBuf) {
         let d = tempfile::tempdir().unwrap();
         let root = ws_root(d.path(), "ws");
+        let member = ws_root(&root, "build-member");
         let target = cargo_output(&root.join("target"), 4096);
-        let build = cargo_output(&root.join("build"), 4096);
+        let build = cargo_output(&member.join("target"), 4096);
         backdate(d.path(), SystemTime::now() - Duration::from_secs(3600));
         let _ = tag;
         (d, root, target, build)
@@ -12044,6 +12061,12 @@ mod tests {
     fn staged_sibling_runner(root: &Path, target: &Path, build: &Path) -> StagedCargo {
         let mut runner = StagedCargo::new();
         runner.add(root, target.to_path_buf(), Some(build.to_path_buf()));
+        if let Some(member) = build.parent()
+            && member != root
+            && member.join("Cargo.toml").is_file()
+        {
+            runner.and_member(member);
+        }
         runner
     }
 
@@ -12283,11 +12306,12 @@ mod tests {
         ] {
             let d = tempfile::tempdir().unwrap();
             let root = ws_root(d.path(), "ws");
+            let member = ws_root(&root, "build-member");
             let target = cargo_output(&d.path().join("external-target"), 4096);
-            let build = cargo_output(&root.join("build"), 4096);
+            let build = cargo_output(&member.join("target"), 4096);
             backdate(d.path(), SystemTime::now() - Duration::from_secs(3600));
             let mut runner = StagedCargo::new();
-            runner.add(&root, target, Some(build));
+            runner.add(&root, target, Some(build)).and_member(&member);
             let noop = NoopObserver;
             let report = clean_with(d.path(), 0, &[], mode, &runner, &noop).unwrap();
             let row = row_for(&report, &root);
@@ -12519,6 +12543,7 @@ mod tests {
         for shape in ["equal", "build_under_target", "target_under_build"] {
             let d = tempfile::tempdir().unwrap();
             let root = ws_root(d.path(), "ws");
+            let mut member = None;
             let (target, build) = match shape {
                 "equal" => {
                     let t = cargo_output(&root.join("target"), 4096);
@@ -12530,14 +12555,23 @@ mod tests {
                     (t, b)
                 }
                 _ => {
-                    let b = cargo_output(&root.join("build"), 8192);
+                    // The outer build root must itself be a cleanable output:
+                    // a member package's conventional target is exempt from
+                    // the package-directory guard, and the nested target
+                    // collapses into it.
+                    let m = ws_root(&root, "build-member");
+                    let b = cargo_output(&m.join("target"), 8192);
                     let t = cargo_output(&b.join("target"), 2048);
+                    member = Some(m);
                     (t, b)
                 }
             };
             backdate(d.path(), SystemTime::now() - Duration::from_secs(3600));
             let mut runner = StagedCargo::new();
             runner.add(&root, target, Some(build));
+            if let Some(member) = &member {
+                runner.and_member(member);
+            }
             let noop = NoopObserver;
             let report = clean_with(&root, 0, &[], CleanMode::Execute, &runner, &noop).unwrap();
             assert_eq!(report.results.len(), 1, "{shape}: one result");
@@ -12604,13 +12638,16 @@ mod tests {
         ] {
             let d = tempfile::tempdir().unwrap();
             let root_a = ws_root(d.path(), "a");
+            let member_a = ws_root(&root_a, "build-member");
             let root_b = ws_root(d.path(), "b");
             let target_a = cargo_output(&root_a.join("target"), 4096);
-            let build_a = cargo_output(&root_a.join("build"), 4096);
+            let build_a = cargo_output(&member_a.join("target"), 4096);
             let target_b = cargo_output(&root_b.join("target"), 4096);
             backdate(d.path(), SystemTime::now() - Duration::from_secs(3600));
             let mut runner = StagedCargo::new();
-            runner.add(&root_a, target_a, Some(build_a.clone()));
+            runner
+                .add(&root_a, target_a, Some(build_a.clone()))
+                .and_member(&member_a);
             runner.add(&root_b, target_b, None);
             runner.stage(1, 2, build_a, None);
             let noop = NoopObserver;
@@ -12834,8 +12871,9 @@ mod tests {
         // union, and the observed decrease is the saturating difference.
         let d = tempfile::tempdir().unwrap();
         let root = ws_root(d.path(), "ws");
+        let member = ws_root(&root, "build-member");
         let target = cargo_output(&root.join("target"), 4096);
-        let build = cargo_output(&root.join("build"), 1 << 20);
+        let build = cargo_output(&member.join("target"), 1 << 20);
         backdate(d.path(), SystemTime::now() - Duration::from_secs(3600));
         let expected_before = traverse::measure_single_target(&target).bytes
             + traverse::measure_single_target(&build).bytes;
@@ -13014,6 +13052,42 @@ mod tests {
                 nested.join("Cargo.toml"),
                 nested.join("src/main.rs"),
                 out.join("artifact.bin"),
+            ] {
+                assert!(path.exists(), "{mode:?}: {} must survive", path.display());
+            }
+        }
+    }
+
+    /// A custom target-dir directly inside the workspace root package
+    /// (`<root>/assets`) is inside a package directory, so it must be refused
+    /// before any `cargo clean --target-dir` spawn.
+    #[test]
+    fn an_output_root_inside_its_own_root_package_is_never_cleaned() {
+        for mode in [
+            CleanMode::CargoPreview,
+            CleanMode::Simulate,
+            CleanMode::Execute,
+        ] {
+            let d = tempfile::tempdir().unwrap();
+            let root = ws_root(d.path(), "app");
+            let out = cargo_output(&root.join("assets"), 4096);
+            fs::write(out.join("keep.txt"), b"KEEP\n").unwrap();
+            backdate(d.path(), SystemTime::now() - Duration::from_secs(3600));
+            let mut runner = StagedCargo::new();
+            runner.add(&root, out.clone(), None);
+
+            let report = clean_with(d.path(), 0, &[], mode, &runner, &NoopObserver).unwrap();
+            assert_eq!(report.resolved_workspaces, 1, "{mode:?}: {report:?}");
+            assert!(
+                runner.clean_calls().is_empty(),
+                "{mode:?}: a root inside its own package directory must not spawn cargo clean: {:?}",
+                runner.clean_calls()
+            );
+            for path in [
+                root.join("Cargo.toml"),
+                root.join("src/main.rs"),
+                out.join("artifact.bin"),
+                out.join("keep.txt"),
             ] {
                 assert!(path.exists(), "{mode:?}: {} must survive", path.display());
             }

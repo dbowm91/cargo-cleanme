@@ -118,6 +118,35 @@ pub fn escape_path_text(text: &str) -> std::borrow::Cow<'_, str> {
     }
     std::borrow::Cow::Owned(escaped)
 }
+
+/// Escape control and format characters and bound the rendered text without
+/// splitting an escape token.
+///
+/// The bound counts rendered characters: escaping happens first, then source
+/// characters are appended only while the whole token fits, so a truncated
+/// string never ends in a dangling escape prefix.
+pub fn bounded_escaped_text(text: &str, max_chars: usize) -> String {
+    let escaped = escape_path_text(text);
+    if escaped.chars().count() <= max_chars {
+        return escaped.into_owned();
+    }
+    let mut out = String::new();
+    let mut used = 0usize;
+    for c in text.chars() {
+        let piece = if is_unsafe_human_char(c) {
+            format!("\\u{{{:x}}}", c as u32)
+        } else {
+            c.to_string()
+        };
+        let width = piece.chars().count();
+        if used + width > max_chars {
+            break;
+        }
+        out.push_str(&piece);
+        used += width;
+    }
+    out
+}
 pub fn format_bytes(n: u64) -> String {
     const UNITS: [&str; 7] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
     // Scaled in integer arithmetic: `n as f64` silently loses bytes above
@@ -274,6 +303,22 @@ mod tests {
             escape_path_text("/tmp/plain-é"),
             std::borrow::Cow::Borrowed(_)
         ));
+    }
+
+    #[test]
+    fn bounded_escaped_text_never_splits_an_escape_token() {
+        assert_eq!(bounded_escaped_text("abcdef", 4), "abcd");
+        let del = char::from_u32(0x7f).unwrap();
+        let bidi = char::from_u32(0x202e).unwrap();
+        assert_eq!(bounded_escaped_text(&format!("ab{del}cd"), 8), r"ab\u{7f}");
+        assert_eq!(bounded_escaped_text(&format!("ab{del}cd"), 7), "ab");
+        assert_eq!(bounded_escaped_text(&format!("ab{del}cd"), 6), "ab");
+        assert_eq!(
+            bounded_escaped_text(&format!("ab{bidi}cd"), 10),
+            r"ab\u{202e}"
+        );
+        assert_eq!(bounded_escaped_text(&format!("ab{bidi}cd"), 9), "ab");
+        assert_eq!(bounded_escaped_text(&format!("ab{bidi}cd"), 0), "");
     }
 
     #[cfg(unix)]

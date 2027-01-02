@@ -2058,6 +2058,13 @@ def case_home_unset_does_not_abort(release: Path, base_url: str, work: Path, ass
             )
         elif "unbound variable" in combined.lower():
             record(name, False, "the shell reported an unbound HOME variable")
+        elif "is not on your PATH" not in combined or 'export PATH="' not in combined:
+            record(
+                name,
+                False,
+                f"the installer omitted the PATH guidance for {dest_dir}: "
+                f"{combined.strip()[:240]!r}",
+            )
         elif not dest.is_file():
             record(name, False, "the installer exited 0 but placed no binary")
         else:

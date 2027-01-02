@@ -699,11 +699,18 @@ fn a_neighbouring_projects_sources_inside_a_covering_output_root_are_never_clean
     );
     // And the diagnostic must name source containment, not an unrelated reason.
     // `scan` is the documented qualification surface; the cleanup envelope
-    // carries the same diagnostic only as a count.
+    // carries the same diagnostic only as a count. Under the stricter D1
+    // package-directory guard, `outer/out` also lies inside `outer`'s package
+    // tree (the fixture's custom target-dir is inside its own package), so the
+    // classifier may name either source-containment shape; both are truthful
+    // refusals of the same covering region.
     assert!(
         scan.diagnostics.iter().any(|diagnostic| diagnostic
             .message
-            .contains("contains a workspace source tree")),
+            .contains("contains a workspace source tree")
+            || diagnostic
+                .message
+                .contains("lies inside a package directory")),
         "the diagnostic must name source containment rather than an unrelated \
          reason: {:?}",
         scan.diagnostics

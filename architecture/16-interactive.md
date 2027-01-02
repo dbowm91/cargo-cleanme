@@ -34,7 +34,7 @@ That is why the selection is expressed as a filter over *already proven* units
 rather than as a way to point the engine at new ones (`src/interactive.rs:3-7`).
 
 The listing itself is read-only by contract: it spawns `cargo metadata` and
-never `cargo clean` (`src/cleanup.rs:3533-3551`).
+never `cargo clean` (`src/cleanup.rs:3518-3536`).
 
 Quitting is a decision, not a failure. A cancelled session prints one line on
 stderr and exits 0 (`src/main.rs:516-523`). An empty candidate set is not a
@@ -98,14 +98,14 @@ the engine refuses, or a unit the engine would consider could be absent from the
 list the operator chose from.
 
 So there is exactly one pipeline. `cleanup::discover_and_resolve_universe`
-(`src/cleanup.rs:1971-2114`) is called by both the destructive engine and
-`cleanup::list_cleanup_candidates` (`src/cleanup.rs:3534-3692`). The extraction
+(`src/cleanup.rs:1956-2099`) is called by both the destructive engine and
+`cleanup::list_cleanup_candidates` (`src/cleanup.rs:3519-3677`). The extraction
 exists for no other reason: it is what makes "the list is the engine's unit set"
 a structural property rather than a promise.
 
 The contract test `the_candidate_listing_is_the_engines_own_unit_set`
-(`src/cleanup.rs:6751`) pins it, over a fixture with deliberately mixed
-ownership (`src/cleanup.rs:6612-6661`): `alpha` and `beta` own private targets
+(`src/cleanup.rs:6737`) pins it, over a fixture with deliberately mixed
+ownership (`src/cleanup.rs:6598-6647`): `alpha` and `beta` own private targets
 while `gamma` redirects its output into `alpha`'s, so the comparison is between
 two units the engine would clean and one it would only inventory. Against a
 single-workspace fixture a listing that quietly filtered candidates would still
@@ -115,7 +115,7 @@ version of this test, and it survived its own mutation.
 The same test carries the *selection* half of the contract: the listing and the
 engine are handed the same `CleanupSelection::Roots`, both narrow to the same
 unit, and every deselected unit is reported as `SkippedOutsideSelection`
-rather than dropped (`src/cleanup.rs:6863-6914`). That is the property the TUI
+rather than dropped (`src/cleanup.rs:6849-6900`). That is the property the TUI
 depends on — what the operator sees is what the engine treats as candidates.
 
 ## 4. The safety boundary
@@ -172,23 +172,23 @@ not the ordering of the run.
 **A blocked boundary blocks the listing; out-of-boundary poison does not.**
 This is the ADR 007 rule, and it is the one place where the interactive path
 changed after M014 shipped. The listing applies the identical boundary gates as
-the engine (`src/cleanup.rs:3598-3625`): an in-boundary discovery diagnostic or
+the engine (`src/cleanup.rs:3583-3610`): an in-boundary discovery diagnostic or
 an in-boundary byte-capable unknown raises a block, and the orchestrator then
 refuses to present a session at all (`src/main.rs:861-869`). Offering rows from
 an unproven universe would be ADR 006 in a new costume: the operator would be
 choosing from a list whose classification is exactly what failed. An unresolved
 manifest *outside* the selected scope is reported and never blocks
-(`src/cleanup.rs:3859-3889`), so a healthy anchored scope can still be chosen
+(`src/cleanup.rs:3844-3874`), so a healthy anchored scope can still be chosen
 from while poison exists elsewhere.
 
 The block names the unresolved participants (bounded, human surface only) with
 the same workspace-membership hint the engine's blocked report carries
-(`src/cleanup.rs:1040-1076`), so the operator knows which manifest to fix or
+(`src/cleanup.rs:1025-1061`), so the operator knows which manifest to fix or
 which healthy workspace to clean explicitly with `cargo cleanme ROOT` instead.
 
 The zero-unit edge still refuses: a scope that proves no units at all while a
 participant is unproven is an unproven universe, and an empty offer would read
-as success (`src/cleanup.rs:2209-2227`, `src/cleanup.rs:3623-3642`).
+as success (`src/cleanup.rs:2194-2212`, `src/cleanup.rs:3608-3627`).
 
 ## 5. Raw mode, and why rendering is inline
 
@@ -396,7 +396,7 @@ is mixed, every row carries its class, and a non-private row still reads
 `inventory only`. On a terminal too narrow for the full wording, the column
 degrades to the bare class label (`src/interactive.rs:1011-1042`).
 
-`CleanupCandidate::provably_private` (`src/cleanup.rs:3461-3467`) is a
+`CleanupCandidate::provably_private` (`src/cleanup.rs:3446-3452`) is a
 **presentation hint about ownership only**. It is deliberately not an eligibility
 verdict — policy gates and selector capability live in the engine, and
 duplicating them here is how a listing starts disagreeing with the run.
